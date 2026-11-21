@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app import db
 from app.db import Controller, Event, Group, Leave, Missing, Roster, SilverVisit, State
+from app.english_geo import normalize_checkin_geo
 from app.miss_report import EXCLUDED_CHAT_IDS, _is_test_group, _uid_str, _valid_geo
 
 
@@ -211,8 +212,17 @@ def build_performance_report(engine, start: date, end: date,
                 "region": reg,
                 "dealer": dlr,
             }
-        dist = str(v.actual_district or v.actual_district_kh or "").strip()
-        comm = str(v.actual_commune_code or v.actual_commune or v.actual_commune_kh or "").strip()
+        ngeo = normalize_checkin_geo(
+            lat=getattr(v, "latitude", None),
+            lon=getattr(v, "longitude", None),
+            province=getattr(v, "actual_province", "") or getattr(v, "actual_province_kh", ""),
+            district=getattr(v, "actual_district", "") or getattr(v, "actual_district_kh", ""),
+            commune=getattr(v, "actual_commune", "") or getattr(v, "actual_commune_kh", ""),
+            commune_code=getattr(v, "actual_commune_code", ""),
+            dealer=dlr,
+        )
+        dist = ngeo["district"] or str(v.actual_district or v.actual_district_kh or "").strip()
+        comm = ngeo["commune_code"] or ngeo["commune"] or str(v.actual_commune_code or v.actual_commune or v.actual_commune_kh or "").strip()
         km = float(v.road_distance_km or 0.0)
         silver_day_records[(pkey, v.report_date)].append((dist, comm, km, chat_id, reg, dlr))
         if chat_id:
@@ -249,8 +259,17 @@ def build_performance_report(engine, start: date, end: date,
             }
         geo = (ev.data or {}).get("geo") or {}
         route = (ev.data or {}).get("route") or {}
-        dist = str(geo.get("district") or "").strip()
-        comm = str(geo.get("commune_code") or geo.get("commune") or "").strip()
+        ngeo = normalize_checkin_geo(
+            lat=(ev.data or {}).get("lat"),
+            lon=(ev.data or {}).get("lon"),
+            province=geo.get("province", ""),
+            district=geo.get("district", ""),
+            commune=geo.get("commune", ""),
+            commune_code=geo.get("commune_code", ""),
+            dealer=dlr,
+        )
+        dist = ngeo["district"] or str(geo.get("district") or "").strip()
+        comm = ngeo["commune_code"] or ngeo["commune"] or str(geo.get("commune_code") or geo.get("commune") or "").strip()
         try:
             km = float(route.get("distance_km") or 0.0)
         except (TypeError, ValueError):

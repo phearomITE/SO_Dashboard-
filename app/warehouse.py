@@ -8,6 +8,7 @@ from app import db
 from app.db import (BronzeLocation,SilverLocation,SilverVisit,WarehouseRun,
                     QualityIssue,Reconciliation,Event,Missing,Roster,Group)
 from app.rules import link_visits,remark
+from app.english_geo import normalize_checkin_geo
 from app.geo import is_cambodia_coordinate,locate,plan_check
 from app.exports import telegram_message_link
 
@@ -102,8 +103,11 @@ def refresh_warehouse(s,mode='incremental'):
             geo={'geo_issue':'Missing pin'};lat=lon=None
             if pin:
                 lat,lon=pin.data.get('lat'),pin.data.get('lon');geo=pin.data.get('geo') or locate(lat,lon)
-            normalized_code=code(geo.get('commune_code'),6) if geo.get('commune_code') else ''
+            norm_geo=normalize_checkin_geo(lat,lon,geo.get('province',''),geo.get('district',''),geo.get('commune',''),geo.get('village',''),geo.get('commune_code',''),geo.get('district_code',''),person.get('dealer',''))
+            normalized_code=code(norm_geo.get('commune_code') or geo.get('commune_code'),6) if (norm_geo.get('commune_code') or geo.get('commune_code')) else ''
             location=locations.get(normalized_code)
+            if not geo.get('geo_issue') and norm_geo.get('commune_code'):
+                geo={**geo,'province':norm_geo['province'],'district':norm_geo['district'],'commune':norm_geo['commune'],'commune_code':norm_geo['commune_code']}
             check,plan_issue=plan_check(s,person.get('employee',''),event.at.date().isoformat(),geo,person.get('name',''))
             photos=[x for x in visit['events'] if x.kind=='photo'];photo_data=[x.data for x in photos]
             ocr=next((x for x in photo_data if x.get('status')=='Review'),photo_data[0] if photo_data else {})
@@ -116,9 +120,9 @@ def refresh_warehouse(s,mode='incremental'):
                 telegram_id=event.uid,employee_id=str(person.get('employee','')),real_name=person.get('name',''),username=person.get('username',''),
                 region=person.get('region',''),dealer=person.get('dealer',''),position=person.get('position','SO'),submitted_at=event.at,
                 report_date=event.at.date(),report_time=event.at.strftime('%H:%M:%S'),**parsed,latitude=lat,longitude=lon,
-                actual_province=geo.get('province',''),actual_province_kh=location.province_name_kh if location else '',
-                actual_district=geo.get('district',''),actual_district_kh=location.district_name_kh if location else '',
-                actual_commune=geo.get('commune',''),actual_commune_kh=location.commune_name_kh if location else '',actual_commune_code=normalized_code,
+                actual_province=(location.province_name if location else '') or norm_geo.get('province',''),actual_province_kh=location.province_name_kh if location else '',
+                actual_district=(location.district_name if location else '') or norm_geo.get('district',''),actual_district_kh=location.district_name_kh if location else '',
+                actual_commune=(location.commune_name if location else '') or norm_geo.get('commune',''),actual_commune_kh=location.commune_name_kh if location else '',actual_commune_code=normalized_code,
                 plan_check=check,plan_reason=plan_issue,route_leg=route.get('kind',''),road_distance_km=route.get('distance_km'),
                 route_status=route.get('status',''),photo_time=str(ocr.get('photo_time','')),delay_minutes=gap,time_status=time_status,
                 missing_reason=reason,wrong_plan_reason=pin_data.get('wrong_plan_reason',''),

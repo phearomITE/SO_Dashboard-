@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from app import db
 from app.db import Event, Group, Leave, Roster, SilverVisit
+from app.english_geo import normalize_checkin_geo
 from app.gp_legacy.banner_tracker.groups import DEALER_TO_REGION, normalized_dealer
 from app.miss_report import EXCLUDED_CHAT_IDS, _is_test_group
 from app.rules import is_form, link_visits
@@ -117,11 +118,20 @@ def _collect_day_visits(conn: Session, target_day: date) -> list[dict]:
         dlr = normalized_dealer(v.dealer)
         if not reg and dlr in DEALER_TO_REGION:
             reg = DEALER_TO_REGION[dlr]
+        ngeo = normalize_checkin_geo(
+            lat=getattr(v, "latitude", None),
+            lon=getattr(v, "longitude", None),
+            province=getattr(v, "actual_province", ""),
+            district=getattr(v, "actual_district", ""),
+            commune=getattr(v, "actual_commune", ""),
+            commune_code=getattr(v, "actual_commune_code", ""),
+            dealer=dlr,
+        )
         visits.append({
             "region": reg,
             "dealer": dlr,
-            "district": str(v.actual_district or "").strip(),
-            "commune": str(getattr(v, "actual_commune_code", None) or v.actual_commune or "").strip(),
+            "district": ngeo["district"] or str(v.actual_district or "").strip(),
+            "commune": ngeo["commune_code"] or ngeo["commune"] or str(getattr(v, "actual_commune_code", None) or v.actual_commune or "").strip(),
             "outlet_type": _norm_outlet_type(v.outlet_type),
             "emergency_outlet": _metric_qty(v.emergency_outlet),
             "attacking_stock": _metric_qty(v.attacking_stock),
@@ -172,11 +182,20 @@ def _collect_day_visits(conn: Session, target_day: date) -> list[dict]:
                 reg = grp.code.split("-", 1)[0].strip().upper()
             pin_data = pin.data if isinstance(pin.data, dict) else {}
             geo = pin_data.get("geo") if isinstance(pin_data.get("geo"), dict) else {}
+            ngeo = normalize_checkin_geo(
+                lat=pin_data.get("lat"),
+                lon=pin_data.get("lon"),
+                province=geo.get("province", ""),
+                district=geo.get("district", ""),
+                commune=geo.get("commune", ""),
+                commune_code=geo.get("commune_code", ""),
+                dealer=dlr,
+            )
             visits.append({
                 "region": reg,
                 "dealer": dlr,
-                "district": str(geo.get("district") or "").strip(),
-                "commune": str(geo.get("commune_code") or geo.get("commune") or "").strip(),
+                "district": ngeo["district"] or str(geo.get("district") or "").strip(),
+                "commune": ngeo["commune_code"] or ngeo["commune"] or str(geo.get("commune_code") or geo.get("commune") or "").strip(),
                 "outlet_type": _norm_outlet_type(fields.get("outlet type")),
                 "emergency_outlet": _metric_qty(fields.get("emergency outlet")),
                 "attacking_stock": _metric_qty(fields.get("attacking stock outlet") or fields.get("attacking stock")),
@@ -228,11 +247,20 @@ def _collect_day_visits(conn: Session, target_day: date) -> list[dict]:
             if not reg and grp and grp.code and "-" in grp.code:
                 reg = grp.code.split("-", 1)[0].strip().upper()
             geo = pin_data.get("geo") if isinstance(pin_data.get("geo"), dict) else {}
+            ngeo = normalize_checkin_geo(
+                lat=lat,
+                lon=lon,
+                province=geo.get("province", ""),
+                district=geo.get("district", ""),
+                commune=geo.get("commune", ""),
+                commune_code=geo.get("commune_code", ""),
+                dealer=dlr,
+            )
             visits.append({
                 "region": reg,
                 "dealer": dlr,
-                "district": str(geo.get("district") or "").strip(),
-                "commune": str(geo.get("commune_code") or geo.get("commune") or "").strip(),
+                "district": ngeo["district"] or str(geo.get("district") or "").strip(),
+                "commune": ngeo["commune_code"] or ngeo["commune"] or str(geo.get("commune_code") or geo.get("commune") or "").strip(),
                 "outlet_type": _norm_outlet_type(fields.get("outlet type")),
                 "emergency_outlet": _metric_qty(fields.get("emergency outlet")),
                 "attacking_stock": _metric_qty(fields.get("attacking stock outlet") or fields.get("attacking stock")),

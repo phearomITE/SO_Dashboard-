@@ -27,6 +27,7 @@ from zoneinfo import ZoneInfo
 from app import db
 from app.config import TOKEN
 from app.diagnostics import database_message
+from app.english_geo import normalize_checkin_geo, to_english_location
 import app.geo as geo_module
 from app.geo import locate
 from app.admin_api import router as admin_router
@@ -322,8 +323,33 @@ def _redis_cache_json(client, key, payload, ttl):
         return None
 
 
+def _normalize_checkin_rows_english(rows: list[dict]) -> list[dict]:
+    """Ensure every check-in row has non-empty English Province, District, Commune, and Village."""
+    for row in rows:
+        norm = normalize_checkin_geo(
+            lat=row.get("latitude"),
+            lon=row.get("longitude"),
+            province=row.get("province"),
+            district=row.get("district"),
+            commune=row.get("commune"),
+            village=row.get("village"),
+            commune_code=row.get("commune_code"),
+            dealer=row.get("dealer"),
+        )
+        row["province"] = norm["province"]
+        row["district"] = norm["district"]
+        row["commune"] = norm["commune"]
+        row["village"] = norm["village"]
+        if norm["commune_code"]:
+            row["commune_code"] = norm["commune_code"]
+            row["location_key"] = norm["commune_code"]
+        parts = [p for p in (norm["village"], norm["commune"], norm["district"], norm["province"]) if p]
+        row["full_address"] = " / ".join(parts)
+    return rows
+
+
 def historical_checkins(selected):
-    return _query_rows("""
+    rows = _query_rows("""
         WITH pins AS (
           SELECT e.id AS pin_id,e.uid AS telegram_id,e.chat AS chat_id,e.mid AS message_id,e.at AS pin_at,
                  (e.data->>'lat')::double precision AS latitude,(e.data->>'lon')::double precision AS longitude,
@@ -350,7 +376,8 @@ def historical_checkins(selected):
                p.chat_id,g.title AS group_name,p.latitude,p.longitude,
                coalesce(trim(substring(form_ev.txt from '(?i)Outlet\\s*Name\\s*[:៖][ \\t]*([^\\n\\r]+)')),'') AS outlet_name,
                coalesce(p.geo->>'province','') AS province,coalesce(p.geo->>'district','') AS district,
-               coalesce(p.geo->>'commune','') AS commune,coalesce(p.geo->>'commune_code','') AS commune_code,
+               coalesce(p.geo->>'commune','') AS commune,coalesce(p.geo->>'village','') AS village,
+               coalesce(p.geo->>'commune_code','') AS commune_code,
                coalesce(p.geo->>'commune_code','') AS location_key,
                coalesce(p.plan_check,'') AS plan_check,coalesce(p.plan_reason,'') AS plan_reason,
                nullif(p.route->>'distance_km','')::double precision AS road_distance_km,
@@ -391,6 +418,7 @@ def historical_checkins(selected):
         WHERE upper(trim(coalesce(r.position,p.person->>'position','SO'))) NOT IN ('HEAD OF SALES','AREA SALES MANAGER')
         ORDER BY p.pin_at,p.telegram_id,p.message_id
     """,{"start":datetime.combine(selected,datetime.min.time()),"end":datetime.combine(selected+timedelta(days=1),datetime.min.time())})
+    return _normalize_checkin_rows_english(rows)
 
 
 def warehouse_checkins(selected):
@@ -400,7 +428,7 @@ def warehouse_checkins(selected):
     still preferred for the current day because they arrive before the warehouse
     refresh finishes.
     """
-    return _query_rows("""
+    rows = _query_rows("""
         SELECT v.source_event_id AS pin_id,v.visit_id::text AS point_key,v.report_date AS date_key,
                v.submitted_at AS pin_at,to_char(v.report_date,'DD/MM/YYYY') AS pin_date,
                coalesce(nullif(v.report_time,''),to_char(v.submitted_at,'HH12:MI AM')) AS pin_time,
@@ -411,6 +439,7 @@ def warehouse_checkins(selected):
                coalesce(nullif(v.actual_province,''),v.actual_province_kh,'') AS province,
                coalesce(nullif(v.actual_district,''),v.actual_district_kh,'') AS district,
                coalesce(nullif(v.actual_commune,''),v.actual_commune_kh,'') AS commune,
+               '' AS village,
                coalesce(v.actual_commune_code,'') AS commune_code,
                coalesce(v.actual_commune_code,'') AS location_key,
                concat_ws(' / ',nullif(coalesce(v.actual_commune,v.actual_commune_kh),''),
@@ -437,6 +466,7 @@ def warehouse_checkins(selected):
           AND upper(trim(coalesce(v.position,'SO'))) NOT IN ('HEAD OF SALES','AREA SALES MANAGER')
         ORDER BY v.submitted_at,v.telegram_id,v.message_id,v.visit_id
     """,{"selected":selected})
+    return _normalize_checkin_rows_english(rows)
 
 
 def available_dates():
@@ -519,7 +549,7 @@ def snapshot(day: date | None = Query(default=None),
     selected = win_end
     is_range = win_end > win_start
     redis_client = getattr(app.state, "redis", None)
-    cache_key = f"so-alert:dashboard:snapshot:v5:{win_start.isoformat()}:{win_end.isoformat()}"
+    cache_key = f"so-alert:dashboard:snapshot:v6:{win_start.isoformat()}:{win_end.isoformat()}"
     cached = _redis_json_response(redis_client, cache_key)
     if cached is not None:
         return cached

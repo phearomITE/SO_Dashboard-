@@ -1250,8 +1250,12 @@ async def activity(update,context):
         data.update({'text':text,'reply':reply,'album':msg.media_group_id,'person':person(r)})
         if kind=='pin':
             lat,lon=(msg.location.latitude,msg.location.longitude) if msg.location else text_coordinates
+            from app.english_geo import normalize_checkin_geo
+            fast_geo=normalize_checkin_geo(lat=lat,lon=lon,dealer=r.dealer) if is_cambodia_coordinate(lat,lon) else {}
             data.update(lat=lat,lon=lon,map_link=f'https://maps.google.com/maps?q={lat},{lon}',
                         pin_source='telegram_location' if msg.location else 'explicit_coordinates')
+            if fast_geo.get('province') and not data.get('geo'):
+                data['geo']={**fast_geo,'geo_issue':'Pending polygon verification'}
         if kind=='photo':
             media=msg.photo[-1] if msg.photo else msg.document
             data.update(telegram_file_id=getattr(media,'file_id',''),
@@ -1276,7 +1280,7 @@ async def activity(update,context):
     if kind=='photo' and not data.get('ocr_done'):
         # Save event first; OCR must never block reporting-window ingestion.
         context.application.create_task(ocr_event(context,eid,msg,at))
-    elif kind=='pin' and not data.get('geo'):
+    elif kind=='pin' and (not data.get('geo') or data.get('geo',{}).get('geo_issue')):
         context.application.create_task(geocode_event(context.application,eid))
     elif WAREHOUSE_ENABLED:
         schedule_warehouse_refresh(context.application,f'activity:{kind}')
