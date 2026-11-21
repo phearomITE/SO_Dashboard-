@@ -1269,13 +1269,15 @@ function SettingsPage() {
         khmer_holidays_pause:x.khmer_holidays_pause ?? x.automation.khmer_holidays_pause ?? true,
         working_days:x.working_days || x.automation.working_days || DEFAULT_DAYS,
         alert_interval_minutes:x.alert_interval_minutes,
+        holidays:x.holidays || [],
+        rules:x.rules || [],
       })})
       .catch(e=>{if(active)setError(e.message)})
       .finally(()=>{if(active)setSettingsLoading(false)});
     refreshTunnel();
     return ()=>{active=false};
   },[]);
-  async function change(key,value){if(!s||saving)return;setError("");const before=s[key];setS(x=>({...x,[key]:value}));setSaving(true);try{const result=await adminApi("/api/v1/admin/settings",{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({[key]:value})});setS(prev=>({...result.questions,automation_enabled:result.automation.configured_enabled ?? result.automation.enabled,weekend_muted:Boolean(result.automation.weekend_muted ?? prev?.weekend_muted),holiday_muted:Boolean(result.automation.holiday_muted ?? prev?.holiday_muted),holiday_name:result.automation.holiday_name ?? prev?.holiday_name ?? "",khmer_holidays_pause:result.khmer_holidays_pause ?? result.automation.khmer_holidays_pause ?? prev?.khmer_holidays_pause ?? true,working_days:result.working_days || result.automation.working_days || prev?.working_days || DEFAULT_DAYS,alert_interval_minutes:result.alert_interval_minutes}))}catch(e){setS(x=>({...x,[key]:before}));setError(e.message)}finally{setSaving(false)}}
+  async function change(key,value){if(!s||saving)return;setError("");const before=s[key];setS(x=>({...x,[key]:value}));setSaving(true);try{const result=await adminApi("/api/v1/admin/settings",{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({[key]:value})});setS(prev=>({...result.questions,automation_enabled:result.automation.configured_enabled ?? result.automation.enabled,weekend_muted:Boolean(result.automation.weekend_muted ?? prev?.weekend_muted),holiday_muted:Boolean(result.automation.holiday_muted ?? prev?.holiday_muted),holiday_name:result.automation.holiday_name ?? prev?.holiday_name ?? "",khmer_holidays_pause:result.khmer_holidays_pause ?? result.automation.khmer_holidays_pause ?? prev?.khmer_holidays_pause ?? true,working_days:result.working_days || result.automation.working_days || prev?.working_days || DEFAULT_DAYS,alert_interval_minutes:result.alert_interval_minutes,holidays:result.holidays || prev?.holidays || [],rules:result.rules || prev?.rules || []}))}catch(e){setS(x=>({...x,[key]:before}));setError(e.message)}finally{setSaving(false)}}
   function toggleWorkingDay(dayKey){
     if(!s||saving)return;
     const next = { ...(s.working_days || DEFAULT_DAYS), [dayKey]: !(s.working_days?.[dayKey]) };
@@ -1319,7 +1321,15 @@ function SettingsPage() {
           <b>Cambodia Public Holidays (Khmer Lunar Calendar)</b>
           <small>Automatically pause alerts &amp; follow-up questions on official Khmer Calendar holidays (Khmer New Year, Pchum Ben, Water Festival, Royal Ploughing, Visak Bochea, etc. — khmer-lunar-calendar.com) while keeping 24h/7 check-in tracking &amp; report forwarding active.{s.holiday_name ? ` Today: ${s.holiday_name}` : ""}</small>
         </div>
-        <button type="button" disabled={saving} role="switch" aria-label="Cambodia Public Holidays (Khmer Lunar Calendar)" aria-checked={Boolean(s.khmer_holidays_pause ?? true)} className={`switch ${(s.khmer_holidays_pause ?? true) ? "on" : ""}`} onClick={() => change("khmer_holidays_pause", !(s.khmer_holidays_pause ?? true))} />
+        <button
+          type="button"
+          disabled={saving}
+          aria-label="Cambodia Public Holidays (Khmer Lunar Calendar)"
+          className={"toggle " + ((s.khmer_holidays_pause ?? true) ? "on" : "")}
+          onClick={() => change("khmer_holidays_pause", !(s.khmer_holidays_pause ?? true))}
+        >
+          <span />
+        </button>
       </div>
       <div className="settings-row"><div><b>Alert check interval</b><small>Applies on active Working Time days (Cambodia time)</small></div><select disabled={saving} value={s.alert_interval_minutes} onChange={e=>change("alert_interval_minutes",Number(e.target.value))}>{[5,10,15,20,25,30,35,40,45,50,55,60].map(v=><option key={v} value={v}>{v} minutes</option>)}</select></div>
       {[
@@ -1360,6 +1370,72 @@ function SettingsPage() {
       ))}
       <div className="settings-row"><div><b>Automatic bot alerts</b><small>Report forwarding and dashboard tracking stay active when alerts are off.</small></div><button disabled={saving} className={"toggle "+(s.automation_enabled?"on":"")} onClick={()=>change("automation_enabled",!s.automation_enabled)}><span/></button></div>
       <div className="settings-row"><div><b>Public ngrok dashboard link</b></div><div style={{display:"flex",gap:10,alignItems:"center"}}>{tunnel.active&&<a className="secondary compact" href={tunnel.public_url} target="_blank" rel="noreferrer">Open public dashboard</a>}<button className="secondary compact" onClick={refreshTunnel}>Refresh link</button></div></div>
+
+      <div style={{ marginTop: 28, borderTop: "1px solid #e7ece9", paddingTop: 22 }}>
+        <div style={{ marginBottom: 14 }}>
+          <h3 style={{ margin: 0, fontSize: 16, fontWeight: 800, color: "#192d2b" }}>Bot Rules &amp; Operational Schedule</h3>
+          <p style={{ margin: "4px 0 0", fontSize: 12.5, color: "#677975" }}>All active rules governing 24h/7 dashboard check-in tracking, Group_SO_Controll topic forwarding, and working-time alerts.</p>
+        </div>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: 12 }}>
+          {(s.rules || []).map((rule) => {
+            const isAlways = String(rule.schedule || "").includes("24 Hours");
+            return (
+              <div key={rule.id} style={{ border: "1px solid #e3ebe6", borderRadius: 12, padding: "14px 16px", background: "#fbfdfc", display: "flex", flexDirection: "column", gap: 6 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
+                  <b style={{ fontSize: 13.5, color: "#192d2b", lineHeight: 1.35 }}>{rule.title}</b>
+                  <span style={{ flexShrink: 0, fontSize: 11, fontWeight: 700, padding: "3px 9px", borderRadius: 999, background: isAlways ? "#e6f4ed" : "#eef3f9", color: isAlways ? "#146c4e" : "#285589" }}>
+                    {isAlways ? "24h/7 Active" : "Working Time"}
+                  </span>
+                </div>
+                <div style={{ fontSize: 11.5, fontWeight: 700, color: isAlways ? "#156454" : "#5a6d7c" }}>{rule.schedule}</div>
+                <div style={{ fontSize: 12.5, color: "#526460", lineHeight: 1.5 }}>{rule.detail}</div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      <div style={{ marginTop: 28, borderTop: "1px solid #e7ece9", paddingTop: 22 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10, marginBottom: 14 }}>
+          <div>
+            <h3 style={{ margin: 0, fontSize: 16, fontWeight: 800, color: "#192d2b" }}>Cambodia Public Holidays (Khmer Lunar Calendar)</h3>
+            <p style={{ margin: "4px 0 0", fontSize: 12.5, color: "#677975" }}>Official Cambodia holidays (khmer-lunar-calendar.com). Alerts &amp; follow-up questions pause on these dates while 24h/7 check-in tracking &amp; report forwarding remain active.</p>
+          </div>
+          <span style={{ fontSize: 12, fontWeight: 700, padding: "4px 12px", borderRadius: 999, background: (s.khmer_holidays_pause ?? true) ? "#e6f4ed" : "#f3f4f6", color: (s.khmer_holidays_pause ?? true) ? "#146c4e" : "#6b7280" }}>
+            {(s.khmer_holidays_pause ?? true) ? `${(s.holidays || []).length} Holidays Protected` : "Holiday Pause Off"}
+          </span>
+        </div>
+        <div className="table-wrap" style={{ maxHeight: 420, overflow: "auto", border: "1px solid #e3ebe6", borderRadius: 12 }}>
+          <table>
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Holiday Name (English &amp; Khmer)</th>
+                <th>Alert Rules &amp; Questions</th>
+                <th>Check-In Tracking &amp; Topic Forwarding</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(s.holidays || []).map((h) => (
+                <tr key={h.date} style={h.is_today ? { background: "#eef8f3", fontWeight: 700 } : undefined}>
+                  <td style={{ whiteSpace: "nowrap", fontWeight: 600 }}>{h.display_date}{h.is_today ? " · Today" : ""}</td>
+                  <td>{h.name}</td>
+                  <td>
+                    <span style={{ display: "inline-block", fontSize: 11.5, fontWeight: 700, padding: "3px 10px", borderRadius: 999, background: (s.khmer_holidays_pause ?? true) ? "#fef3c7" : "#f3f4f6", color: (s.khmer_holidays_pause ?? true) ? "#92400e" : "#4b5563" }}>
+                      {(s.khmer_holidays_pause ?? true) ? "Paused on Holiday" : "Active if Mon–Fri"}
+                    </span>
+                  </td>
+                  <td>
+                    <span style={{ display: "inline-block", fontSize: 11.5, fontWeight: 700, padding: "3px 10px", borderRadius: 999, background: "#e6f4ed", color: "#146c4e" }}>
+                      24h/7 Active
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
       </>}
     </div>
   );

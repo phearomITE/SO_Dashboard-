@@ -952,7 +952,7 @@ def update_dealer_origin(dealer_key: str, body: LocationBody, request: Request,
 
 @router.get("/admin/settings")
 def get_settings(_admin: str = Depends(current_admin)):
-    from app.bot_control import get_bot_control, get_khmer_holidays_pause, get_working_days
+    from app.bot_control import get_bot_control, get_khmer_holidays_pause, get_working_days, list_bot_rules, list_khmer_holidays
     from app.config import ALERT_INTERVAL_MINUTES
     from app.question_settings import get_question_settings
     with db.Session() as session:
@@ -960,12 +960,14 @@ def get_settings(_admin: str = Depends(current_admin)):
                 "alert_interval_minutes": int(state(session, "alert_interval_minutes", {}).get("minutes", ALERT_INTERVAL_MINUTES)),
                 "questions": get_question_settings(session),
                 "working_days": get_working_days(session),
-                "khmer_holidays_pause": get_khmer_holidays_pause(session)}
+                "khmer_holidays_pause": get_khmer_holidays_pause(session),
+                "holidays": list_khmer_holidays(),
+                "rules": list_bot_rules()}
 
 
 @router.patch("/admin/settings")
 def update_settings(body: SettingsBody, request: Request, admin: str = Depends(current_admin)):
-    from app.bot_control import get_bot_control, get_khmer_holidays_pause, get_working_days, set_automation, set_khmer_holidays_pause, set_working_days
+    from app.bot_control import get_bot_control, get_khmer_holidays_pause, get_working_days, list_bot_rules, list_khmer_holidays, set_automation, set_khmer_holidays_pause, set_working_days
     from app.config import ALERT_INTERVAL_MINUTES
     from app.question_settings import get_question_settings, update_question_settings
     changed = body.model_dump(exclude_none=True)
@@ -993,7 +995,9 @@ def update_settings(body: SettingsBody, request: Request, admin: str = Depends(c
                  "alert_interval_minutes": state(session, "alert_interval_minutes", {}).get("minutes", ALERT_INTERVAL_MINUTES),
                  "questions": get_question_settings(session),
                  "working_days": get_working_days(session),
-                 "khmer_holidays_pause": get_khmer_holidays_pause(session)}
+                 "khmer_holidays_pause": get_khmer_holidays_pause(session),
+                 "holidays": list_khmer_holidays(),
+                 "rules": list_bot_rules()}
         _audit(session.connection(), admin, "update", "settings", "global", before=before, after=after)
     invalidate_cache(request)
     return after

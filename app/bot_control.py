@@ -91,6 +91,81 @@ def set_khmer_holidays_pause(s, pause_on_holidays: bool, changed_by=None, change
     put(s, KHMER_HOLIDAYS_KEY, payload)
     return bool(pause_on_holidays)
 
+
+def list_khmer_holidays(year: int | None = None) -> list[dict]:
+    """Return the full chronological list of official Cambodia Public Holidays for the given year."""
+    from datetime import date as _date
+    current = now()
+    target_year = int(year or current.year)
+    today_d = current.date()
+    merged: dict[tuple[int, int], str] = dict(FIXED_KHMER_HOLIDAYS)
+    merged.update(LUNAR_KHMER_HOLIDAYS_BY_YEAR.get(target_year, {}))
+    weekday_short = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+    items: list[dict] = []
+    for (month, day), title in sorted(merged.items()):
+        try:
+            d = _date(target_year, month, day)
+        except ValueError:
+            continue
+        items.append({
+            "date": d.isoformat(),
+            "display_date": f"{d:%d %b %Y} ({weekday_short[d.weekday()]})",
+            "name": title,
+            "is_today": d == today_d,
+            "is_weekend": d.weekday() in (5, 6),
+            "alert_status": "Alerts & Follow-up Paused",
+            "tracking_status": "24h/7 Tracking & Forwarding Active",
+        })
+    return items
+
+
+def list_bot_rules() -> list[dict]:
+    """Return the complete catalog of active operational rules for the Setting page."""
+    return [
+        {
+            "id": "tracking_24_7",
+            "title": "24h/7 Dashboard Check-In & Data Tracking (00:00 AM – 00:00 AM, Mon–Sun & Holidays)",
+            "schedule": "24 Hours / 7 Days (Always Active)",
+            "detail": "Every GPS location pin, photo report, and form sent by SO/SS in all 65 Execution groups is tracked 24h/7 and updates Live Map Check In, Performance, Plan Sale / Actual Plan, and Report GP (live 10s).",
+        },
+        {
+            "id": "parasol_topic",
+            "title": "Parasol Topic Forwarding (Group_SO_Controll → Parasol)",
+            "schedule": "24 Hours / 7 Days (Always Active)",
+            "detail": "Forwards report photos + GPS location to the Parasol topic whenever POSM: has any value (1, parasol, 1 parasol, parasol 1, etc.) OR when POSM: is blank and all 4 fields (Water:, C-Cola:, CB ED:/ED:, Exprez:) are filled.",
+        },
+        {
+            "id": "banner_topic",
+            "title": "Banner Report Topic Forwarding (Group_SO_Controll → Banner Report)",
+            "schedule": "24 Hours / 7 Days (Always Active)",
+            "detail": "Forwards report photos + caption to the Banner Report topic whenever Banner Type: has a non-empty value.",
+        },
+        {
+            "id": "morning_talk_al",
+            "title": "Morning Talk & User AL Topic Forwarding (Group_SO_Controll → Morning Talk & User AL)",
+            "schedule": "24 Hours / 7 Days (Always Active)",
+            "detail": "Mirrors Morning Talk attendance reports, auto-detects full-day/half-day Annual Leave (AL), pauses Missing Report alerts for employees on AL, and supports Cancel AL from the dashboard.",
+        },
+        {
+            "id": "working_time_alerts",
+            "title": "Missing Report Alert Check Interval (08:00–11:45 & 13:00–16:45 ICT)",
+            "schedule": "Active Working Time Days Only (Paused on Sat/Sun & Khmer Public Holidays)",
+            "detail": "Checks completed reporting windows (every 5–60 minutes as configured) and posts combined Missing Report alerts + optional 5-minute follow-up questions only on active working days.",
+        },
+        {
+            "id": "plan_and_road_distance",
+            "title": "Wrong Plan & Road Distance Over 10 km Detection",
+            "schedule": "Active Working Time Days Only (Paused on Sat/Sun & Khmer Public Holidays)",
+            "detail": "Calculates OSRM road driving distance (Dealer → Outlet 1 and Outlet → Outlet) and checks actual commune against Plan_SO.xlsx in English (Province, District, Commune, Village).",
+        },
+        {
+            "id": "late_checkin_bell",
+            "title": "Late First Check-In Notification Bell (> 09:00 AM ICT)",
+            "schedule": "Daily from 09:01 AM ICT",
+            "detail": "Dashboard top-bar notification bell lists only SO/SS employees whose first check-in of the day occurred after 09:00 AM (09:01 AM onwards).",
+        },
+    ]
+
 def is_weekend(at=None):
     """Return True on Saturday (5) or Sunday (6) in Cambodia time."""
     current=at or now()
