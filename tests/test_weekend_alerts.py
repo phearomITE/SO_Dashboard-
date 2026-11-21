@@ -51,7 +51,7 @@ def test_weekend_mutes_alerts_but_keeps_report_forwarding_active(monkeypatch, da
 
 
 def test_weekday_runs_alert_scheduler(monkeypatch):
-    day = 23  # Monday
+    day = 18  # Wednesday (non-holiday)
     db.connect("sqlite:///:memory:")
     try:
         with db.session() as session:
@@ -103,6 +103,10 @@ def test_khmer_calendar_holiday_pauses_alerts_while_keeping_forwarding_active(mo
         kny = datetime(2026, 4, 14, 9, 0)
         monkeypatch.setattr(bot_control, "now", lambda: kny)
         with db.session() as session:
+            assert len(bot_control.list_khmer_holidays(session, year=2026)) == 21
+            assert len(bot_control.list_khmer_holidays(session, year=2027)) == 22
+            assert len(bot_control.list_khmer_holidays(session)) == 43
+
             ctrl = bot_control.get_bot_control(session)
             assert ctrl["working_day_active"] is True
             assert ctrl["holiday_muted"] is True
@@ -113,5 +117,19 @@ def test_khmer_calendar_holiday_pauses_alerts_while_keeping_forwarding_active(mo
             # Admin can optionally toggle off holiday pause if needed
             bot_control.set_khmer_holidays_pause(session, False, changed_by=1, changed_at=kny)
             assert bot_control.automation_enabled(session) is True
+            bot_control.set_khmer_holidays_pause(session, True, changed_by=1, changed_at=kny)
+
+            # Adding a custom holiday immediately pauses alerts on that weekday
+            custom_day = datetime(2026, 11, 18, 9, 0)
+            monkeypatch.setattr(bot_control, "now", lambda: custom_day)
+            assert bot_control.automation_enabled(session) is True
+            bot_control.upsert_khmer_holiday(session, "2026-11-18", "Company Special Holiday", changed_by=1, changed_at=custom_day)
+            assert bot_control.automation_enabled(session) is False
+            assert bot_control.khmer_holiday_name(custom_day, s=session) == "Company Special Holiday"
+
+            # Deleting that holiday immediately resumes weekday alerts
+            bot_control.delete_khmer_holiday(session, "2026-11-18", changed_by=1, changed_at=custom_day)
+            assert bot_control.automation_enabled(session) is True
+            assert bot_control.khmer_holiday_name(custom_day, s=session) is None
     finally:
         db.engine.dispose()

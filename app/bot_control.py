@@ -4,79 +4,133 @@ The Telegram process, commands, ingestion, geocoding, warehouse refreshes and
 API remain available while automation is paused. Only unsolicited alerts,
 questions and acknowledgements are muted. Report forwarding stays active.
 """
-from datetime import datetime,timedelta
+from datetime import date,datetime,timedelta
 from app.db import state,put,now
 
 STATE_KEY='bot_automation_v1'
 WORKING_DAYS_KEY='working_days_v1'
 KHMER_HOLIDAYS_KEY='khmer_holidays_v1'
+KHMER_HOLIDAYS_CUSTOM_KEY='khmer_holidays_custom_v1'
 WEEKDAY_KEYS=('mon','tue','wed','thu','fri','sat','sun')
 DEFAULT_WORKING_DAYS={day:idx<5 for idx,day in enumerate(WEEKDAY_KEYS)}
 
-# Official Cambodia Public Holidays & Khmer Lunar Calendar Holidays (https://khmer-lunar-calendar.com/)
+# Official Cambodia Public Holidays & Khmer Lunar Calendar Holidays (2026: 21, 2027: 22; 43 total)
+DEFAULT_CAMBODIA_HOLIDAYS: dict[str, str] = {
+    # 2026 (21 holidays)
+    "2026-01-01": "International New Year's Day",
+    "2026-01-07": "Victory Day over Genocide",
+    "2026-03-08": "International Women's Day",
+    "2026-04-14": "Khmer New Year (Day 1)",
+    "2026-04-15": "Khmer New Year (Day 2)",
+    "2026-04-16": "Khmer New Year (Day 3)",
+    "2026-05-01": "Visak Bochea Day / International Labour Day",
+    "2026-05-05": "Royal Ploughing Ceremony",
+    "2026-05-14": "King Norodom Sihamoni's Birthday",
+    "2026-06-18": "Queen Mother's Birthday",
+    "2026-09-24": "Constitution Day",
+    "2026-10-10": "Pchum Ben Festival (Day 1)",
+    "2026-10-11": "Pchum Ben Festival (Day 2)",
+    "2026-10-12": "Pchum Ben Festival (Day 3)",
+    "2026-10-15": "Commemoration Day of King Father",
+    "2026-10-29": "King's Coronation Day",
+    "2026-11-09": "National Independence Day",
+    "2026-11-23": "Water Festival / Bon Om Touk (Day 1)",
+    "2026-11-24": "Water Festival / Bon Om Touk (Day 2)",
+    "2026-11-25": "Water Festival / Bon Om Touk (Day 3)",
+    "2026-12-29": "Peace Day in Cambodia",
+    # 2027 (22 holidays)
+    "2027-01-01": "International New Year's Day",
+    "2027-01-07": "Victory Day over Genocide",
+    "2027-03-08": "International Women's Day",
+    "2027-04-14": "Khmer New Year (Day 1)",
+    "2027-04-15": "Khmer New Year (Day 2)",
+    "2027-04-16": "Khmer New Year (Day 3)",
+    "2027-05-01": "International Labour Day",
+    "2027-05-14": "King Norodom Sihamoni's Birthday",
+    "2027-05-20": "Visak Bochea Day",
+    "2027-05-24": "Royal Ploughing Ceremony",
+    "2027-06-18": "Queen Mother's Birthday",
+    "2027-09-24": "Constitution Day",
+    "2027-09-29": "Pchum Ben Festival (Day 1)",
+    "2027-09-30": "Pchum Ben Festival (Day 2)",
+    "2027-10-01": "Pchum Ben Festival (Day 3)",
+    "2027-10-15": "Commemoration Day of King Father",
+    "2027-10-29": "King's Coronation Day",
+    "2027-11-09": "National Independence Day",
+    "2027-11-13": "Water Festival / Bon Om Touk (Day 1)",
+    "2027-11-14": "Water Festival / Bon Om Touk (Day 2)",
+    "2027-11-15": "Water Festival / Bon Om Touk (Day 3)",
+    "2027-12-29": "Peace Day in Cambodia",
+}
+COVERED_HOLIDAY_YEARS = {2026, 2027}
+
+# Fixed-date fallback for years outside 2026–2027
 FIXED_KHMER_HOLIDAYS: dict[tuple[int, int], str] = {
-    (1, 1): "International New Year Day (ទិវាចូលឆ្នាំសកល)",
-    (1, 7): "Victory over Genocide Day (ទិវាជ័យជម្នះលើរបបប្រល័យពូជសាសន៍)",
-    (3, 8): "International Women's Day (ទិវានារីអន្តរជាតិ)",
-    (4, 14): "Khmer New Year Day 1 (ពិធីបុណ្យចូលឆ្នាំថ្មីប្រពៃណីជាតិ - មហាសង្ក្រាន្ត)",
-    (4, 15): "Khmer New Year Day 2 (ពិធីបុណ្យចូលឆ្នាំថ្មីប្រពៃណីជាតិ - វារៈវ័នបត)",
-    (4, 16): "Khmer New Year Day 3 (ពិធីបុណ្យចូលឆ្នាំថ្មីប្រពៃណីជាតិ - វារៈឡើងស័ក)",
-    (5, 1): "International Labor Day (ទិវាពលកម្មអន្តរជាតិ)",
-    (5, 14): "King Norodom Sihamoni's Birthday (ព្រះរាជពិធីបុណ្យចម្រើនព្រះជន្មព្រះមហាក្សត្រ)",
-    (6, 18): "Queen Mother's Birthday (ព្រះរាជពិធីបុណ្យចម្រើនព្រះជន្មសម្ដេចម៉ែ)",
-    (9, 24): "Constitution Day (ទិវាប្រកាសរដ្ឋធម្មនុញ្ញ)",
-    (10, 15): "Commemoration Day of King's Father (ទិវាប្រារព្ធពិធីគោរពព្រះវិញ្ញាណក្ខន្ធព្រះបរមរតនកោដ្ឋ)",
-    (10, 29): "King's Coronation Day (ព្រះរាជពិធីគ្រងព្រះបរមរាជសម្បត្តិ)",
-    (11, 9): "Independence Day (ទិវាបុណ្យឯករាជ្យជាតិ)",
-    (12, 29): "Peace Day in Cambodia (ទិវាសន្តិភាពនៅកម្ពុជា)",
+    (1, 1): "International New Year's Day",
+    (1, 7): "Victory Day over Genocide",
+    (3, 8): "International Women's Day",
+    (4, 14): "Khmer New Year (Day 1)",
+    (4, 15): "Khmer New Year (Day 2)",
+    (4, 16): "Khmer New Year (Day 3)",
+    (5, 1): "International Labour Day",
+    (5, 14): "King Norodom Sihamoni's Birthday",
+    (6, 18): "Queen Mother's Birthday",
+    (9, 24): "Constitution Day",
+    (10, 15): "Commemoration Day of King Father",
+    (10, 29): "King's Coronation Day",
+    (11, 9): "National Independence Day",
+    (12, 29): "Peace Day in Cambodia",
 }
 
-# Lunar-dependent Khmer Holidays by Year (Meak Bochea, Visak Bochea, Royal Ploughing, Pchum Ben, Water Festival)
 LUNAR_KHMER_HOLIDAYS_BY_YEAR: dict[int, dict[tuple[int, int], str]] = {
     2025: {
-        (2, 12): "Meak Bochea Day (ពិធីបុណ្យមាឃបូជា)",
-        (5, 11): "Visak Bochea Day (ពិធីបុណ្យវិសាខបូជា)",
-        (5, 15): "Royal Ploughing Ceremony (ព្រះរាជពិធីច្រត់ព្រះនង្គ័ល)",
-        (9, 21): "Pchum Ben Day 1 (ពិធីបុណ្យភ្ជុំបិណ្ឌ)",
-        (9, 22): "Pchum Ben Day 2 (ពិធីបុណ្យភ្ជុំបិណ្ឌ)",
-        (9, 23): "Pchum Ben Day 3 (ពិធីបុណ្យភ្ជុំបិណ្ឌ)",
-        (11, 4): "Water Festival Day 1 (ព្រះរាជពិធីបុណ្យអុំទូក)",
-        (11, 5): "Water Festival Day 2 (ព្រះរាជពិធីបុណ្យអុំទូក)",
-        (11, 6): "Water Festival Day 3 (ព្រះរាជពិធីបុណ្យអុំទូក)",
-    },
-    2026: {
-        (3, 3): "Meak Bochea Day (ពិធីបុណ្យមាឃបូជា)",
-        (5, 31): "Visak Bochea Day (ពិធីបុណ្យវិសាខបូជា)",
-        (6, 4): "Royal Ploughing Ceremony (ព្រះរាជពិធីច្រត់ព្រះនង្គ័ល)",
-        (10, 10): "Pchum Ben Day 1 (ពិធីបុណ្យភ្ជុំបិណ្ឌ)",
-        (10, 11): "Pchum Ben Day 2 (ពិធីបុណ្យភ្ជុំបិណ្ឌ)",
-        (10, 12): "Pchum Ben Day 3 (ពិធីបុណ្យភ្ជុំបិណ្ឌ)",
-        (11, 24): "Water Festival Day 1 (ព្រះរាជពិធីបុណ្យអុំទូក)",
-        (11, 25): "Water Festival Day 2 (ព្រះរាជពិធីបុណ្យអុំទូក)",
-        (11, 26): "Water Festival Day 3 (ព្រះរាជពិធីបុណ្យអុំទូក)",
-    },
-    2027: {
-        (2, 21): "Meak Bochea Day (ពិធីបុណ្យមាឃបូជា)",
-        (5, 20): "Visak Bochea Day (ពិធីបុណ្យវិសាខបូជា)",
-        (5, 24): "Royal Ploughing Ceremony (ព្រះរាជពិធីច្រត់ព្រះនង្គ័ល)",
-        (9, 29): "Pchum Ben Day 1 (ពិធីបុណ្យភ្ជុំបិណ្ឌ)",
-        (9, 30): "Pchum Ben Day 2 (ពិធីបុណ្យភ្ជុំបិណ្ឌ)",
-        (10, 1): "Pchum Ben Day 3 (ពិធីបុណ្យភ្ជុំបិណ្ឌ)",
-        (11, 13): "Water Festival Day 1 (ព្រះរាជពិធីបុណ្យអុំទូក)",
-        (11, 14): "Water Festival Day 2 (ព្រះរាជពិធីបុណ្យអុំទូក)",
-        (11, 15): "Water Festival Day 3 (ព្រះរាជពិធីបុណ្យអុំទូក)",
+        (2, 12): "Meak Bochea Day",
+        (5, 11): "Visak Bochea Day",
+        (5, 15): "Royal Ploughing Ceremony",
+        (9, 21): "Pchum Ben Festival (Day 1)",
+        (9, 22): "Pchum Ben Festival (Day 2)",
+        (9, 23): "Pchum Ben Festival (Day 3)",
+        (11, 4): "Water Festival / Bon Om Touk (Day 1)",
+        (11, 5): "Water Festival / Bon Om Touk (Day 2)",
+        (11, 6): "Water Festival / Bon Om Touk (Day 3)",
     },
 }
 
-def khmer_holiday_name(at=None) -> str | None:
+def _holiday_overrides(s=None) -> tuple[dict[str, str], set[str]]:
+    saved = state(s, KHMER_HOLIDAYS_CUSTOM_KEY, {}) if s is not None else {}
+    raw_added = saved.get("added") or {}
+    added = {str(k).strip(): str(v).strip() for k, v in raw_added.items() if str(k).strip() and str(v).strip()}
+    removed = {str(x).strip() for x in (saved.get("removed") or []) if str(x).strip()}
+    return added, removed
+
+def get_holiday_map(s=None) -> dict[str, str]:
+    """Return all configured Cambodia public holidays mapped by YYYY-MM-DD."""
+    added, removed = _holiday_overrides(s)
+    merged: dict[str, str] = {
+        iso: title for iso, title in DEFAULT_CAMBODIA_HOLIDAYS.items() if iso not in removed
+    }
+    for iso, title in added.items():
+        if iso not in removed:
+            merged[iso] = title
+    return merged
+
+def khmer_holiday_name(at=None, s=None) -> str | None:
     """Return the Cambodia public holiday name for the given Cambodia date, or None."""
     current = at or now()
     d = current.date() if isinstance(current, datetime) else current
+    iso = d.isoformat()
+    _, removed = _holiday_overrides(s)
+    if iso in removed:
+        return None
+    holiday_map = get_holiday_map(s)
+    if iso in holiday_map:
+        return holiday_map[iso]
+    if d.year in COVERED_HOLIDAY_YEARS:
+        return None
     key = (d.month, d.day)
     if key in FIXED_KHMER_HOLIDAYS:
         return FIXED_KHMER_HOLIDAYS[key]
-    year_map = LUNAR_KHMER_HOLIDAYS_BY_YEAR.get(d.year, {})
-    return year_map.get(key)
+    return LUNAR_KHMER_HOLIDAYS_BY_YEAR.get(d.year, {}).get(key)
 
 def get_khmer_holidays_pause(s) -> bool:
     saved = state(s, KHMER_HOLIDAYS_KEY, {})
@@ -92,31 +146,77 @@ def set_khmer_holidays_pause(s, pause_on_holidays: bool, changed_by=None, change
     return bool(pause_on_holidays)
 
 
-def list_khmer_holidays(year: int | None = None) -> list[dict]:
-    """Return the full chronological list of official Cambodia Public Holidays for the given year."""
-    from datetime import date as _date
+def list_khmer_holidays(s=None, year: int | None = None) -> list[dict]:
+    """Return chronological list of Cambodia Public Holidays (all years or filtered by year)."""
     current = now()
-    target_year = int(year or current.year)
     today_d = current.date()
-    merged: dict[tuple[int, int], str] = dict(FIXED_KHMER_HOLIDAYS)
-    merged.update(LUNAR_KHMER_HOLIDAYS_BY_YEAR.get(target_year, {}))
-    weekday_short = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+    holiday_map = get_holiday_map(s)
+    weekday_full = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
     items: list[dict] = []
-    for (month, day), title in sorted(merged.items()):
+    for iso, title in sorted(holiday_map.items()):
         try:
-            d = _date(target_year, month, day)
+            d = date.fromisoformat(iso)
         except ValueError:
             continue
+        if year is not None and d.year != int(year):
+            continue
         items.append({
-            "date": d.isoformat(),
-            "display_date": f"{d:%d %b %Y} ({weekday_short[d.weekday()]})",
+            "date": iso,
+            "year": d.year,
+            "weekday": weekday_full[d.weekday()],
+            "display_date": f"{iso} ({weekday_full[d.weekday()]})",
             "name": title,
             "is_today": d == today_d,
             "is_weekend": d.weekday() in (5, 6),
-            "alert_status": "Alerts & Follow-up Paused",
-            "tracking_status": "24h/7 Tracking & Forwarding Active",
         })
     return items
+
+
+def upsert_khmer_holiday(s, iso_date: str, name: str, old_date: str | None = None, changed_by=None, changed_at=None) -> list[dict]:
+    """Add or update a Cambodia public holiday persistently and return the updated list."""
+    parsed = date.fromisoformat(str(iso_date).strip())
+    iso = parsed.isoformat()
+    clean_name = " ".join(str(name or "").split()).strip()
+    if not clean_name:
+        raise ValueError("Holiday name is required.")
+    added, removed = _holiday_overrides(s)
+    if old_date:
+        old_iso = date.fromisoformat(str(old_date).strip()).isoformat()
+        if old_iso != iso:
+            added.pop(old_iso, None)
+            if old_iso in DEFAULT_CAMBODIA_HOLIDAYS:
+                removed.add(old_iso)
+    removed.discard(iso)
+    added[iso] = clean_name
+    payload = {
+        "added": dict(sorted(added.items())),
+        "removed": sorted(removed),
+    }
+    if changed_by is not None:
+        payload["changed_by"] = int(changed_by)
+    if changed_at is not None:
+        payload["changed_at"] = changed_at.isoformat()
+    put(s, KHMER_HOLIDAYS_CUSTOM_KEY, payload)
+    return list_khmer_holidays(s)
+
+
+def delete_khmer_holiday(s, iso_date: str, changed_by=None, changed_at=None) -> list[dict]:
+    """Remove a Cambodia public holiday persistently and return the updated list."""
+    iso = date.fromisoformat(str(iso_date).strip()).isoformat()
+    added, removed = _holiday_overrides(s)
+    added.pop(iso, None)
+    if iso in DEFAULT_CAMBODIA_HOLIDAYS:
+        removed.add(iso)
+    payload = {
+        "added": dict(sorted(added.items())),
+        "removed": sorted(removed),
+    }
+    if changed_by is not None:
+        payload["changed_by"] = int(changed_by)
+    if changed_at is not None:
+        payload["changed_at"] = changed_at.isoformat()
+    put(s, KHMER_HOLIDAYS_CUSTOM_KEY, payload)
+    return list_khmer_holidays(s)
 
 
 def list_bot_rules() -> list[dict]:
@@ -200,7 +300,7 @@ def get_bot_control(s):
     working_days=get_working_days(s)
     working_day_active=bool(working_days.get(WEEKDAY_KEYS[current.weekday()],current.weekday()<5))
     holiday_pause_enabled=get_khmer_holidays_pause(s)
-    holiday_name=khmer_holiday_name(current)
+    holiday_name=khmer_holiday_name(current,s=s)
     holiday_muted=bool(holiday_pause_enabled and holiday_name)
     weekend_muted=(not working_day_active) or holiday_muted
     return {

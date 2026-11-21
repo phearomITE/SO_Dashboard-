@@ -1910,3 +1910,381 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   opacity: 0.6;
   cursor: not-allowed;
 }
+
+/* Bot Tracking & Miss Report Rules Card */
+.sa-settings-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.sa-rules-panel {
+  padding: 0;
+  overflow: hidden;
+}
+
+.sa-rules-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 20px 24px;
+  border-bottom: 1px solid #edf1ed;
+}
+
+.sa-rules-head h2 {
+  margin: 0;
+  font-size: 16.5px;
+  font-weight: 800;
+  color: #192d2b;
+}
+
+.sa-rules-head p {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: #677975;
+}
+
+.sa-rules-head-icon {
+  width: 38px;
+  height: 38px;
+  flex: 0 0 38px;
+  border-radius: 50%;
+  background: #f4f7f5;
+  color: #7d8e8a;
+  display: grid;
+  place-items: center;
+}
+
+.sa-rule-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 18px 24px;
+  border-bottom: 1px solid #edf1ed;
+}
+
+.sa-rule-row:last-child {
+  border-bottom: 0;
+}
+
+.sa-rule-icon {
+  width: 40px;
+  height: 40px;
+  flex: 0 0 40px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  margin-top: 2px;
+}
+
+.sa-rule-icon.is-green {
+  background: #eaf6ef;
+  color: #157a54;
+}
+
+.sa-rule-icon.is-purple {
+  background: #f3effe;
+  color: #6c46d8;
+}
+
+.sa-rule-icon.is-blue {
+  background: #eaf1fe;
+  color: #2563eb;
+}
+
+.sa-rule-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.sa-rule-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.sa-rule-top h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 800;
+  color: #192d2b;
+}
+
+.sa-rule-top p {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: #677975;
+  line-height: 1.45;
+}
+
+.sa-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+
+.sa-status-pill i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  display: inline-block;
+}
+
+.sa-status-pill.is-active {
+  background: #e7f6ee;
+  color: #157a54;
+  border-color: #c5e8d5;
+}
+
+.sa-status-pill.is-muted {
+  background: #f3f5f4;
+  color: #6b7b77;
+  border-color: #dfe6e2;
+}
+
+.sa-status-pill.is-clickable {
+  cursor: pointer;
+}
+
+.sa-shift-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.sa-shift-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 6px;
+  background: #f2f5f3;
+  color: #364946;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.sa-holiday-header-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.sa-year-tabs {
+  display: inline-flex;
+  align-items: center;
+  background: #f3f6f4;
+  border-radius: 999px;
+  padding: 3px;
+  gap: 2px;
+}
+
+.sa-year-tab {
+  border: 0;
+  background: transparent;
+  color: #536662;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 5px 12px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.sa-year-tab.is-selected {
+  background: #146c4e;
+  color: #ffffff;
+}
+
+.sa-holiday-form-bar {
+  margin-top: 14px;
+  padding: 12px 14px;
+  background: #f8faf9;
+  border: 1px solid #e3ebe6;
+  border-radius: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.sa-holiday-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 0;
+}
+
+.sa-holiday-field span {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #5d706c;
+}
+
+.sa-holiday-field input {
+  height: 36px;
+  border: 1px solid #d5e0da;
+  border-radius: 8px;
+  padding: 0 12px;
+  font-size: 13px;
+  color: #192d2b;
+  background: #ffffff;
+  box-sizing: border-box;
+}
+
+.sa-holiday-field--date {
+  width: 170px;
+}
+
+.sa-holiday-field--name {
+  flex: 1 1 260px;
+  min-width: 200px;
+}
+
+.sa-holiday-form-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sa-add-holiday-btn {
+  height: 36px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 8px;
+  background: #146c4e;
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.sa-add-holiday-btn:hover:not(:disabled) {
+  background: #0f563e;
+}
+
+.sa-add-holiday-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.sa-holiday-grid {
+  margin-top: 14px;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.sa-holiday-card {
+  border: 1px solid #e3ebe6;
+  background: #ffffff;
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.sa-holiday-card:hover {
+  border-color: #b7d2c4;
+}
+
+.sa-holiday-card.is-today {
+  background: #eef8f3;
+  border-color: #146c4e;
+}
+
+.sa-holiday-card.is-editing {
+  border-color: #2563eb;
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.12);
+}
+
+.sa-holiday-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.sa-holiday-card-top b {
+  font-size: 12px;
+  font-weight: 700;
+  color: #192d2b;
+  line-height: 1.35;
+}
+
+.sa-holiday-card span {
+  font-size: 11.5px;
+  color: #677975;
+  line-height: 1.35;
+}
+
+.sa-holiday-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.sa-icon-btn {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #7d8e8a;
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.sa-icon-btn:hover:not(:disabled) {
+  background: #f2f5f3;
+  color: #192d2b;
+}
+
+.sa-icon-btn.is-delete:hover:not(:disabled) {
+  background: #fef2f2;
+  color: #b91c1c;
+}
+
+@media (max-width: 1240px) {
+  .sa-holiday-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 820px) {
+  .sa-holiday-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .sa-rule-row,
+  .sa-rules-head {
+    padding: 16px;
+  }
+}
+
+@media (max-width: 520px) {
+  .sa-holiday-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sa-holiday-field--date {
+    width: 100%;
+  }
+}

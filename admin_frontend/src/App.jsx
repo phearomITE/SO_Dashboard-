@@ -1251,6 +1251,11 @@ function SettingsPage() {
   const [saving,setSaving]=useState(false);
   const [error,setError]=useState("");
   const [tunnel,setTunnel]=useState({active:false,public_url:"",message:"Checking ngrok…"});
+  const [yearTab,setYearTab]=useState("2026");
+  const [holidayDate,setHolidayDate]=useState("");
+  const [holidayName,setHolidayName]=useState("");
+  const [editingHolidayDate,setEditingHolidayDate]=useState(null);
+  const [holidayBusy,setHolidayBusy]=useState(false);
   const refreshTunnel=()=>adminApi("/api/v1/admin/tunnel").then(setTunnel).catch(e=>setTunnel({active:false,public_url:"",message:e.message}));
   const DEFAULT_DAYS = { mon: true, tue: true, wed: true, thu: true, fri: true, sat: false, sun: false };
   const DAY_LABELS = [
@@ -1283,160 +1288,262 @@ function SettingsPage() {
     const next = { ...(s.working_days || DEFAULT_DAYS), [dayKey]: !(s.working_days?.[dayKey]) };
     change("working_days", next);
   }
+  async function saveHoliday(e){
+    e.preventDefault();
+    if(!holidayDate || !holidayName.trim() || holidayBusy) return;
+    setError("");
+    setHolidayBusy(true);
+    try{
+      const result = await adminApi("/api/v1/admin/settings/holidays", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({
+          date: holidayDate,
+          name: holidayName.trim(),
+          old_date: editingHolidayDate || null,
+        }),
+      });
+      setS(prev=>prev?({
+        ...prev,
+        holidays: result.holidays || [],
+        weekend_muted: Boolean(result.automation?.weekend_muted ?? prev.weekend_muted),
+        holiday_muted: Boolean(result.automation?.holiday_muted ?? prev.holiday_muted),
+        holiday_name: result.automation?.holiday_name ?? prev.holiday_name,
+      }):prev);
+      setHolidayDate("");
+      setHolidayName("");
+      setEditingHolidayDate(null);
+    }catch(err){setError(err.message)}finally{setHolidayBusy(false)}
+  }
+  function startEditHoliday(h){
+    setHolidayDate(h.date);
+    setHolidayName(h.name);
+    setEditingHolidayDate(h.date);
+  }
+  function cancelEditHoliday(){
+    setHolidayDate("");
+    setHolidayName("");
+    setEditingHolidayDate(null);
+  }
+  async function removeHoliday(isoDate){
+    if(holidayBusy) return;
+    setError("");
+    setHolidayBusy(true);
+    try{
+      const result = await adminApi(`/api/v1/admin/settings/holidays/${encodeURIComponent(isoDate)}`, { method: "DELETE" });
+      setS(prev=>prev?({
+        ...prev,
+        holidays: result.holidays || [],
+        weekend_muted: Boolean(result.automation?.weekend_muted ?? prev.weekend_muted),
+        holiday_muted: Boolean(result.automation?.holiday_muted ?? prev.holiday_muted),
+        holiday_name: result.automation?.holiday_name ?? prev.holiday_name,
+      }):prev);
+      if(editingHolidayDate === isoDate) cancelEditHoliday();
+    }catch(err){setError(err.message)}finally{setHolidayBusy(false)}
+  }
+
+  const allHolidays = s?.holidays || [];
+  const shownHolidays = yearTab === "all"
+    ? allHolidays
+    : allHolidays.filter(h => String(h.date || "").startsWith(yearTab + "-"));
+  const autoSkipOn = Boolean(s?.khmer_holidays_pause ?? true);
+
   return (
-    <div className="panel" style={{ padding: "4px 24px 24px" }}>
-      <div className="panel-head" style={{ paddingLeft: 0, paddingRight: 0 }}>
-        <div>
-          <h2>Alert Rules & Automation</h2>
-          <p>{s?.weekend_muted ? "Non-working day active: Alert Rules & Automation are paused, while Report Forwarding (Group_SO_Controll topics) and 24h/24h Dashboard Check-In Tracking (00:00 AM – 00:00 AM) remain active." : "Active working day: Alert Rules & Automation are running. Dashboard Check-In tracking & Report Forwarding run 24h/24h (00:00 AM – 00:00 AM, Mon–Sun) across all pages."}</p>
-        </div>
-      </div>
-      {error&&<p className="api-error" role="alert">{error}</p>}
-      {settingsLoading ? <div className="empty" role="status">Loading persisted settings…</div> : !s ? <div className="empty">Settings could not be loaded. Correct the API/database error before changing bot automation.</div> : <>
-      <div className="settings-row">
-        <div>
-          <b>Working Time</b>
-          <small>Choose which days Alert Rules &amp; Automation run. Dashboard Check-In tracking and Report Forwarding run 24h/24h (00:00 AM – 00:00 AM, Mon–Sun) regardless of Working Time.</small>
-        </div>
-        <div className="sa-working-days">
-          {DAY_LABELS.map(([key, label]) => {
-            const on = Boolean((s.working_days || DEFAULT_DAYS)[key]);
-            return (
-              <button
-                key={key}
-                type="button"
-                disabled={saving}
-                aria-pressed={on}
-                className={`sa-day-pill ${on ? "on" : "off"}`}
-                onClick={() => toggleWorkingDay(key)}
-              >
-                {label}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-      <div className="settings-row">
-        <div>
-          <b>Cambodia Public Holidays (Khmer Lunar Calendar)</b>
-          <small>Automatically pause alerts &amp; follow-up questions on official Khmer Calendar holidays (Khmer New Year, Pchum Ben, Water Festival, Royal Ploughing, Visak Bochea, etc. — khmer-lunar-calendar.com) while keeping 24h/7 check-in tracking &amp; report forwarding active.{s.holiday_name ? ` Today: ${s.holiday_name}` : ""}</small>
-        </div>
-        <button
-          type="button"
-          disabled={saving}
-          aria-label="Cambodia Public Holidays (Khmer Lunar Calendar)"
-          className={"toggle " + ((s.khmer_holidays_pause ?? true) ? "on" : "")}
-          onClick={() => change("khmer_holidays_pause", !(s.khmer_holidays_pause ?? true))}
-        >
-          <span />
-        </button>
-      </div>
-      <div className="settings-row"><div><b>Alert check interval</b><small>Applies on active Working Time days (Cambodia time)</small></div><select disabled={saving} value={s.alert_interval_minutes} onChange={e=>change("alert_interval_minutes",Number(e.target.value))}>{[5,10,15,20,25,30,35,40,45,50,55,60].map(v=><option key={v} value={v}>{v} minutes</option>)}</select></div>
-      {[
-        [
-          "wrong_plan",
-          "Wrong Plan Check-in questions",
-          "Ask when actual commune differs from the uploaded plan.",
-        ],
-        [
-          "over_10km",
-          "Road Distance Over 10 km questions",
-          "Alert dealer-to-first and check-in-to-check-in exceptions.",
-        ],
-        [
-          "missing_report_followup",
-          "Missing Report follow-up",
-          "Monitor completed reporting windows and notify controllers.",
-        ],
-        [
-          "reason_acknowledgement",
-          "Acknowledge user reasons",
-          "Send a confirmation after a user submits a follow-up reason.",
-        ],
-      ].map(([k, n, d]) => (
-        <div key={k} className="settings-row">
-          <div>
-            <b>{n}</b>
-            
+    <div className="sa-settings-stack">
+      {error&&<p className="api-error" role="alert" style={{margin:0}}>{error}</p>}
+      {!settingsLoading && s && (
+        <section className="panel sa-rules-panel">
+          <div className="sa-rules-head">
+            <div>
+              <h2>Bot tracking &amp; Miss Report rules</h2>
+              <p>Live operational schedule for 24/7 check-in tracking, Mon–Fri Miss Report alerts, and Cambodia public holidays (Khmer Calendar).</p>
+            </div>
+            <span className="sa-rules-head-icon" aria-hidden="true">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
+            </span>
           </div>
-          <button
-            disabled={saving}
-            className={"toggle " + (s[k] ? "on" : "")}
-            onClick={() => change(k,!s[k])}
-          >
-            <span />
-          </button>
-        </div>
-      ))}
-      <div className="settings-row"><div><b>Automatic bot alerts</b><small>Report forwarding and dashboard tracking stay active when alerts are off.</small></div><button disabled={saving} className={"toggle "+(s.automation_enabled?"on":"")} onClick={()=>change("automation_enabled",!s.automation_enabled)}><span/></button></div>
-      <div className="settings-row"><div><b>Public ngrok dashboard link</b></div><div style={{display:"flex",gap:10,alignItems:"center"}}>{tunnel.active&&<a className="secondary compact" href={tunnel.public_url} target="_blank" rel="noreferrer">Open public dashboard</a>}<button className="secondary compact" onClick={refreshTunnel}>Refresh link</button></div></div>
 
-      <div style={{ marginTop: 28, borderTop: "1px solid #e7ece9", paddingTop: 22 }}>
-        <div style={{ marginBottom: 14 }}>
-          <h3 style={{ margin: 0, fontSize: 16, fontWeight: 800, color: "#192d2b" }}>Bot Rules &amp; Operational Schedule</h3>
-          <p style={{ margin: "4px 0 0", fontSize: 12.5, color: "#677975" }}>All active rules governing 24h/7 dashboard check-in tracking, Group_SO_Controll topic forwarding, and working-time alerts.</p>
-        </div>
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: 12 }}>
-          {(s.rules || []).map((rule) => {
-            const isAlways = String(rule.schedule || "").includes("24 Hours");
-            return (
-              <div key={rule.id} style={{ border: "1px solid #e3ebe6", borderRadius: 12, padding: "14px 16px", background: "#fbfdfc", display: "flex", flexDirection: "column", gap: 6 }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
-                  <b style={{ fontSize: 13.5, color: "#192d2b", lineHeight: 1.35 }}>{rule.title}</b>
-                  <span style={{ flexShrink: 0, fontSize: 11, fontWeight: 700, padding: "3px 9px", borderRadius: 999, background: isAlways ? "#e6f4ed" : "#eef3f9", color: isAlways ? "#146c4e" : "#285589" }}>
-                    {isAlways ? "24h/7 Active" : "Working Time"}
-                  </span>
+          <div className="sa-rule-row">
+            <div className="sa-rule-icon is-green" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9"/><path d="M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5"/><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5"/><path d="M19.1 4.9C23 8.8 23 15.1 19.1 19"/></svg>
+            </div>
+            <div className="sa-rule-body">
+              <div className="sa-rule-top">
+                <div>
+                  <h3>Check-in, Report &amp; Location Tracking — 24/7</h3>
+                  <p>24/7 (Mon–Sun, including weekends &amp; public holidays). Every location pin, sale photo, outlet form, and Group_SO_Controll topic forward (Parasol, Banner, Morning Talk, AL) is always tracked for Live Map &amp; Report GP.</p>
                 </div>
-                <div style={{ fontSize: 11.5, fontWeight: 700, color: isAlways ? "#156454" : "#5a6d7c" }}>{rule.schedule}</div>
-                <div style={{ fontSize: 12.5, color: "#526460", lineHeight: 1.5 }}>{rule.detail}</div>
+                <span className="sa-status-pill is-active">
+                  <i />
+                  Active 24/7
+                </span>
               </div>
-            );
-          })}
-        </div>
-      </div>
-
-      <div style={{ marginTop: 28, borderTop: "1px solid #e7ece9", paddingTop: 22 }}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10, marginBottom: 14 }}>
-          <div>
-            <h3 style={{ margin: 0, fontSize: 16, fontWeight: 800, color: "#192d2b" }}>Cambodia Public Holidays (Khmer Lunar Calendar)</h3>
-            <p style={{ margin: "4px 0 0", fontSize: 12.5, color: "#677975" }}>Official Cambodia holidays (khmer-lunar-calendar.com). Alerts &amp; follow-up questions pause on these dates while 24h/7 check-in tracking &amp; report forwarding remain active.</p>
+            </div>
           </div>
-          <span style={{ fontSize: 12, fontWeight: 700, padding: "4px 12px", borderRadius: 999, background: (s.khmer_holidays_pause ?? true) ? "#e6f4ed" : "#f3f4f6", color: (s.khmer_holidays_pause ?? true) ? "#146c4e" : "#6b7280" }}>
-            {(s.khmer_holidays_pause ?? true) ? `${(s.holidays || []).length} Holidays Protected` : "Holiday Pause Off"}
-          </span>
+
+          <div className="sa-rule-row">
+            <div className="sa-rule-icon is-purple" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 13.5"/></svg>
+            </div>
+            <div className="sa-rule-body">
+              <div className="sa-rule-top">
+                <div>
+                  <h3>Miss Report Alert Schedule — Mon to Fri only</h3>
+                  <p>Monday – Friday (excludes Cambodia public holidays) · Every {s.alert_interval_minutes || 30} minutes during each SO&apos;s working shift:</p>
+                  <div className="sa-shift-chips">
+                    <span className="sa-shift-chip">08:00am–11:45am</span>
+                    <span className="sa-shift-chip">01:00pm–04:45pm</span>
+                    <span className="sa-shift-chip">Mon–Fri ICT</span>
+                    <span className="sa-shift-chip">Parasol &amp; Banner: 24/7</span>
+                    <span className="sa-shift-chip">Late Bell: &gt; 09:00am</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="sa-rule-row sa-rule-row--holidays">
+            <div className="sa-rule-icon is-blue" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/><path d="M8 14h.01M12 14h.01M16 14h.01M8 18h.01M12 18h.01"/></svg>
+            </div>
+            <div className="sa-rule-body">
+              <div className="sa-rule-top">
+                <div>
+                  <h3>Cambodia Public Holidays (Khmer Calendar Auto-Skip)</h3>
+                  <p>Showing {shownHolidays.length} Cambodia public holidays ({yearTab === "all" ? "All" : yearTab}). Add, edit, or remove any holiday date below — changes apply immediately to Miss Report alerts.</p>
+                </div>
+                <div className="sa-holiday-header-controls">
+                  <div className="sa-year-tabs" role="tablist" aria-label="Holiday year filter">
+                    <button type="button" className={`sa-year-tab ${yearTab === "2026" ? "is-selected" : ""}`} onClick={() => setYearTab("2026")}>2026</button>
+                    <button type="button" className={`sa-year-tab ${yearTab === "2027" ? "is-selected" : ""}`} onClick={() => setYearTab("2027")}>2027</button>
+                    <button type="button" className={`sa-year-tab ${yearTab === "all" ? "is-selected" : ""}`} onClick={() => setYearTab("all")}>All ({allHolidays.length})</button>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    className={`sa-status-pill is-clickable ${autoSkipOn ? "is-active" : "is-muted"}`}
+                    onClick={() => change("khmer_holidays_pause", !autoSkipOn)}
+                    title="Toggle Cambodia Public Holiday auto-skip for alerts"
+                  >
+                    <i />
+                    {autoSkipOn ? "Auto-skip ON" : "Auto-skip OFF"}
+                  </button>
+                </div>
+              </div>
+
+              <form className="sa-holiday-form-bar" onSubmit={saveHoliday}>
+                <label className="sa-holiday-field sa-holiday-field--date">
+                  <span>Date</span>
+                  <input type="date" required value={holidayDate} onChange={e => setHolidayDate(e.target.value)} disabled={holidayBusy} />
+                </label>
+                <label className="sa-holiday-field sa-holiday-field--name">
+                  <span>Holiday name</span>
+                  <input type="text" required maxLength={160} placeholder="e.g. Khmer New Year (Day 1)" value={holidayName} onChange={e => setHolidayName(e.target.value)} disabled={holidayBusy} />
+                </label>
+                <div className="sa-holiday-form-actions">
+                  <button type="submit" className="sa-add-holiday-btn" disabled={holidayBusy || !holidayDate || !holidayName.trim()}>
+                    {holidayBusy ? "Saving…" : editingHolidayDate ? "Save holiday" : "+ Add holiday"}
+                  </button>
+                  {editingHolidayDate && (
+                    <button type="button" className="secondary compact" disabled={holidayBusy} onClick={cancelEditHoliday}>Cancel</button>
+                  )}
+                </div>
+              </form>
+
+              <div className="sa-holiday-grid">
+                {shownHolidays.map((h) => (
+                  <div key={h.date} className={`sa-holiday-card ${h.is_today ? "is-today" : ""} ${editingHolidayDate === h.date ? "is-editing" : ""}`}>
+                    <div className="sa-holiday-card-top">
+                      <b>{h.display_date}</b>
+                      <div className="sa-holiday-actions">
+                        <button type="button" className="sa-icon-btn" title="Edit holiday" aria-label={`Edit ${h.date}`} disabled={holidayBusy} onClick={() => startEditHoliday(h)}>
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+                        </button>
+                        <button type="button" className="sa-icon-btn is-delete" title="Remove holiday" aria-label={`Remove ${h.date}`} disabled={holidayBusy} onClick={() => removeHoliday(h.date)}>
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+                        </button>
+                      </div>
+                    </div>
+                    <span>{h.name}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
+
+      <div className="panel" style={{ padding: "4px 24px 24px" }}>
+        <div className="panel-head" style={{ paddingLeft: 0, paddingRight: 0 }}>
+          <div>
+            <h2>Alert Rules &amp; Automation</h2>
+            <p>{s?.weekend_muted ? "Non-working day active: Alert Rules & Automation are paused, while Report Forwarding (Group_SO_Controll topics) and 24h/24h Dashboard Check-In Tracking (00:00 AM – 00:00 AM) remain active." : "Active working day: Alert Rules & Automation are running. Dashboard Check-In tracking & Report Forwarding run 24h/24h (00:00 AM – 00:00 AM, Mon–Sun) across all pages."}</p>
+          </div>
         </div>
-        <div className="table-wrap" style={{ maxHeight: 420, overflow: "auto", border: "1px solid #e3ebe6", borderRadius: 12 }}>
-          <table>
-            <thead>
-              <tr>
-                <th>Date</th>
-                <th>Holiday Name (English &amp; Khmer)</th>
-                <th>Alert Rules &amp; Questions</th>
-                <th>Check-In Tracking &amp; Topic Forwarding</th>
-              </tr>
-            </thead>
-            <tbody>
-              {(s.holidays || []).map((h) => (
-                <tr key={h.date} style={h.is_today ? { background: "#eef8f3", fontWeight: 700 } : undefined}>
-                  <td style={{ whiteSpace: "nowrap", fontWeight: 600 }}>{h.display_date}{h.is_today ? " · Today" : ""}</td>
-                  <td>{h.name}</td>
-                  <td>
-                    <span style={{ display: "inline-block", fontSize: 11.5, fontWeight: 700, padding: "3px 10px", borderRadius: 999, background: (s.khmer_holidays_pause ?? true) ? "#fef3c7" : "#f3f4f6", color: (s.khmer_holidays_pause ?? true) ? "#92400e" : "#4b5563" }}>
-                      {(s.khmer_holidays_pause ?? true) ? "Paused on Holiday" : "Active if Mon–Fri"}
-                    </span>
-                  </td>
-                  <td>
-                    <span style={{ display: "inline-block", fontSize: 11.5, fontWeight: 700, padding: "3px 10px", borderRadius: 999, background: "#e6f4ed", color: "#146c4e" }}>
-                      24h/7 Active
-                    </span>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        {settingsLoading ? <div className="empty" role="status">Loading persisted settings…</div> : !s ? <div className="empty">Settings could not be loaded. Correct the API/database error before changing bot automation.</div> : <>
+        <div className="settings-row">
+          <div>
+            <b>Working Time</b>
+            <small>Choose which days Alert Rules &amp; Automation run. Dashboard Check-In tracking and Report Forwarding run 24h/24h (00:00 AM – 00:00 AM, Mon–Sun) regardless of Working Time.</small>
+          </div>
+          <div className="sa-working-days">
+            {DAY_LABELS.map(([key, label]) => {
+              const on = Boolean((s.working_days || DEFAULT_DAYS)[key]);
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  disabled={saving}
+                  aria-pressed={on}
+                  className={`sa-day-pill ${on ? "on" : "off"}`}
+                  onClick={() => toggleWorkingDay(key)}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
         </div>
+        <div className="settings-row"><div><b>Alert check interval</b><small>Applies on active Working Time days (Cambodia time)</small></div><select disabled={saving} value={s.alert_interval_minutes} onChange={e=>change("alert_interval_minutes",Number(e.target.value))}>{[5,10,15,20,25,30,35,40,45,50,55,60].map(v=><option key={v} value={v}>{v} minutes</option>)}</select></div>
+        {[
+          [
+            "wrong_plan",
+            "Wrong Plan Check-in questions",
+            "Ask when actual commune differs from the uploaded plan.",
+          ],
+          [
+            "over_10km",
+            "Road Distance Over 10 km questions",
+            "Alert dealer-to-first and check-in-to-check-in exceptions.",
+          ],
+          [
+            "missing_report_followup",
+            "Missing Report follow-up",
+            "Monitor completed reporting windows and notify controllers.",
+          ],
+          [
+            "reason_acknowledgement",
+            "Acknowledge user reasons",
+            "Send a confirmation after a user submits a follow-up reason.",
+          ],
+        ].map(([k, n]) => (
+          <div key={k} className="settings-row">
+            <div>
+              <b>{n}</b>
+            </div>
+            <button
+              disabled={saving}
+              className={"toggle " + (s[k] ? "on" : "")}
+              onClick={() => change(k,!s[k])}
+            >
+              <span />
+            </button>
+          </div>
+        ))}
+        <div className="settings-row"><div><b>Automatic bot alerts</b><small>Report forwarding and dashboard tracking stay active when alerts are off.</small></div><button disabled={saving} className={"toggle "+(s.automation_enabled?"on":"")} onClick={()=>change("automation_enabled",!s.automation_enabled)}><span/></button></div>
+        <div className="settings-row"><div><b>Public ngrok dashboard link</b></div><div style={{display:"flex",gap:10,alignItems:"center"}}>{tunnel.active&&<a className="secondary compact" href={tunnel.public_url} target="_blank" rel="noreferrer">Open public dashboard</a>}<button className="secondary compact" onClick={refreshTunnel}>Refresh link</button></div></div>
+        </>}
       </div>
-      </>}
     </div>
   );
 }

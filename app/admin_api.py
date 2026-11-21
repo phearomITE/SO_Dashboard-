@@ -120,6 +120,12 @@ class SettingsBody(BaseModel):
     khmer_holidays_pause: bool | None = None
 
 
+class HolidayBody(BaseModel):
+    date: date
+    name: str = Field(min_length=1, max_length=160)
+    old_date: date | None = None
+
+
 class AttendanceOverride(BaseModel):
     day: date
     attendance: str = Field(pattern=r"^(AL Full Day|AL Morning|AL Afternoon|Present|Not Reported|Clear dashboard AL)$")
@@ -961,7 +967,7 @@ def get_settings(_admin: str = Depends(current_admin)):
                 "questions": get_question_settings(session),
                 "working_days": get_working_days(session),
                 "khmer_holidays_pause": get_khmer_holidays_pause(session),
-                "holidays": list_khmer_holidays(),
+                "holidays": list_khmer_holidays(session),
                 "rules": list_bot_rules()}
 
 
@@ -996,11 +1002,49 @@ def update_settings(body: SettingsBody, request: Request, admin: str = Depends(c
                  "questions": get_question_settings(session),
                  "working_days": get_working_days(session),
                  "khmer_holidays_pause": get_khmer_holidays_pause(session),
-                 "holidays": list_khmer_holidays(),
+                 "holidays": list_khmer_holidays(session),
                  "rules": list_bot_rules()}
         _audit(session.connection(), admin, "update", "settings", "global", before=before, after=after)
     invalidate_cache(request)
     return after
+
+
+@router.post("/admin/settings/holidays")
+def upsert_holiday_endpoint(body: HolidayBody, request: Request, admin: str = Depends(current_admin)):
+    from app.bot_control import KHMER_HOLIDAYS_CUSTOM_KEY, get_bot_control, upsert_khmer_holiday
+    now = db.now()
+    admin_uid = int(os.getenv("DASHBOARD_ADMIN_ID", "0"))
+    with db.Session.begin() as session:
+        before = state(session, KHMER_HOLIDAYS_CUSTOM_KEY, {})
+        try:
+            holidays = upsert_khmer_holiday(
+                session,
+                body.date.isoformat(),
+                body.name,
+                old_date=body.old_date.isoformat() if body.old_date else None,
+                changed_by=admin_uid,
+                changed_at=now,
+            )
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        automation = get_bot_control(session)
+        _audit(session.connection(), admin, "upsert", "holiday", body.date.isoformat(), before=before, after=state(session, KHMER_HOLIDAYS_CUSTOM_KEY, {}))
+    invalidate_cache(request)
+    return {"holidays": holidays, "automation": automation}
+
+
+@router.delete("/admin/settings/holidays/{holiday_date}")
+def delete_holiday_endpoint(holiday_date: date, request: Request, admin: str = Depends(current_admin)):
+    from app.bot_control import KHMER_HOLIDAYS_CUSTOM_KEY, delete_khmer_holiday, get_bot_control
+    now = db.now()
+    admin_uid = int(os.getenv("DASHBOARD_ADMIN_ID", "0"))
+    with db.Session.begin() as session:
+        before = state(session, KHMER_HOLIDAYS_CUSTOM_KEY, {})
+        holidays = delete_khmer_holiday(session, holiday_date.isoformat(), changed_by=admin_uid, changed_at=now)
+        automation = get_bot_control(session)
+        _audit(session.connection(), admin, "delete", "holiday", holiday_date.isoformat(), before=before, after=state(session, KHMER_HOLIDAYS_CUSTOM_KEY, {}))
+    invalidate_cache(request)
+    return {"holidays": holidays, "automation": automation}
 
 
 @router.get("/admin/audit")
