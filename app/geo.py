@@ -14,7 +14,9 @@ from app.config import DATA
 from app.db import Plan,Roster,state
 from sqlalchemy import select
 from app.config import REVERSE_GEOCODING_ENABLED,REVERSE_GEOCODING_URL,REVERSE_GEOCODING_USER_AGENT,ROUTING_ENABLED,ROUTING_URL,ROUTING_USER_AGENT,ROUTING_TIMEOUT_SECONDS
+from app.english_geo import commune_centroid, normalize_checkin_geo as _fast_english_geo
 
+_DEFAULT_DATA = DATA
 _cache=None
 
 # The project operates only in Cambodia.  A small margin is intentional so
@@ -370,6 +372,22 @@ def load_boundaries():
 
 def locate(lat,lon):
     if not is_cambodia_coordinate(lat,lon):return {'geo_issue':'Coordinate outside Cambodia','geo_source':'Rejected'}
+    if DATA == _DEFAULT_DATA:
+        fast = _fast_english_geo(lat=lat, lon=lon)
+        if fast.get('commune_code') and fast.get('province'):
+            c_code = str(fast.get('commune_code') or '')
+            d_code = str(fast.get('district_code') or '') or (c_code[:4] if len(c_code) >= 4 else '')
+            p_code = c_code[:2] if len(c_code) >= 2 else ''
+            return {
+                'province': fast.get('province', ''),
+                'province_code': p_code,
+                'district': fast.get('district', ''),
+                'district_code': d_code,
+                'commune': fast.get('commune', ''),
+                'commune_code': c_code,
+                'village': fast.get('village', ''),
+                'geo_issue': '',
+            }
     pt=Point(float(lon),float(lat))
     boundaries=load_boundaries()
     found=[]
@@ -437,6 +455,10 @@ def plan_locations(s,employee,day,name=''):
 
 def boundary_center(commune_code='',commune=''):
     """Return a representative point inside a planned commune boundary."""
+    if DATA == _DEFAULT_DATA:
+        pt = commune_centroid(commune_code=commune_code, commune=commune)
+        if pt is not None:
+            return pt
     code=str(commune_code or '').strip().lstrip('0');name=' '.join(str(commune or '').casefold().split())
     for geom,raw in load_boundaries():
         p={str(k).lower():str(v) for k,v in raw.items()}

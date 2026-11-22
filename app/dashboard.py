@@ -119,7 +119,7 @@ def _load_dealers_cached(path,modified_ns):
                     region = value.split(":", 1)[1].strip().upper()
         if dealer and 9.8 <= latitude <= 14.75 and 102.3 <= longitude <= 107.7:
             region = DEALER_REGION.get(dealer, region)
-            geo = locate(latitude, longitude)
+            geo = normalize_checkin_geo(lat=latitude, lon=longitude, dealer=dealer)
             output.append({"dealer": dealer, "region": region, "dealer_key": f"{region}-{dealer}".strip("-"),
                            "latitude": latitude, "longitude": longitude,
                            "province": geo.get("province", ""), "district": geo.get("district", ""),

@@ -118,7 +118,12 @@ async def analyze_pin_event(application,event_id):
             if not is_cambodia_coordinate(lat,lon):
                 event.data={**event.data,'analysis_status':'Quarantined: coordinate outside Cambodia'}
                 return
-            geo=data.get('geo') or locate(lat,lon)
+            geo=data.get('geo')
+        if not geo:
+            geo=await asyncio.to_thread(locate,lat,lon)
+        with db.session() as s:
+            event=s.get(Event,event_id)
+            if not event or event.kind!='pin':return
             group=s.get(Group,event.chat)
             title=group.title if group else str(event.chat)
             status,plan_issue=plan_check(s,person.get('employee',''),event.at.date().isoformat(),geo,person.get('name',''))
@@ -148,8 +153,11 @@ async def analyze_pin_event(application,event_id):
         # test fixture has no stored geometry.  Retrying analysis must not call
         # OSRM again, change a previously delivered distance, or duplicate an
         # alert. New pins always persist geometry when routing provides it.
+        is_previous_day_backlog=abs((db.now()-event_at).total_seconds())>2700 and event_at.date()<db.now().date()
         if saved_route.get('kind')==route_kind and saved_route.get('distance_km') is not None:
             distance=saved_route['distance_km'];route_issue=saved_route.get('issue','');route_geometry=saved_route.get('geometry') or []
+        elif is_previous_day_backlog:
+            distance=None;route_issue='Deferred during historical backlog sync';route_geometry=[]
         elif start_lat is not None and start_lon is not None:
             route_result=await road_distance_km(start_lat,start_lon,lat,lon,routing_lock,routing_last,include_geometry=True)
             distance,route_issue=route_result[:2]
@@ -170,7 +178,7 @@ async def analyze_pin_event(application,event_id):
         if abs((db.now()-event_at).total_seconds())>2700 and event_at.date()<db.now().date():
             return
         if status=='Incorrect':
-            center=boundary_center(planned[0].get('commune_code',''),planned[0].get('commune','')) if planned else None
+            center=await asyncio.to_thread(boundary_center,planned[0].get('commune_code',''),planned[0].get('commune','')) if planned else None
             plan_map=f'https://maps.google.com/maps?q={center[0]:.6f},{center[1]:.6f}' if center else 'Unavailable'
             label=plan_period_label(plan_latest.get('filename',''))
             text=(f'🚨 Wrong Plan Check-In ( {label})\nDate: {event_at:%d/%m/%Y}\nGroup: {title}\n'
@@ -184,7 +192,7 @@ async def analyze_pin_event(application,event_id):
                                       {'commune':planned_first.get('commune') or 'មិនមានក្នុងPlan',
                                        'district':planned_first.get('district') or 'មិនមានក្នុងPlan'})
         if previous_snapshot is None:
-            dealer_geo=locate(origin['lat'],origin['lon']) if origin.get('lat') is not None and origin.get('lon') is not None else {}
+            dealer_geo=(await asyncio.to_thread(locate,origin['lat'],origin['lon'])) if origin.get('lat') is not None and origin.get('lon') is not None else {}
             def khmer_route_location(value):
                 commune=html.escape(str(value.get('commune') or 'មិនស្គាល់'))
                 district=html.escape(str(value.get('district') or 'មិនស្គាល់'))
@@ -206,7 +214,7 @@ async def analyze_pin_event(application,event_id):
         if previous_snapshot and distance is not None and distance>ROUTING_ALERT_KM:
             previous_at,previous_mid,previous_data=previous_snapshot
             previous_link=telegram_link(event_chat,previous_mid)
-            previous_geo=previous_data.get('geo') or locate(previous_data.get('lat'),previous_data.get('lon'))
+            previous_geo=previous_data.get('geo') or (await asyncio.to_thread(locate,previous_data.get('lat'),previous_data.get('lon')))
             text=(f'🚨 Check-In Road Distance Over {ROUTING_ALERT_KM:g} km\nDate: {event_at:%d/%m/%Y}\nGroup: {title}\n'
                   f'{position_label}: {who}\nEmployee ID: {person.get("employee","")}\nDealer: {code}\n'
                   f'Leg: Check-in #{position} → Check-in #{position+1}\nRoad Distance: {distance:.2f} km\n'

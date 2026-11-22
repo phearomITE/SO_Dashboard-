@@ -48,6 +48,12 @@ async def thank_for_reason(message):
         # A temporary Telegram delivery error must not roll back the reason.
         log.exception('Reason acknowledgement delivery failed chat=%s',getattr(message,'chat_id',None))
 
+_BACKGROUND_WAREHOUSE_TRIGGERS={
+    'pin_analysis','photo_ocr','quarantined_pin','missing_reason',
+    'missing_reason_fallback','wrong_plan_reason','over_10km_reason',
+    'auto_reconcile_dealer','change_dealer_from',
+}
+
 def _warehouse_refresh_once():
     """Run one complete warehouse transaction in a worker thread."""
     with db.session() as s:return refresh_warehouse(s)
@@ -55,17 +61,38 @@ def _warehouse_refresh_once():
 async def auto_refresh_warehouse(application,trigger):
     """Serialize automatic ETL runs so 65 active groups cannot overlap them."""
     if not WAREHOUSE_ENABLED:return None
-    lock=application.bot_data.setdefault('warehouse_refresh_lock',asyncio.Lock())
-    async with lock:
-        try:
-            result=await asyncio.to_thread(_warehouse_refresh_once)
-            log.info('Automatic warehouse refresh trigger=%s run=%s status=%s',trigger,result[0],result[1])
-            return result
-        except Exception:
-            # The operational command has already committed successfully. ETL
-            # failure must be visible in logs but must not roll back the upload.
-            log.exception('Automatic warehouse refresh failed trigger=%s',trigger)
-            return None
+    bot_data=getattr(application,'bot_data',None)
+    if not isinstance(bot_data,dict):bot_data={}
+    trig=str(trigger or '')
+    is_bg=trig in _BACKGROUND_WAREHOUSE_TRIGGERS or trig.startswith('activity:')
+    if is_bg:
+        last_done=float(bot_data.get('warehouse_last_done',0.0) or 0.0)
+        if time.monotonic()-last_done<15.0:
+            return bot_data.get('warehouse_last_result')
+        if int(bot_data.get('warehouse_bg_waiting',0) or 0)>=1:
+            return bot_data.get('warehouse_last_result')
+        bot_data['warehouse_bg_waiting']=int(bot_data.get('warehouse_bg_waiting',0) or 0)+1
+    lock=bot_data.setdefault('warehouse_refresh_lock',asyncio.Lock())
+    try:
+        async with lock:
+            if is_bg:
+                last_done=float(bot_data.get('warehouse_last_done',0.0) or 0.0)
+                if time.monotonic()-last_done<15.0:
+                    return bot_data.get('warehouse_last_result')
+            try:
+                result=await asyncio.to_thread(_warehouse_refresh_once)
+                bot_data['warehouse_last_done']=time.monotonic()
+                bot_data['warehouse_last_result']=result
+                log.info('Automatic warehouse refresh trigger=%s run=%s status=%s',trigger,result[0],result[1])
+                return result
+            except Exception:
+                # The operational command has already committed successfully. ETL
+                # failure must be visible in logs but must not roll back the upload.
+                log.exception('Automatic warehouse refresh failed trigger=%s',trigger)
+                return None
+    finally:
+        if is_bg:
+            bot_data['warehouse_bg_waiting']=max(0,int(bot_data.get('warehouse_bg_waiting',1) or 1)-1)
 
 def warehouse_caption(result):
     if not result:return 'Power BI warehouse refresh: failed; use /warehouse_status and check logs/bot.log.'
@@ -398,7 +425,7 @@ def leave_alert_text(r,start,end,groups,source,recorded_by=None):
 
 async def command(update,context):
     msg=update.effective_message;uid=update.effective_user.id;chat=update.effective_chat
-    cmd,args=parse(msg.text or '')
+    cmd,args=parse(msg.text or getattr(msg,'caption',None) or '')
     if cmd not in ALL_COMMANDS:
         await msg.reply_text('Unknown command. Send /start for the command list.');return
     if cmd=='start':await msg.reply_text(HELP);return
@@ -408,7 +435,7 @@ async def command(update,context):
         if chat.type=='private':await msg.reply_text('Send your location in the registered reporting group using Telegram Attach → Location.');return
         await msg.reply_text('សូមបងផ្ញើទីតាំង GPS ដោយប្រើ Attach → Location ហើយ Reply ទៅ Report របស់បង🙏');return
     with db.session() as s:
-        g=s.get(Group,chat.id)
+        g=_ensure_reporting_group(s,msg)
         if cmd in ('register_alert_topic','alert_topics'):
             admin(uid)
             if cmd=='register_alert_topic':
@@ -712,7 +739,7 @@ async def command(update,context):
                 output,filename,
                 caption=(f'📊 User AL Summary — {day:%d/%m/%Y}\n'
                          f'Total active users: {total}\nAL: {al_count}\nNot AL: {total-al_count}'),
-                category='user_al')
+                category='user_al',force=True)
             if delivered:
                 await msg.reply_text(f'✅ {filename} sent to the User_AL topic.')
             else:
@@ -749,7 +776,7 @@ async def command(update,context):
             s.commit()
             await send_central_alert(
                 context.application,f'user_al:command:{msg.chat_id}:{msg.message_id}:{r.uid}',
-                leave_alert_text(r,a,b,groups,f'/{cmd}',uid),category='user_al')
+                leave_alert_text(r,a,b,groups,f'/{cmd}',uid),category='user_al',force=True)
             await msg.reply_text(f'{r.name}: {label} alerts paused for {date_text}. Scope: {scope}. Other reporting periods remain active.');return
         if not g:raise ValueError('Group is not registered. A global admin must run /setup_group first.')
         if not can_manage(s,uid,g):raise ValueError('You do not manage this group.')
@@ -1132,7 +1159,15 @@ async def activity(update,context):
             t_reg,t_dlr=str(g.code).split('-',1)
             sender_norm=normalized_person_name(u.full_name)
             if sender_norm:
-                name_matches=[row for row in s.scalars(select(Roster).where(Roster.active==1,Roster.dealer==t_dlr)) if normalized_person_name(row.name)==sender_norm]
+                dealer_rows=list(s.scalars(select(Roster).where(Roster.active==1,Roster.dealer==t_dlr)))
+                name_matches=[row for row in dealer_rows if normalized_person_name(row.name)==sender_norm]
+                if not name_matches:
+                    name_matches=[
+                        row for row in dealer_rows
+                        if len(normalized_person_name(row.name))>=5
+                        and (sender_norm.startswith(normalized_person_name(row.name)+' ')
+                             or normalized_person_name(row.name) in sender_norm)
+                    ]
                 if len(name_matches)==1:
                     r=name_matches[0]
         auto_join=None
@@ -1185,7 +1220,7 @@ async def activity(update,context):
             s.commit()
             await send_central_alert(
                 context.application,f'user_al:standalone:{msg.chat_id}:{msg.message_id}:{r.uid}',
-                al_text,category='user_al')
+                al_text,category='user_al',force=True)
             if automation_enabled(s):
                 await msg.reply_text(f'✅ {r.name}: full-day leave recorded for {at:%d/%m/%Y}. Missing-report alerts are paused for today.')
             return
@@ -1299,7 +1334,7 @@ async def geocode_event(application,eid):
         await analyze_pin_event(application,eid);return
     # Always retry the local boundary first. This upgrades records previously
     # resolved by the online fallback as soon as a KML is installed.
-    geo=locate(lat,lon)
+    geo=await asyncio.to_thread(locate,lat,lon)
     if not is_cambodia_coordinate(lat,lon):
         with db.session() as s:
             event=s.get(Event,eid)
@@ -1333,9 +1368,16 @@ async def backfill_geo_job(context):
     await backfill_geo(context.application)
 
 async def ocr_event(context,eid,msg,at):
+    if abs((db.now()-at).total_seconds())>1800:
+        with db.session() as s:
+            e=s.get(Event,eid)
+            if e:e.data={**e.data,'status':'OK','ocr_issue':'','ocr_done':True}
+        await auto_refresh_warehouse(context.application,'photo_ocr')
+        return
     async with context.application.bot_data['ocr_sem']:
         filename=f'{msg.chat_id}_{msg.message_id}.jpg'
         image_bytes=b''
+        path=None
         try:
             photo=msg.photo[-1] if msg.photo else msg.document
             # Keep a local scratch copy for OCR and persist bytes in PostgreSQL.
@@ -1347,6 +1389,10 @@ async def ocr_event(context,eid,msg,at):
         except Exception as exc:
             log.exception('Photo OCR failed event=%s',eid)
             result={'status':'Review','ocr_issue':f'Photo download failed: {type(exc).__name__}'}
+        finally:
+            if path is not None and (os.getenv('RENDER') or os.getenv('DATABASE_URL')):
+                try:path.unlink(missing_ok=True)
+                except Exception:pass
         with db.session() as s:
             if image_bytes:db.save_report_image(s,filename,msg.chat_id,msg.message_id,image_bytes)
             e=s.get(Event,eid)
@@ -1356,7 +1402,7 @@ async def ocr_event(context,eid,msg,at):
 async def route(update,context):
     if not update.effective_message or not update.effective_user:return
     msg=update.effective_message
-    command_text=(msg.text or '').lstrip()
+    command_text=(msg.text or getattr(msg,'caption',None) or '').lstrip()
     command_name=parse(command_text)[0] if command_text.startswith('/') else ''
     started=time.monotonic()
     if command_name:
@@ -1372,7 +1418,7 @@ async def route(update,context):
             with db.session() as s:
                 u=update.effective_user
                 put(s,f'profile:{u.id}',{'name':u.full_name,'username':u.username or ''})
-            if (msg.text or '').lstrip().startswith('/'):
+            if command_text.startswith('/'):
                 await command(update,context)
             elif msg.document and (msg.document.file_name or '').lower().endswith(('.xlsx','.csv')):
                 await excel_upload(update,context)

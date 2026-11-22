@@ -27,11 +27,11 @@ def central_topic_id(s,category=None):
         if configured:return configured
     return 0 if category == 'parasol' else CENTRAL_ALERT_TOPIC_ID
 
-async def send_central_alert(application,key,text,parse_mode=None,category=None):
+async def send_central_alert(application,key,text,parse_mode=None,category=None,force=False):
     """Mirror an operational alert once to Group_SO_Controll."""
     unique=f'central_alert:{key}'
     with db.session() as s:
-        if not automation_enabled(s):return None
+        if not force and not automation_enabled(s):return None
         if state(s,unique,{}).get('sent'):return None
         chat_id=central_chat_id(s)
         if not chat_id:return None
@@ -49,11 +49,11 @@ async def send_central_alert(application,key,text,parse_mode=None,category=None)
         log.exception('Central alert delivery failed chat=%s key=%s',chat_id,key)
         return None
 
-async def send_central_document(application,key,document,filename,caption='',category=None):
+async def send_central_document(application,key,document,filename,caption='',category=None,force=False):
     """Send one generated file to its registered central alert topic."""
     unique=f'central_alert:{key}'
     with db.session() as s:
-        if not automation_enabled(s):return None
+        if not force and not automation_enabled(s):return None
         if state(s,unique,{}).get('sent'):return None
         chat_id=central_chat_id(s)
         if not chat_id:return None

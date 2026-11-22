@@ -156,7 +156,16 @@ def load_english_location_master() -> dict[str, Any]:
 
 @lru_cache(maxsize=1)
 def load_commune_centroids() -> list[tuple[float, float, str]]:
-    """Load lightweight (lat, lon, commune_code) centroids (~48 KB RAM) from Map_KML.kml."""
+    """Load lightweight (lat, lon, commune_code) centroids (~50 KB RAM)."""
+    precomputed = Path(__file__).with_name("kml_centroids.json")
+    if precomputed.exists():
+        try:
+            import json
+            raw = json.loads(precomputed.read_text(encoding="utf-8"))
+            if isinstance(raw, list) and raw:
+                return [(float(item[0]), float(item[1]), str(item[2])) for item in raw if len(item) >= 3]
+        except Exception:
+            pass
     pts: list[tuple[float, float, str]] = []
     kml_files = sorted((DATA / "boundaries").glob("*.kml"))
     ns = {"k": "http://www.opengis.net/kml/2.2"}
@@ -198,6 +207,22 @@ def load_commune_centroids() -> list[tuple[float, float, str]]:
         except Exception:
             pass
     return pts
+
+
+def commune_centroid(commune_code: str = "", commune: str = "") -> tuple[float, float] | None:
+    """Return (lat, lon) centroid for a commune code or English commune name using the 50 KB index."""
+    maps = load_english_location_master()
+    code = re.sub(r"[^0-9]", "", str(commune_code or "")).lstrip("0")
+    if not code and commune:
+        entry = maps["commune_to_entry"].get(("", str(commune).strip().casefold()))
+        if entry:
+            code = str(entry.get("commune_code") or "").lstrip("0")
+    if not code:
+        return None
+    for lat, lon, c_code in load_commune_centroids():
+        if str(c_code).strip().lstrip("0") == code:
+            return (lat, lon)
+    return None
 
 
 def nearest_commune_code(lat: Any, lon: Any) -> str:
