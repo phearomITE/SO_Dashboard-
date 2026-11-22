@@ -5,12 +5,18 @@ Usage:
 """
 import asyncio
 import os
+import sys
 from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+_TOPIC_DEPS = ROOT / ".venv" / "topic-deps"
+if _TOPIC_DEPS.exists() and str(_TOPIC_DEPS) not in sys.path:
+    sys.path.insert(0, str(_TOPIC_DEPS))
+
 from dotenv import load_dotenv
 from telethon import TelegramClient
 from telethon.sessions import StringSession
 
-ROOT = Path(__file__).resolve().parents[1]
 load_dotenv(ROOT / ".env", encoding="utf-8-sig")
 
 
