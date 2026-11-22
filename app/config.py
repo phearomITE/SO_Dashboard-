@@ -43,4 +43,7 @@ ROUTING_TIMEOUT_SECONDS = float(os.getenv('ROUTING_TIMEOUT_SECONDS','6'))
 WAREHOUSE_ENABLED = os.getenv('WAREHOUSE_ENABLED','true').lower() == 'true'
 WAREHOUSE_INTERVAL_MINUTES = max(1,int(os.getenv('WAREHOUSE_INTERVAL_MINUTES','5')))
 WAREHOUSE_INITIAL_DELAY_SECONDS = max(10,int(os.getenv('WAREHOUSE_INITIAL_DELAY_SECONDS','30')))
+TELETHON_API_ID = (os.getenv('TELETHON_API_ID') or os.getenv('TELEGRAM_API_ID') or '').strip()
+TELETHON_API_HASH = (os.getenv('TELETHON_API_HASH') or os.getenv('TELEGRAM_API_HASH') or '').strip()
+TELETHON_STRING_SESSION = (os.getenv('TELETHON_STRING_SESSION') or os.getenv('TELEGRAM_STRING_SESSION') or '').strip()
 DATA = ROOT / 'data'

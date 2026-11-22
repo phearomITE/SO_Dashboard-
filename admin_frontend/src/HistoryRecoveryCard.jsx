@@ -214,6 +214,11 @@ export default function HistoryRecoveryCard({ api }) {
         </button>
       </form>
 
+      {!loading && configured && (
+        <p style={{ marginTop: 10, fontSize: 12.5, color: "#047857", fontWeight: 600 }}>
+          Telethon session is configured and ready.
+        </p>
+      )}
       {!loading && !configured && (
         <p style={{ marginTop: 10, fontSize: 12.5, color: "#64748b" }}>
           Configure <code>TELETHON_API_ID</code>, <code>TELETHON_API_HASH</code>, and <code>TELETHON_STRING_SESSION</code> on the server (or click <b>Connect Telethon Session</b> above) to enable web &amp; 23:00 ICT automatic recovery.

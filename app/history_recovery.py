@@ -76,9 +76,9 @@ def _parse_hhmm(value: str, fallback: dt_time) -> dt_time:
 def get_recovery_config(s=None) -> dict[str, Any]:
     """Return effective Telethon recovery config (env vars take precedence over DB state)."""
     saved = state(s, CONFIG_KEY, {}) if s is not None else {}
-    env_api_id = (os.getenv("TELETHON_API_ID") or "").strip()
-    env_api_hash = (os.getenv("TELETHON_API_HASH") or "").strip()
-    env_session = (os.getenv("TELETHON_STRING_SESSION") or "").strip()
+    env_api_id = (os.getenv("TELETHON_API_ID") or os.getenv("TELEGRAM_API_ID") or "").strip()
+    env_api_hash = (os.getenv("TELETHON_API_HASH") or os.getenv("TELEGRAM_API_HASH") or "").strip()
+    env_session = (os.getenv("TELETHON_STRING_SESSION") or os.getenv("TELEGRAM_STRING_SESSION") or "").strip()
 
     api_id = env_api_id or str(saved.get("api_id") or "").strip()
     api_hash = env_api_hash or str(saved.get("api_hash") or "").strip()
