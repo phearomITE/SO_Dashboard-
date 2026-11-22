@@ -5,6 +5,7 @@ import ReasonSummaryPage from './ReasonSummaryPage.jsx';
 import DashboardErrorBoundary from './DashboardErrorBoundary.jsx';
 import GPReport from './GPReport.jsx';
 import HistoryRecoveryCard from './HistoryRecoveryCard.jsx';
+import HermesAgentCard from './HermesAgentCard.jsx';
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
@@ -1475,6 +1476,7 @@ function SettingsPage() {
       )}
 
       <HistoryRecoveryCard api={adminApi} />
+      <HermesAgentCard api={adminApi} />
 
       <div className="panel" style={{ padding: "4px 24px 24px" }}>
         <div className="panel-head" style={{ paddingLeft: 0, paddingRight: 0 }}>

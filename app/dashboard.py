@@ -159,6 +159,8 @@ async def lifespan(_app):
                         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
                     )"""))
                 db.ReportImage.__table__.create(db.engine, checkfirst=True)
+                db.HermesIncident.__table__.create(db.engine, checkfirst=True)
+                db.HermesPlaybook.__table__.create(db.engine, checkfirst=True)
                 _app.state.auth_store.initialize()
                 logging.getLogger(__name__).info("Dashboard database tables verified")
                 return

@@ -1240,3 +1240,28 @@ async def history_recovery_verify_code(body: TelethonVerifyCodeBody, request: Re
         raise HTTPException(502, f"Telegram login verification failed: {type(exc).__name__}: {exc}")
     invalidate_cache(request)
     return result
+
+
+class HermesDayBody(BaseModel):
+    day: str | None = Field(default=None, max_length=20)
+
+
+@router.get("/admin/hermes/status")
+def hermes_agent_status(_admin: str = Depends(current_admin)):
+    from app.hermes_agent import get_hermes_status
+    with db.Session() as session:
+        return get_hermes_status(session)
+
+
+@router.post("/admin/hermes/audit-now")
+async def hermes_audit_now(body: HermesDayBody | None = None, _admin: str = Depends(current_admin)):
+    from app.hermes_agent import audit_and_heal_forwarding
+    day = date.fromisoformat(body.day) if (body and body.day) else None
+    return await audit_and_heal_forwarding(target_day=day, notify_if_clean=True, emit_incident=True)
+
+
+@router.post("/admin/hermes/send-summary")
+async def hermes_send_summary(body: HermesDayBody | None = None, _admin: str = Depends(current_admin)):
+    from app.hermes_agent import send_daily_summary_to_detect_error
+    day = date.fromisoformat(body.day) if (body and body.day) else None
+    return await send_daily_summary_to_detect_error(target_day=day)

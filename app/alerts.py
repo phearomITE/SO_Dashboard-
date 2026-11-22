@@ -10,6 +10,7 @@ log=logging.getLogger(__name__)
 TOPIC_CATEGORIES={
     'morning_talk','wrong_plan','over_10km','user_al','distant_dealer',
     'user_in_wrong_group','new_user_join','missing_report','banner_report','parasol',
+    'detect_error',
 }
 
 def central_chat_id(s):

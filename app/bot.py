@@ -104,7 +104,7 @@ def schedule_warehouse_refresh(application,trigger):
     create_task=getattr(application,'create_task',None)
     if WAREHOUSE_ENABLED and callable(create_task):
         create_task(auto_refresh_warehouse(application,trigger))
-ALL_COMMANDS={x:x for x in ['start','myid','chatid','export','export_so_list','remove','restore','al','al_summary','al_morning','al_afternoon','add','change','change_dealer_from','pin','status','alert_now','reset_today','register_topic','register_alert_topic','alert_topics','setup_group','sync_so_list','update_list_so','update_plan','update_location','update_location_master','update_dealer_master','warehouse_refresh','warehouse_status','summary_by_so','export_raw_data','currect_plan','set_dealer_location','dealer_location','add_dealer_location','update_dealer_location','change_alert_interval','change_alert_interval_minutes_15','change_alert_interval_minutes_20','change_alert_interval_minutes_30','alert_interval','questions','stop_bot','start_bot','bot_status','break_bot_1h','break_bot_2h','group_not_morning','group_not_morning_talk','stop_ask','start_ask','ask_status']}
+ALL_COMMANDS={x:x for x in ['start','myid','chatid','export','export_so_list','remove','restore','al','al_summary','al_morning','al_afternoon','add','change','change_dealer_from','pin','status','alert_now','reset_today','register_topic','register_alert_topic','alert_topics','setup_group','sync_so_list','update_list_so','update_plan','update_location','update_location_master','update_dealer_master','warehouse_refresh','warehouse_status','summary_by_so','export_raw_data','currect_plan','set_dealer_location','dealer_location','add_dealer_location','update_dealer_location','change_alert_interval','change_alert_interval_minutes_15','change_alert_interval_minutes_20','change_alert_interval_minutes_30','alert_interval','questions','stop_bot','start_bot','bot_status','break_bot_1h','break_bot_2h','group_not_morning','group_not_morning_talk','stop_ask','start_ask','ask_status','hermes_summary','hermes_status']}
 HELP='''SO Alert Bot
 /myid • /chatid • /status • /pin
 /setup_group | R1-CA2 | TEST_USER_ID1,TEST_USER_ID2
@@ -285,12 +285,13 @@ def alert_topic_category(value):
         'missing report':'missing_report','missing_report':'missing_report',
         'parasol':'parasol',
         'banner report':'banner_report','banner_report':'banner_report','banner':'banner_report',
+        'detect error':'detect_error','detect_error':'detect_error','error':'detect_error','hermes':'detect_error',
     }
     key=' '.join(str(value or '').strip().casefold().replace('-',' ').split())
     key=key.replace('_',' ')
     category=aliases.get(key)
     if not category or category not in TOPIC_CATEGORIES:
-        raise ValueError('Unknown category. Use Morning Talk, Wrong Plan, Over 10Km, User AL, Distant Dealer, User In Wrong Group, New User Join, Missing Report, Banner Report, or Parasol.')
+        raise ValueError('Unknown category. Use Morning Talk, Wrong Plan, Over 10Km, User AL, Distant Dealer, User In Wrong Group, New User Join, Missing Report, Banner Report, Parasol, or Detect Error.')
     return category
 
 def banner_type_value(text):
@@ -463,6 +464,7 @@ async def command(update,context):
                 ('user_in_wrong_group','User In Wrong Group'),
                 ('new_user_join','New User Join'),('missing_report','Missing Report'),
                 ('banner_report','Banner Report'),('parasol','Parasol'),
+                ('detect_error','Detect Error'),
             ]
             central=state(s,'central_alert_chat',{})
             lines=['📌 Central alert topic routing',
@@ -471,6 +473,28 @@ async def command(update,context):
                 value=state(s,f'central_topic:{category}',{})
                 lines.append(f'{label}: {value.get("topic_id","Not registered")}')
             await msg.reply_text('\n'.join(lines));return
+        if cmd in ('hermes_summary','hermes_status'):
+            admin(uid)
+            from app.hermes_agent import get_hermes_status, send_daily_summary_to_detect_error
+            if cmd=='hermes_status':
+                st=get_hermes_status(s)
+                await msg.reply_text(
+                    '🧠 Hermes AI Self-Healing Status\n'
+                    f'Date: {st["today"]}\n'
+                    f'Detect Error Topic ID: {st["detect_error_topic_id"] or "General"}\n'
+                    f'Banner_Report: {st["banner_forwarded"]}/{st["banner_total"]}\n'
+                    f'Parasol: {st["parasol_forwarded"]}/{st["parasol_total"]}\n'
+                    f'Incidents Today: {st["incidents_today"]} (Auto-Fixed: {st["auto_fixed_today"]})\n'
+                    f'Learned Playbooks: {st["learned_playbooks_count"]}'
+                );return
+            target_day=datetime.strptime(args[0],'%Y-%m-%d').date() if args else db.now().date()
+            s.commit()
+            summary=await send_daily_summary_to_detect_error(target_day)
+            await msg.reply_text(
+                f'✅ Hermes daily summary sent to Detect Error topic ({summary["date"]}): '
+                f'Banner {summary["banner_forwarded"]}/{summary["banner_total"]}, '
+                f'Parasol {summary["parasol_forwarded"]}/{summary["parasol_total"]}.'
+            );return
         if cmd in ('stop_bot','start_bot','bot_status','break_bot_1h','break_bot_2h'):
             admin(uid)
             if cmd=='bot_status':
@@ -1458,9 +1482,32 @@ async def error(update,context):
         log.warning('Transient Telegram network warning (%s): %s',err_name,err)
         return
     log.error('Bot operation failed',exc_info=err)
+    try:
+        from app.hermes_agent import handle_incident
+        app_ref=getattr(context,'application',None)
+        if app_ref is not None and err is not None:
+            app_ref.create_task(handle_incident('telegram_bot',err_name or 'Exception',str(err),notify_telegram=True))
+    except Exception:
+        pass
     if isinstance(update,Update) and update.effective_message:
         try:await update.effective_message.reply_text('Operation failed. Check logs/bot.log for details; no successful result is assumed.')
         except Exception:pass
+
+async def hermes_forwarding_audit_job(context):
+    """Audit Banner_Report & Parasol delivery every 15 minutes (24/7) and auto-forward any missed items."""
+    try:
+        from app.hermes_agent import audit_and_heal_forwarding
+        await audit_and_heal_forwarding(target_day=db.now().date(),notify_if_clean=False,emit_incident=True)
+    except Exception:
+        log.exception('Hermes 15-min forwarding audit failed')
+
+async def hermes_daily_summary_job(context):
+    """Send daily Bilingual Banner_Report & Parasol summary by Region & Dealer at 23:15 ICT to Detect Error topic."""
+    try:
+        from app.hermes_agent import send_daily_summary_to_detect_error
+        await send_daily_summary_to_detect_error(db.now().date())
+    except Exception:
+        log.exception('Hermes 23:15 daily summary job failed')
 
 async def nightly_history_recovery_job(context):
     """Automatically backfill missed pins & reports across all groups every day at 23:00 ICT."""
@@ -1484,11 +1531,24 @@ async def post_init(app):
     # Start at the next complete reporting window. Never invent misses during downtime.
     app.bot_data['started']=db.now()
     app.job_queue.run_repeating(tick,interval=20,first=15,job_kwargs={'max_instances':1,'coalesce':True,'misfire_grace_time':60})
+    app.job_queue.run_repeating(
+        hermes_forwarding_audit_job,
+        interval=900,
+        first=180,
+        name='hermes_forwarding_audit_15m',
+        job_kwargs={'max_instances': 1, 'coalesce': True, 'misfire_grace_time': 300},
+    )
     from datetime import time as dt_time
     app.job_queue.run_daily(
         nightly_history_recovery_job,
         time=dt_time(23, 0, tzinfo=TZ),
         name='nightly_history_recovery_23_00',
+        job_kwargs={'max_instances': 1, 'coalesce': True, 'misfire_grace_time': 1800},
+    )
+    app.job_queue.run_daily(
+        hermes_daily_summary_job,
+        time=dt_time(23, 15, tzinfo=TZ),
+        name='hermes_daily_summary_23_15',
         job_kwargs={'max_instances': 1, 'coalesce': True, 'misfire_grace_time': 1800},
     )
     if WAREHOUSE_ENABLED:

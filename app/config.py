@@ -19,6 +19,7 @@ CENTRAL_ALERT_TOPIC_IDS = {
     'missing_report':int(os.getenv('CENTRAL_TOPIC_MISSING_REPORT_ID','0') or 0),
     'parasol':int(os.getenv('CENTRAL_TOPIC_PARASOL_ID','0') or 0),
     'banner_report':int(os.getenv('CENTRAL_TOPIC_BANNER_REPORT_ID','0') or 0),
+    'detect_error':int(os.getenv('CENTRAL_TOPIC_DETECT_ERROR_ID','0') or 0),
 }
 AUTO_RECONCILE_DEALER = os.getenv('AUTO_RECONCILE_DEALER','true').lower() == 'true'
 TOKEN = os.getenv('TELEGRAM_BOT_TOKEN','')
