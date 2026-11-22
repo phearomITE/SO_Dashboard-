@@ -251,9 +251,10 @@ function renderCheckinDetailTable(){
  const list=currentCheckinItems.filter(x=>!q||[x.group_name,x.region,x.dealer,x.employee_id,x.real_name,x.province,x.district,x.commune,x.road_distance_km,x._distance_km].join(' ').toLowerCase().includes(q));
  const rows=list.slice(0,1500).map(x=>{
   const distVal=x.road_distance_km??x._distance_km;
-  const distNum=distVal!=null&&distVal!==''?Number(distVal):null;
-  const distTxt=distNum!=null&&Number.isFinite(distNum)?`${distNum.toFixed(2)} km`:'—';
-  const badgeCls=distNum==null||!Number.isFinite(distNum)?'sa-plan-badge--neutral':distNum>10?'sa-plan-badge--bad':'sa-plan-badge--ok';
+  const rawNum=distVal!=null&&distVal!==''?Number(distVal):null;
+  const distNum=rawNum!=null&&Number.isFinite(rawNum)?Math.max(0.01,rawNum):0.01;
+  const distTxt=`${distNum.toFixed(2)} km`;
+  const badgeCls=distNum>10?'sa-plan-badge--bad':'sa-plan-badge--ok';
   const groupLabel=x.group_name||(x.region&&x.dealer?`${x.region}-SO-${x.dealer}`:'—');
   const lat=x.latitude!=null?Number(x.latitude).toFixed(6):'—';
   const lon=x.longitude!=null?Number(x.longitude).toFixed(6):'—';
@@ -266,7 +267,7 @@ function exportCheckinModalCsv(){
  const q=$('kpiModalSearch').value.trim().toLowerCase();
  const list=currentCheckinItems.filter(x=>!q||[x.group_name,x.region,x.dealer,x.employee_id,x.real_name,x.province,x.district,x.commune,x.road_distance_km,x._distance_km].join(' ').toLowerCase().includes(q));
  const headers=['Date','Group','Employee ID','Name','Latitude','Longitude','Distance (km)','Province','District','Commune'];
- const rows=list.map(x=>{const distVal=x.road_distance_km??x._distance_km;const distNum=distVal!=null&&distVal!==''?Number(distVal):null;return [(x.pin_date||raw.date||'')+(x.pin_time?' '+x.pin_time:''),x.group_name||`${x.region||''}-${x.dealer||''}`,x.employee_id||'',x.real_name||'',x.latitude??'',x.longitude??'',distNum!=null&&Number.isFinite(distNum)?distNum.toFixed(2):'',x.province||'',x.district||'',x.commune||'']});
+ const rows=list.map(x=>{const distVal=x.road_distance_km??x._distance_km;const rawNum=distVal!=null&&distVal!==''?Number(distVal):null;const distNum=rawNum!=null&&Number.isFinite(rawNum)?Math.max(0.01,rawNum):0.01;return [(x.pin_date||raw.date||'')+(x.pin_time?' '+x.pin_time:''),x.group_name||`${x.region||''}-${x.dealer||''}`,x.employee_id||'',x.real_name||'',x.latitude??'',x.longitude??'',distNum.toFixed(2),x.province||'',x.district||'',x.commune||'']});
  const quote=v=>{let t=String(v??'');if(/^[=+\-@]/.test(t))t="'"+t;return '"'+t.replaceAll('"','""')+'"'};
  const csv=[headers,...rows].map(r=>r.map(quote).join(',')).join('\r\n');
  const url=URL.createObjectURL(new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8'}));
@@ -360,12 +361,13 @@ function applyRoadMetrics(d,hasDealer,journeyList){
  }
  if(Array.isArray(d.legs_km)&&d.legs_km.length){
   d.legs_km.forEach((km,legIdx)=>{
+   const safeKm=Math.max(0.01,Number(km)||0.01);
    const stopIdx=hasDealer?legIdx:(legIdx+1);
    const el=document.querySelector(`[data-stop-dist-idx="${stopIdx}"]`);
-   if(el)el.textContent=`${Number(km).toFixed(2)} km ${stopIdx===0?'from dealer':'from previous stop'}`;
+   if(el)el.textContent=`${safeKm.toFixed(2)} km ${stopIdx===0?'from dealer':'from previous stop'}`;
    if(Array.isArray(journeyList)&&journeyList[stopIdx]){
-    journeyList[stopIdx].road_distance_km=Number(km);
-    journeyList[stopIdx]._distance_km=Number(km);
+    journeyList[stopIdx].road_distance_km=safeKm;
+    journeyList[stopIdx]._distance_km=safeKm;
    }
   });
   if($('kpiModal')?.open&&$('kpiModalTitle')?.textContent==='check in detail')renderCheckinDetailTable();

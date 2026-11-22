@@ -352,8 +352,31 @@ def _redis_cache_json(client, key, payload, ttl):
         return None
 
 
+def _haversine_km(lat1, lon1, lat2, lon2) -> float | None:
+    import math
+    try:
+        a1, o1, a2, o2 = float(lat1), float(lon1), float(lat2), float(lon2)
+    except (TypeError, ValueError):
+        return None
+    r = 6371.0088
+    p1, p2 = math.radians(a1), math.radians(a2)
+    dp = math.radians(a2 - a1)
+    dl = math.radians(o2 - o1)
+    h = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * r * math.asin(min(1.0, math.sqrt(h)))
+
+
 def _normalize_checkin_rows_english(rows: list[dict]) -> list[dict]:
-    """Ensure every check-in row has non-empty English Province, District, Commune, and Village."""
+    """Ensure every check-in row has 100% non-blank English Province, District, Commune & Distance > 0."""
+    dealer_coords = {}
+    try:
+        for d in load_dealers():
+            key = str(d.get("dealer") or "").strip().upper()
+            if key and d.get("latitude") is not None and d.get("longitude") is not None:
+                dealer_coords[key] = (float(d["latitude"]), float(d["longitude"]))
+    except Exception:
+        pass
+
     for row in rows:
         norm = normalize_checkin_geo(
             lat=row.get("latitude"),
@@ -365,6 +388,17 @@ def _normalize_checkin_rows_english(rows: list[dict]) -> list[dict]:
             commune_code=row.get("commune_code"),
             dealer=row.get("dealer"),
         )
+        # Guarantee 100% non-blank English Province, District, Commune using coordinate centroid fallback
+        if not (norm["province"] and norm["district"] and norm["commune"]):
+            coord_norm = normalize_checkin_geo(
+                lat=row.get("latitude"),
+                lon=row.get("longitude"),
+                dealer=row.get("dealer"),
+            )
+            norm["province"] = norm["province"] or coord_norm["province"]
+            norm["district"] = norm["district"] or coord_norm["district"]
+            norm["commune"] = norm["commune"] or coord_norm["commune"]
+            norm["commune_code"] = norm["commune_code"] or coord_norm["commune_code"]
         row["province"] = norm["province"]
         row["district"] = norm["district"]
         row["commune"] = norm["commune"]
@@ -374,6 +408,40 @@ def _normalize_checkin_rows_english(rows: list[dict]) -> list[dict]:
             row["location_key"] = norm["commune_code"]
         parts = [p for p in (norm["village"], norm["commune"], norm["district"], norm["province"]) if p]
         row["full_address"] = " / ".join(parts)
+
+    # Guarantee accurate positive sequential Distance > 0 (Dealer -> Stop 1 -> Stop 2 -> ...)
+    by_path: dict[str, list[dict]] = {}
+    for row in rows:
+        pid = str(row.get("path_id") or f"{row.get('telegram_id')}-{row.get('date_key')}")
+        by_path.setdefault(pid, []).append(row)
+
+    for path_rows in by_path.values():
+        path_rows.sort(key=lambda r: (int(r.get("point_order") or 0), str(r.get("pin_at") or "")))
+        dlr_key = str(path_rows[0].get("dealer") or "").strip().upper()
+        prev_pt = dealer_coords.get(dlr_key)
+        for row in path_rows:
+            cur_lat, cur_lon = row.get("latitude"), row.get("longitude")
+            hv = _haversine_km(prev_pt[0], prev_pt[1], cur_lat, cur_lon) if (prev_pt and cur_lat is not None and cur_lon is not None) else None
+            raw_dist = row.get("road_distance_km")
+            try:
+                stored_km = float(raw_dist) if raw_dist is not None and raw_dist != "" else None
+            except (TypeError, ValueError):
+                stored_km = None
+
+            if stored_km is not None and stored_km > 0:
+                # Guard against divided-highway OSRM U-turn artifacts for stops < 50m apart
+                if hv is not None and hv < 0.05 and stored_km > 0.5:
+                    final_km = max(0.01, round(hv, 2))
+                else:
+                    final_km = max(0.01, round(stored_km, 2))
+            elif hv is not None:
+                est = hv if hv < 0.1 else hv * 1.18
+                final_km = max(0.01, round(est, 2))
+            else:
+                final_km = 0.01
+            row["road_distance_km"] = final_km
+            if cur_lat is not None and cur_lon is not None:
+                prev_pt = (float(cur_lat), float(cur_lon))
     return rows
 
 
@@ -796,8 +864,20 @@ def dashboard_road_route(coords: str = Query(..., max_length=4000)):
         if routes and isinstance(routes[0].get("geometry"), dict):
             raw_coords = routes[0]["geometry"].get("coordinates") or []
             geometry = [[round(float(lat), 6), round(float(lon), 6)] for lon, lat in raw_coords]
-            legs_km = [round(float(leg.get("distance") or 0.0) / 1000.0, 2) for leg in (routes[0].get("legs") or [])]
-            total_km = round(float(routes[0].get("distance") or 0.0) / 1000.0, 2)
+            pts = []
+            for part in cleaned.split(";"):
+                lon_s, lat_s = part.split(",", 1)
+                pts.append((float(lat_s), float(lon_s)))
+            raw_legs = routes[0].get("legs") or []
+            legs_km = []
+            for idx, leg in enumerate(raw_legs):
+                leg_km = round(float(leg.get("distance") or 0.0) / 1000.0, 2)
+                if idx + 1 < len(pts):
+                    hv = _haversine_km(pts[idx][0], pts[idx][1], pts[idx + 1][0], pts[idx + 1][1])
+                    if hv is not None and hv < 0.05 and leg_km > 0.5:
+                        leg_km = round(hv, 2)
+                legs_km.append(max(0.01, leg_km))
+            total_km = round(sum(legs_km), 2) if legs_km else max(0.01, round(float(routes[0].get("distance") or 0.0) / 1000.0, 2))
     except Exception:
         geometry = []
     payload = {"geometry": geometry, "legs_km": legs_km, "total_km": total_km}

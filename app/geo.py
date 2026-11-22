@@ -331,7 +331,13 @@ async def road_distance_km(start_lat,start_lon,end_lat,end_lon,lock,last_request
             if payload.get('code')!='Ok' or not routes:return (None,'No drivable road route found',[]) if include_geometry else (None,'No drivable road route found')
             meters=float(routes[0]['distance'])
             if meters<0:return (None,'Road routing returned an invalid distance',[]) if include_geometry else (None,'Road routing returned an invalid distance')
-            result=(round(meters/1000,2),'')
+            import math
+            p1,p2=math.radians(float(start_lat)),math.radians(float(end_lat))
+            dp,dl=math.radians(float(end_lat)-float(start_lat)),math.radians(float(end_lon)-float(start_lon))
+            hv_km=2*6371.0088*math.asin(min(1.0,math.sqrt(math.sin(dp/2)**2+math.cos(p1)*math.cos(p2)*math.sin(dl/2)**2)))
+            km=round(meters/1000,2)
+            if hv_km<0.05 and km>0.5:km=round(hv_km,2)
+            result=(max(0.01,km),'')
             if not include_geometry:return result
             raw=(routes[0].get('geometry') or {}).get('coordinates') or []
             geometry=[[round(float(x[0]),7),round(float(x[1]),7)] for x in raw if isinstance(x,(list,tuple)) and len(x)>=2]
