@@ -777,6 +777,14 @@ def dashboard_road_route(coords: str = Query(..., max_length=4000)):
     return payload
 
 
+@app.get("/favicon.ico", include_in_schema=False)
+def dashboard_favicon():
+    logo = ROOT / "app" / "static" / "admin" / "assets" / "cmfb-logo.png"
+    if logo.exists():
+        return FileResponse(logo, media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
+    return Response(status_code=204)
+
+
 @app.get("/api/v1/dashboard/available-dates")
 def dashboard_available_dates():
     rows=available_dates()

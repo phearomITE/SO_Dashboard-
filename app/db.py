@@ -271,12 +271,12 @@ def new_engine(url=None):
     external=bool((os.getenv('DATABASE_URL') or '').strip())
     if url is None and external and os.getenv('DATABASE_PASSWORD'):
         target=target.set(password=os.getenv('DATABASE_PASSWORD'))
-    options={'connect_timeout':max(3,int(os.getenv('DB_CONNECT_TIMEOUT','10')))} if target.get_backend_name()=='postgresql' else {}
+    options={'connect_timeout':max(5,int(os.getenv('DB_CONNECT_TIMEOUT','20')))} if target.get_backend_name()=='postgresql' else {}
     pool_options={}
     if target.get_backend_name()=='postgresql':
-        pool_size=int(os.getenv('DB_POOL_SIZE','8' if external else '20'))
-        max_overflow=int(os.getenv('DB_MAX_OVERFLOW','12' if external else '40'))
-        pool_options={'pool_size':pool_size,'max_overflow':max_overflow,'pool_timeout':30,'pool_recycle':1800}
+        pool_size=int(os.getenv('DB_POOL_SIZE','3' if external else '20'))
+        max_overflow=int(os.getenv('DB_MAX_OVERFLOW','4' if external else '40'))
+        pool_options={'pool_size':pool_size,'max_overflow':max_overflow,'pool_timeout':30,'pool_recycle':900}
     return create_engine(target,pool_pre_ping=True,connect_args=options,**pool_options)
 
 def save_report_image(s,filename,chat_id,message_id,content,content_type='image/jpeg'):
@@ -311,12 +311,24 @@ def connect(url=None):
     candidate=new_engine(url)
     try:
         if candidate.dialect.name=='postgresql':
-            with candidate.begin() as connection:
-                connection.execute(text('SELECT pg_advisory_xact_lock(835501520)'))
-                Base.metadata.create_all(connection)
-                connection.execute(text('ALTER TABLE silver_so_visit_v1 ADD COLUMN IF NOT EXISTS wrong_plan_reason TEXT'))
-                connection.execute(text('ALTER TABLE silver_so_visit_v1 ADD COLUMN IF NOT EXISTS over_10km_reason TEXT'))
-                install_gold_views(connection)
+            already_ready=False
+            try:
+                with candidate.connect() as conn:
+                    row=conn.execute(text(
+                        "SELECT to_regclass('public.so_events_v1'), "
+                        "to_regclass('public.gold_fact_so_visit_v1'), "
+                        "to_regclass('public.so_report_images_v1')"
+                    )).first()
+                    already_ready=bool(row and row[0] and row[1] and row[2])
+            except Exception:
+                already_ready=False
+            if not already_ready:
+                with candidate.begin() as connection:
+                    connection.execute(text('SELECT pg_advisory_xact_lock(835501520)'))
+                    Base.metadata.create_all(connection)
+                    connection.execute(text('ALTER TABLE silver_so_visit_v1 ADD COLUMN IF NOT EXISTS wrong_plan_reason TEXT'))
+                    connection.execute(text('ALTER TABLE silver_so_visit_v1 ADD COLUMN IF NOT EXISTS over_10km_reason TEXT'))
+                    install_gold_views(connection)
         else:
             Base.metadata.create_all(candidate)
     except Exception:
