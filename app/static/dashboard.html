@@ -342,22 +342,13 @@ function renderEmployeesList(data){
   if(!cur.latestAt||at>cur.latestAt){cur.latestAt=at;cur.latestTime=String(v.pin_time||'').slice(0,5)}
   byEmp.set(key,cur);
  }
- if(!byEmp.size&&raw?.roster?.length){
-  const reg=$('region').value,dlr=$('dealer').value,q=$('employee').value.trim().toLowerCase();
-  for(const r of raw.roster){
-   if((reg&&r.region!==reg)||(dlr&&r.dealer!==dlr))continue;
-   if(q&&!`${r.employee_id||''} ${r.real_name||''} ${r.telegram_id||''}`.toLowerCase().includes(q))continue;
-   const key=String(r.employee_id||r.telegram_id||'');if(!key)continue;
-   byEmp.set(key,{key,employee_id:r.employee_id,telegram_id:r.telegram_id,real_name:r.real_name||'SO',region:r.region||'—',dealer:r.dealer||'—',stops:0,latestAt:'',latestTime:''});
-  }
- }
  const list=[...byEmp.values()].sort((a,b)=>(b.latestAt||'').localeCompare(a.latestAt||'')||(b.stops-a.stops)||String(a.real_name).localeCompare(String(b.real_name)));
  const headHtml=`<div class="sa-emp-list-head"><div><div class="sa-emp-list-title"><span class="sa-emp-icon" aria-hidden="true">👥</span><span>Employees</span></div><div class="sa-emp-list-sub">${data.length.toLocaleString()} check-ins · latest activity first</div></div><span class="sa-emp-count-badge">${list.length}</span></div>`;
  const itemsHtml=list.length?`<div class="sa-emp-list">${list.map(e=>{
   const initials=String(e.real_name||'?').trim().split(/\s+/).map(x=>x[0]||'').join('').slice(0,2).toUpperCase()||'?';
   const avatar=e.telegram_id?`<img src="/api/v1/dashboard/telegram-avatar/${encodeURIComponent(e.telegram_id)}" alt="" loading="lazy" onerror="this.remove()">`:'';
   return `<button type="button" class="sa-emp-item" data-emp-select="${esc(e.key)}"><div class="sa-emp-avatar">${esc(initials)}${avatar}</div><div class="sa-emp-copy"><b>${esc(e.real_name)}</b><small>${esc(e.region)} · ${esc(e.dealer)} · ${e.stops} Check In</small></div><div class="sa-emp-right"><span>${esc(e.latestTime||'—')}</span><b>›</b></div></button>`;
- }).join('')}</div>`:'<div class="empty" style="padding:24px 12px;">No employees match the current filters.</div>';
+ }).join('')}</div>`:'<div class="empty" style="padding:24px 12px;">No SO check-ins yet for the selected date &amp; filters.</div>';
  wrap.innerHTML=headHtml+itemsHtml;
 }
 
