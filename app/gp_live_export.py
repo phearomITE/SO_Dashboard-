@@ -553,7 +553,7 @@ def _write_gp_workbook_for_day(conn: Session, target_day: date, template_path: P
             _safe_write(report, row_num, 9, len(reg_communes[reg]))
             _safe_write(report, row_num, 10, reg_visits[reg])
             _safe_write(report, row_num, 11, f"=IFERROR(J{row_num}/G{row_num},0)")
-            report.cell(row_num, 11).number_format = "0.00"
+            report.cell(row_num, 11).number_format = "0"
             for mkey, _, start_col in REPORT_METRICS:
                 for i, ot in enumerate(OUTLET_TYPES):
                     val = reg_metrics[(reg, mkey, ot)]
@@ -561,7 +561,7 @@ def _write_gp_workbook_for_day(conn: Session, target_day: date, template_path: P
         _safe_write(report, 18, 8, len(all_districts))
         _safe_write(report, 18, 9, len(all_communes))
         _safe_write(report, 18, 11, "=IFERROR(J18/G18,0)")
-        report.cell(18, 11).number_format = "0.00"
+        report.cell(18, 11).number_format = "0"
 
         # Populate Report with Dealer (65 dealers in rows 10..74, Grand Total in row 75)
         for row_num in range(10, 75):
@@ -574,7 +574,7 @@ def _write_gp_workbook_for_day(conn: Session, target_day: date, template_path: P
             _safe_write(dealer_ws, row_num, 9, len(dlr_communes[dlr]))
             _safe_write(dealer_ws, row_num, 10, dlr_visits[dlr])
             _safe_write(dealer_ws, row_num, 11, f"=IFERROR(J{row_num}/G{row_num},0)")
-            dealer_ws.cell(row_num, 11).number_format = "0.00"
+            dealer_ws.cell(row_num, 11).number_format = "0"
             for mkey, _, start_col in REPORT_METRICS:
                 for i, ot in enumerate(OUTLET_TYPES):
                     val = dlr_metrics[(dlr, mkey, ot)]
@@ -582,7 +582,7 @@ def _write_gp_workbook_for_day(conn: Session, target_day: date, template_path: P
         _safe_write(dealer_ws, 75, 8, len(all_districts))
         _safe_write(dealer_ws, 75, 9, len(all_communes))
         _safe_write(dealer_ws, 75, 11, "=IFERROR(J75/G75,0)")
-        dealer_ws.cell(75, 11).number_format = "0.00"
+        dealer_ws.cell(75, 11).number_format = "0"
 
         output_path.parent.mkdir(parents=True, exist_ok=True)
         wb.save(output_path)
@@ -621,7 +621,7 @@ def _write_gp_workbook_for_day(conn: Session, target_day: date, template_path: P
             cell.font = Font(name="Calibri", size=10, bold=(col == 2), color="000000")
             cell.alignment = center_align
             if col == 11:
-                cell.number_format = "0.00"
+                cell.number_format = "0"
 
     # Grand total row 18
     report.cell(18, 2, "Grand Total")
@@ -643,7 +643,7 @@ def _write_gp_workbook_for_day(conn: Session, target_day: date, template_path: P
         cell.font = Font(name="Calibri", size=10, bold=True, color="FF0000" if col == 6 else "000000")
         cell.alignment = center_align
         if col == 11:
-            cell.number_format = "0.00"
+            cell.number_format = "0"
 
     # Create 'Report with Dealer' sheet (65 dealers rows 10..74, total row 75)
     dealer_ws = wb.copy_worksheet(report)
@@ -674,7 +674,7 @@ def _write_gp_workbook_for_day(conn: Session, target_day: date, template_path: P
             cell.font = Font(name="Calibri", size=10, bold=(col in (2, 3)), color="000000")
             cell.alignment = center_align
             if col == 11:
-                cell.number_format = "0.00"
+                cell.number_format = "0"
 
     total_row = 75
     dealer_ws.cell(total_row, 2, "Grand Total")
@@ -696,7 +696,7 @@ def _write_gp_workbook_for_day(conn: Session, target_day: date, template_path: P
         cell.font = Font(name="Calibri", size=10, bold=True, color="FF0000" if col == 6 else "000000")
         cell.alignment = center_align
         if col == 11:
-            cell.number_format = "0.00"
+            cell.number_format = "0"
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     wb.save(output_path)
@@ -734,3 +734,195 @@ def export_live_gp_summary(start_date: str, end_date: str, template_path: Path, 
     with Session(db.engine) as conn:
         _write_gp_workbook_for_day(conn, start, template_path, output_path, end_day=end)
     return output_path
+
+
+def build_live_gp_structured(start_date: str, end_date: str) -> dict:
+    """Return structured live Report GP data (regions R1-R8, 65 dealers, KPIs) with integer Average."""
+    start = date.fromisoformat(start_date)
+    end = date.fromisoformat(end_date)
+    if end < start:
+        end = start
+    if (end - start).days > 31:
+        start = end - timedelta(days=31)
+
+    with Session(db.engine) as conn:
+        visits = _collect_day_visits(conn, start) if end == start else _collect_range_visits(conn, start, end)
+        roster_rows = conn.scalars(select(Roster).where(Roster.active == 1)).all()
+        day_start = datetime.combine(start, datetime.min.time())
+        day_end = datetime.combine(end + timedelta(days=1), datetime.min.time())
+        leave_rows = conn.scalars(
+            select(Leave).where(Leave.start < day_end, Leave.end > day_start)
+        ).all()
+
+    al_emps = {str(lv.employee or "").strip() for lv in leave_rows if lv.employee}
+    al_uids = {int(lv.uid) for lv in leave_rows if lv.uid}
+
+    reg_so: dict[str, int] = defaultdict(int)
+    reg_ss: dict[str, int] = defaultdict(int)
+    reg_al: dict[str, int] = defaultdict(int)
+    dlr_so: dict[str, int] = defaultdict(int)
+    dlr_ss: dict[str, int] = defaultdict(int)
+    dlr_al: dict[str, int] = defaultdict(int)
+
+    for r in roster_rows:
+        pos = str(r.position or "SO").strip().upper()
+        if pos not in ("SO", "SS"):
+            continue
+        reg = str(r.region or "").strip().upper()
+        dlr = normalized_dealer(r.dealer)
+        if not reg and dlr in DEALER_TO_REGION:
+            reg = DEALER_TO_REGION[dlr]
+        on_al = (str(r.employee or "").strip() in al_emps) or (r.uid and int(r.uid) in al_uids)
+        if pos == "SO":
+            reg_so[reg] += 1
+            if dlr:
+                dlr_so[dlr] += 1
+        else:
+            reg_ss[reg] += 1
+            if dlr:
+                dlr_ss[dlr] += 1
+        if on_al:
+            reg_al[reg] += 1
+            if dlr:
+                dlr_al[dlr] += 1
+
+    reg_visits: dict[str, int] = defaultdict(int)
+    reg_districts: dict[str, set[str]] = defaultdict(set)
+    reg_communes: dict[str, set[str]] = defaultdict(set)
+    reg_metrics: dict[tuple[str, str, str], int] = defaultdict(int)
+
+    dlr_visits: dict[str, int] = defaultdict(int)
+    dlr_districts: dict[str, set[str]] = defaultdict(set)
+    dlr_communes: dict[str, set[str]] = defaultdict(set)
+    dlr_metrics: dict[tuple[str, str, str], int] = defaultdict(int)
+
+    all_districts: set[str] = set()
+    all_communes: set[str] = set()
+
+    for v in visits:
+        reg = v["region"]
+        dlr = v["dealer"]
+        ot = v["outlet_type"]
+        if reg:
+            reg_visits[reg] += 1
+            if v["district"]:
+                reg_districts[reg].add(v["district"])
+                all_districts.add(v["district"])
+            if v["commune"]:
+                reg_communes[reg].add(v["commune"])
+                all_communes.add(v["commune"])
+            for mkey, _, _ in REPORT_METRICS:
+                reg_metrics[(reg, mkey, ot)] += int(v[mkey])
+        if dlr:
+            dlr_visits[dlr] += 1
+            if v["district"]:
+                dlr_districts[dlr].add(v["district"])
+            if v["commune"]:
+                dlr_communes[dlr].add(v["commune"])
+            for mkey, _, _ in REPORT_METRICS:
+                dlr_metrics[(dlr, mkey, ot)] += int(v[mkey])
+
+    metric_groups = [
+        {"key": mkey, "label": label, "outlet_types": list(OUTLET_TYPES)}
+        for mkey, label, _ in REPORT_METRICS
+    ]
+
+    regions_out = []
+    tot_so = tot_ss = tot_al = tot_active = tot_outlets = tot_sku = 0
+    tot_metrics: dict[str, int] = defaultdict(int)
+    for idx in range(1, 9):
+        reg = f"R{idx}"
+        so = reg_so[reg]
+        ss = reg_ss[reg]
+        al = reg_al[reg]
+        active = max(0, so + ss - al)
+        outlets = reg_visits[reg]
+        avg_int = int(round(outlets / active)) if active > 0 else 0
+        m_vals: dict[str, int] = {}
+        for mkey, _, _ in REPORT_METRICS:
+            for ot in OUTLET_TYPES:
+                k = f"{mkey}:{ot}"
+                val = int(reg_metrics[(reg, mkey, ot)])
+                m_vals[k] = val
+                tot_metrics[k] += val
+                tot_sku += val
+        tot_so += so
+        tot_ss += ss
+        tot_al += al
+        tot_active += active
+        tot_outlets += outlets
+        regions_out.append({
+            "region": reg,
+            "so": so,
+            "ss": ss,
+            "al": al,
+            "active": active,
+            "district": len(reg_districts[reg]),
+            "commune": len(reg_communes[reg]),
+            "outlets": outlets,
+            "avg_outlets": avg_int,
+            "metrics": m_vals,
+        })
+
+    ordered_dealers = sorted(DEALER_TO_REGION.items(), key=lambda item: (item[1], item[0]))
+    dealers_out = []
+    for dlr, reg in ordered_dealers:
+        so = dlr_so[dlr]
+        ss = dlr_ss[dlr]
+        al = dlr_al[dlr]
+        active = max(0, so + ss - al)
+        outlets = dlr_visits[dlr]
+        avg_int = int(round(outlets / active)) if active > 0 else 0
+        m_vals = {
+            f"{mkey}:{ot}": int(dlr_metrics[(dlr, mkey, ot)])
+            for mkey, _, _ in REPORT_METRICS
+            for ot in OUTLET_TYPES
+        }
+        dealers_out.append({
+            "region": reg,
+            "dealer": dlr,
+            "so": so,
+            "ss": ss,
+            "al": al,
+            "active": active,
+            "district": len(dlr_districts[dlr]),
+            "commune": len(dlr_communes[dlr]),
+            "outlets": outlets,
+            "avg_outlets": avg_int,
+            "metrics": m_vals,
+        })
+
+    grand_avg_int = int(round(tot_outlets / tot_active)) if tot_active > 0 else 0
+    return {
+        "start": start.isoformat(),
+        "end": end.isoformat(),
+        "dealer_count": len(ordered_dealers),
+        "metric_groups": metric_groups,
+        "summary": {
+            "sales_team": tot_so + tot_ss,
+            "so": tot_so,
+            "ss": tot_ss,
+            "al": tot_al,
+            "active": tot_active,
+            "districts": len(all_districts),
+            "communes": len(all_communes),
+            "outlets": tot_outlets,
+            "avg_outlets": grand_avg_int,
+            "sku_executions": tot_sku,
+            "dealer_count": len(ordered_dealers),
+        },
+        "regions": regions_out,
+        "region_total": {
+            "region": "Grand Total",
+            "so": tot_so,
+            "ss": tot_ss,
+            "al": tot_al,
+            "active": tot_active,
+            "district": len(all_districts),
+            "commune": len(all_communes),
+            "outlets": tot_outlets,
+            "avg_outlets": grand_avg_int,
+            "metrics": dict(tot_metrics),
+        },
+        "dealers": dealers_out,
+    }

@@ -239,6 +239,19 @@ async def upload_template(kind:str,file:UploadFile=File(...),_admin=Depends(curr
         backup=BASE/'template_backups'/(_now().replace(':','-')+'_'+target.name);backup.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(target,backup)
     temp=target.with_suffix('.tmp');temp.write_bytes(raw);temp.replace(target)
     return {'saved':True,'name':target.name}
+@router.get('/live-daily')
+def live_daily(day:date|None=None,start:date|None=None,end:date|None=None,_admin=Depends(current_admin)):
+    """Return structured live Report GP data (regions R1-R8, 65 dealers, KPIs) with integer Average."""
+    from app.gp_live_export import build_live_gp_structured
+    today=datetime.now(ZoneInfo('Asia/Phnom_Penh')).date()
+    win_start=start or day or today
+    win_end=end or win_start
+    if win_end<win_start:win_end=win_start
+    data=build_live_gp_structured(win_start.isoformat(),win_end.isoformat())
+    data['updated_at']=_now()
+    return data
+
+
 @router.get('/live-preview')
 def live_preview(day:date|None=None,start:date|None=None,end:date|None=None,_admin=Depends(current_admin)):
     """Immediately render the Report GP & Report with Dealer template populated with live DB data."""
