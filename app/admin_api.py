@@ -1143,3 +1143,100 @@ def clear_miss_report_reason(employee_id: str, start: date, end: date, request: 
                f"{start}:{end}:{employee_id}", before=before, after=after)
     invalidate_cache(request)
     return after
+
+
+class HistoryRecoveryRunBody(BaseModel):
+    date: date
+    from_time: str = Field(default="06:00", max_length=10)
+    to_time: str = Field(default="23:00", max_length=10)
+
+
+class HistoryRecoverySettingsBody(BaseModel):
+    auto_enabled: bool | None = None
+    api_id: str | None = Field(default=None, max_length=32)
+    api_hash: str | None = Field(default=None, max_length=128)
+    string_session: str | None = Field(default=None, max_length=2048)
+
+
+class TelethonSendCodeBody(BaseModel):
+    phone: str = Field(..., min_length=6, max_length=32)
+    api_id: str = Field(default="", max_length=32)
+    api_hash: str = Field(default="", max_length=128)
+
+
+class TelethonVerifyCodeBody(BaseModel):
+    phone: str = Field(..., min_length=6, max_length=32)
+    code: str = Field(..., min_length=3, max_length=16)
+    password: str = Field(default="", max_length=128)
+
+
+@router.get("/admin/history-recovery/status")
+def history_recovery_status(_admin: str = Depends(current_admin)):
+    from app.history_recovery import get_recovery_status
+    with db.Session() as session:
+        return get_recovery_status(session)
+
+
+@router.post("/admin/history-recovery/settings")
+def update_history_recovery_settings(body: HistoryRecoverySettingsBody, request: Request,
+                                     admin: str = Depends(current_admin)):
+    from app.history_recovery import get_recovery_status, save_recovery_config
+    with db.Session.begin() as session:
+        try:
+            save_recovery_config(
+                session,
+                auto_enabled=body.auto_enabled,
+                api_id=body.api_id,
+                api_hash=body.api_hash,
+                string_session=body.string_session,
+                changed_by=admin,
+            )
+            result = get_recovery_status(session)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc))
+    invalidate_cache(request)
+    return result
+
+
+@router.post("/admin/history-recovery/run")
+async def run_history_recovery(body: HistoryRecoveryRunBody, request: Request,
+                               admin: str = Depends(current_admin)):
+    from app.history_recovery import recover_history
+    try:
+        summary = await recover_history(
+            body.date,
+            from_time=body.from_time,
+            to_time=body.to_time,
+            trigger=f"manual:{admin}",
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    except Exception as exc:
+        raise HTTPException(502, f"Telethon recovery failed: {type(exc).__name__}: {exc}")
+    invalidate_cache(request)
+    return summary
+
+
+@router.post("/admin/history-recovery/send-code")
+async def history_recovery_send_code(body: TelethonSendCodeBody, _admin: str = Depends(current_admin)):
+    from app.history_recovery import start_telethon_login
+    try:
+        return await start_telethon_login(body.phone, api_id=body.api_id, api_hash=body.api_hash)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    except Exception as exc:
+        raise HTTPException(502, f"Telegram login code request failed: {type(exc).__name__}: {exc}")
+
+
+@router.post("/admin/history-recovery/verify-code")
+async def history_recovery_verify_code(body: TelethonVerifyCodeBody, request: Request,
+                                       admin: str = Depends(current_admin)):
+    from app.history_recovery import complete_telethon_login
+    try:
+        result = await complete_telethon_login(body.phone, body.code, password=body.password, changed_by=admin)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    except Exception as exc:
+        raise HTTPException(502, f"Telegram login verification failed: {type(exc).__name__}: {exc}")
+    invalidate_cache(request)
+    return result

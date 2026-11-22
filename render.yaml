@@ -47,3 +47,9 @@ services:
         value: "true"
       - key: TEST_MODE
         value: "false"
+      - key: TELETHON_API_ID
+        value: "30341245"
+      - key: TELETHON_API_HASH
+        sync: false
+      - key: TELETHON_STRING_SESSION
+        sync: false

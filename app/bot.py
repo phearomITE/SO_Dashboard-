@@ -1462,6 +1462,19 @@ async def error(update,context):
         try:await update.effective_message.reply_text('Operation failed. Check logs/bot.log for details; no successful result is assumed.')
         except Exception:pass
 
+async def nightly_history_recovery_job(context):
+    """Automatically backfill missed pins & reports across all groups every day at 23:00 ICT."""
+    try:
+        from app.history_recovery import get_recovery_config, recover_history
+        with db.session() as s:
+            cfg = get_recovery_config(s)
+        if not cfg.get('auto_enabled', True) or not cfg.get('configured'):
+            return
+        today = db.now().date()
+        await recover_history(today, from_time='06:00', to_time='23:00', trigger='auto_23:00')
+    except Exception:
+        log.exception('Nightly 23:00 history recovery job failed')
+
 async def post_init(app):
     app.bot_data['chat_locks']={};app.bot_data['scheduler_lock']=asyncio.Lock();app.bot_data['ocr_sem']=asyncio.Semaphore(2)
     app.bot_data['warehouse_refresh_lock']=asyncio.Lock()
@@ -1471,6 +1484,13 @@ async def post_init(app):
     # Start at the next complete reporting window. Never invent misses during downtime.
     app.bot_data['started']=db.now()
     app.job_queue.run_repeating(tick,interval=20,first=15,job_kwargs={'max_instances':1,'coalesce':True,'misfire_grace_time':60})
+    from datetime import time as dt_time
+    app.job_queue.run_daily(
+        nightly_history_recovery_job,
+        time=dt_time(23, 0, tzinfo=TZ),
+        name='nightly_history_recovery_23_00',
+        job_kwargs={'max_instances': 1, 'coalesce': True, 'misfire_grace_time': 1800},
+    )
     if WAREHOUSE_ENABLED:
         # The refresh handles a large historical event set. Run it in the
         # existing worker-thread path only after Telegram polling has started.
