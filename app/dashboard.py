@@ -139,30 +139,53 @@ def load_dealers(path=DEALERS):
 
 @asynccontextmanager
 async def lifespan(_app):
-    for attempt in range(1, 4):
-        try:
-            db.connect()
-            break
-        except Exception as exc:
-            logging.getLogger(__name__).error("%s (attempt %s/3)", database_message(exc, db.database_url()), attempt)
-            if attempt == 3:
-                raise
-            time.sleep(2)
-    with db.engine.begin() as connection:
-        connection.execute(text("""CREATE TABLE IF NOT EXISTS dashboard_audit_v1 (
-            id BIGSERIAL PRIMARY KEY,
-            actor VARCHAR(100) NOT NULL,
-            action VARCHAR(40) NOT NULL,
-            entity VARCHAR(80) NOT NULL,
-            entity_id VARCHAR(255) NOT NULL,
-            before_data JSONB,
-            after_data JSONB,
-            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-        )"""))
-    db.ReportImage.__table__.create(db.engine, checkfirst=True)
+    import threading
     from app.auth_store import AuthStore, PgAuthCache
+
+    def _init_db_tables():
+        for attempt in range(1, 5):
+            try:
+                if db.engine is None:
+                    db.connect()
+                with db.engine.begin() as connection:
+                    connection.execute(text("""CREATE TABLE IF NOT EXISTS dashboard_audit_v1 (
+                        id BIGSERIAL PRIMARY KEY,
+                        actor VARCHAR(100) NOT NULL,
+                        action VARCHAR(40) NOT NULL,
+                        entity VARCHAR(80) NOT NULL,
+                        entity_id VARCHAR(255) NOT NULL,
+                        before_data JSONB,
+                        after_data JSONB,
+                        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                    )"""))
+                db.ReportImage.__table__.create(db.engine, checkfirst=True)
+                _app.state.auth_store.initialize()
+                logging.getLogger(__name__).info("Dashboard database tables verified")
+                return
+            except Exception as exc:
+                logging.getLogger(__name__).warning(
+                    "Dashboard DB warm-up attempt %s/4: %s", attempt, database_message(exc, db.database_url())
+                )
+                time.sleep(min(attempt * 2, 6))
+
+    is_cloud = bool(os.getenv("DATABASE_URL", "").strip() or os.getenv("RENDER"))
+    if is_cloud:
+        # Bind HTTP port immediately (<1s) so Render switches traffic and stops the
+        # previous container before heavy DB table checks run.
+        db.engine = db.new_engine()
+        db.Session = sessionmaker(db.engine, expire_on_commit=False)
+    else:
+        for attempt in range(1, 4):
+            try:
+                db.connect()
+                break
+            except Exception as exc:
+                logging.getLogger(__name__).error("%s (attempt %s/3)", database_message(exc, db.database_url()), attempt)
+                if attempt == 3:
+                    raise
+                time.sleep(2)
+
     _app.state.auth_store = AuthStore(db.engine)
-    _app.state.auth_store.initialize()
     _app.state.auth_kv = None
     _app.state.redis = None
     redis_url = os.getenv("REDIS_URL", "").strip()
@@ -179,13 +202,19 @@ async def lifespan(_app):
     if _app.state.redis is None:
         _app.state.auth_kv = PgAuthCache(db.engine)
         logging.getLogger(__name__).info("Dashboard authentication store using PostgreSQL")
+
+    if is_cloud:
+        threading.Thread(target=_init_db_tables, name="dashboard-db-warmup", daemon=True).start()
+    else:
+        _init_db_tables()
+
     try:
         station_count = len(load_dealers())
         logging.getLogger(__name__).info("Dashboard dealer map cache ready (%s stations)", station_count)
     except Exception:
         logging.getLogger(__name__).exception("Dashboard dealer map cache warm-up failed")
     finally:
-        if os.getenv("DATABASE_URL", "").strip() or os.getenv("RENDER"):
+        if is_cloud:
             geo_module._cache = None
             gc.collect()
     yield

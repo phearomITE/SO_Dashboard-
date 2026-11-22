@@ -1494,9 +1494,10 @@ async def post_init(app):
     if WAREHOUSE_ENABLED:
         # The refresh handles a large historical event set. Run it in the
         # existing worker-thread path only after Telegram polling has started.
-        app.job_queue.run_repeating(warehouse_job,interval=WAREHOUSE_INTERVAL_MINUTES*60,
-                                    first=WAREHOUSE_INITIAL_DELAY_SECONDS,
-                                    job_kwargs={'max_instances':1,'coalesce':True,'misfire_grace_time':max(600,WAREHOUSE_INTERVAL_MINUTES*60)})
+        wh_minutes=max(15,WAREHOUSE_INTERVAL_MINUTES) if (os.getenv('RENDER') or os.getenv('DATABASE_URL')) else WAREHOUSE_INTERVAL_MINUTES
+        app.job_queue.run_repeating(warehouse_job,interval=wh_minutes*60,
+                                    first=max(60,WAREHOUSE_INITIAL_DELAY_SECONDS),
+                                    job_kwargs={'max_instances':1,'coalesce':True,'misfire_grace_time':max(600,wh_minutes*60)})
     # A JobQueue task starts after Application.start(), avoiding PTB's warning
     # about un-awaited tasks created from post_init.
     app.job_queue.run_once(backfill_geo_job,when=1,job_kwargs={'misfire_grace_time':600})
