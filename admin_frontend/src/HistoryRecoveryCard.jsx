@@ -76,9 +76,10 @@ export default function HistoryRecoveryCard({ api }) {
         body: JSON.stringify({ date: dateVal, from_time: fromTime, to_time: toTime }),
       });
       setNotice(
-        `Recovered ${summary.recovered_pins} pin(s), ${summary.recovered_forms} form(s), ` +
-        `${summary.recovered_photos} photo(s) across ${summary.groups_scanned} group(s) ` +
-        `(${summary.skipped_existing} already tracked).`
+        `Recovered ${summary.recovered_pins || 0} pin(s), ${summary.recovered_forms || 0} form(s), ` +
+        `${summary.recovered_photos || 0} photo(s), ${summary.recovered_banners || 0} Banner_Report, ` +
+        `${summary.recovered_parasols || 0} Parasol across ${summary.groups_scanned || 0} group(s) ` +
+        `(${summary.skipped_existing || 0} already tracked).`
       );
       await loadStatus();
     } catch (e) {
@@ -168,7 +169,7 @@ export default function HistoryRecoveryCard({ api }) {
       <div className="sa-rules-card-head">
         <div>
           <h3>History recovery (Telethon)</h3>
-          <p>Backfill missed pins and reports from Telegram group history across all groups.</p>
+          <p>Backfill missed pins, reports, Banner_Report, and Parasol forwards to Group_SO_Controll across all groups.</p>
         </div>
         <span className={`sa-status-pill ${configured ? "active" : ""}`}>
           <i />
@@ -245,7 +246,8 @@ export default function HistoryRecoveryCard({ api }) {
         <div style={{ marginTop: 10, padding: "8px 12px", borderRadius: 8, background: "#f8fafc", border: "1px solid #e2e8f0", fontSize: 12, color: "#475569" }}>
           <b>Last recovery ({lastRun.trigger || "run"}):</b> {lastRun.date} ({lastRun.from_time}–{lastRun.to_time}) ·{" "}
           {lastRun.groups_scanned || 0} groups scanned · <b>{lastRun.recovered_pins || 0} pins</b>,{" "}
-          <b>{lastRun.recovered_forms || 0} forms</b>, <b>{lastRun.recovered_photos || 0} photos</b> recovered ·{" "}
+          <b>{lastRun.recovered_forms || 0} forms</b>, <b>{lastRun.recovered_photos || 0} photos</b>,{" "}
+          <b>{lastRun.recovered_banners || 0} Banner_Report</b>, <b>{lastRun.recovered_parasols || 0} Parasol</b> recovered ·{" "}
           {lastRun.skipped_existing || 0} already tracked
         </div>
       )}

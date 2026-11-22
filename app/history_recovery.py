@@ -10,16 +10,19 @@ import logging
 import os
 import re
 from datetime import date, datetime, time as dt_time, timezone
+from types import SimpleNamespace
 from typing import Any
 
+import httpx
 from sqlalchemy import select
 
 from app import db
-from app.config import CENTRAL_ALERT_CHAT_ID, TZ
+from app.alerts import central_chat_id, central_topic_id
+from app.config import CENTRAL_ALERT_CHAT_ID, TOKEN, TZ
 from app.db import Event, Group, Roster, put, state
 from app.english_geo import normalize_checkin_geo
 from app.imports import DEALER_REGIONS
-from app.rules import is_form, normalized_person_name, person
+from app.rules import is_form, link_visits, normalized_person_name, person
 
 log = logging.getLogger(__name__)
 
@@ -295,6 +298,101 @@ def _resolve_roster_member(s, group: Group, uid: int, full_name: str, username: 
     return r
 
 
+def _banner_type_value(text: str) -> str:
+    """Return a non-empty Banner Type value (exact same rule as live bot)."""
+    match = re.search(
+        r"(?im)^[ \t]*\*?[ \t]*banner[ \t]*type[ \t]*[:：][ \t]*([^\r\n]*)",
+        str(text or "").replace("\u200b", ""),
+    )
+    if not match:
+        return ""
+    value = match.group(1).strip().strip(".,;|-_* ")
+    compact = re.sub(r"[\s._-]+", "", value).casefold()
+    if compact in {"", "0", "no", "none", "na", "n/a", "nil"}:
+        return ""
+    return value
+
+
+def _qualifies_for_parasol(text: str) -> bool:
+    """Exact same Parasol qualification rule as app/parasol.py."""
+    cleaned = str(text or "").replace("\u200b", "")
+    if not is_form(cleaned):
+        return False
+    fields: dict[str, str] = {}
+    for line in cleaned.splitlines():
+        match = re.match(r"^\s*\*?\s*([^:៖：]+)[:៖：](.*)$", line)
+        if match:
+            name = " ".join(match[1].casefold().split())
+            fields.setdefault(name, match[2].strip().strip("*").strip())
+    if fields.get("posm"):
+        return True
+    water = fields.get("water")
+    ccola = fields.get("c-cola") or fields.get("c cola") or fields.get("ccola")
+    cbed = fields.get("cb ed") or fields.get("ed") or fields.get("cb-ed")
+    exprez = fields.get("exprez") or fields.get("express")
+    return bool(water and ccola and cbed and exprez)
+
+
+async def _forward_missed_central_messages(
+    http_client: httpx.AsyncClient,
+    source_chat_id: int,
+    message_ids: list[int],
+    category: str,
+    key: str,
+) -> bool:
+    """Forward missed Banner_Report or Parasol message(s) once to Group_SO_Controll via Bot API."""
+    if not TOKEN:
+        return False
+    mids = sorted({int(mid) for mid in message_ids if mid})
+    if not mids:
+        return False
+    unique = f"central_alert:{key}"
+    with db.session() as s:
+        if state(s, unique, {}).get("sent"):
+            return False
+        target_chat = central_chat_id(s)
+        if not target_chat:
+            return False
+        topic_id = central_topic_id(s, category)
+    if category == "parasol" and not topic_id:
+        return False
+    payload: dict[str, Any] = {
+        "chat_id": int(target_chat),
+        "from_chat_id": int(source_chat_id),
+        "message_ids": mids,
+    }
+    if topic_id:
+        payload["message_thread_id"] = int(topic_id)
+    try:
+        resp = await http_client.post(f"https://api.telegram.org/bot{TOKEN}/forwardMessages", json=payload)
+        body = resp.json() if resp.content else {}
+        if not resp.is_success or not body.get("ok"):
+            log.warning(
+                "Recovered %s forward skipped chat=%s key=%s status=%s desc=%s",
+                category, source_chat_id, key, resp.status_code, body.get("description"),
+            )
+            return False
+        delivered = body.get("result") or []
+        delivered_ids = [item.get("message_id") for item in delivered if isinstance(item, dict) and item.get("message_id")]
+        with db.session() as s:
+            put(s, unique, {
+                "sent": True,
+                "at": db.now().isoformat(),
+                "message_ids": delivered_ids,
+                "source_chat_id": int(source_chat_id),
+                "source_message_ids": mids,
+                "chat_id": int(target_chat),
+                "category": category,
+                "topic_id": int(topic_id or 0),
+                "delivery_mode": "recovered_forwarded",
+            })
+        await asyncio.sleep(0.35)
+        return True
+    except Exception as exc:
+        log.warning("Recovered %s forward failed chat=%s key=%s: %s", category, source_chat_id, key, exc)
+        return False
+
+
 async def recover_history(
     target_date: date,
     from_time: str = AUTO_FROM_TIME,
@@ -330,6 +428,8 @@ async def recover_history(
         recovered_pins = 0
         recovered_forms = 0
         recovered_photos = 0
+        recovered_banners = 0
+        recovered_parasols = 0
         skipped_existing = 0
         errors: list[str] = []
 
@@ -342,6 +442,7 @@ async def recover_history(
             retry_delay=2,
         )
         await client.connect()
+        http_client = httpx.AsyncClient(timeout=20.0)
         try:
             if not await client.is_user_authorized():
                 raise ValueError("Telethon session is expired or unauthorized. Please re-authenticate.")
@@ -489,10 +590,93 @@ async def recover_history(
 
                             s.add(Event(chat=chat_id, mid=mid, uid=uid, at=at_ict, kind=kind, data=data))
                             existing_mids.add(mid)
+
+                    # Recover missed Banner_Report & Parasol forwards to Group_SO_Controll (strict dedup)
+                    banner_albums: dict[str, dict[str, Any]] = {}
+                    single_banners: list[int] = []
+                    parasol_events: list[SimpleNamespace] = []
+
+                    for msg in collected:
+                        mid = int(msg.id)
+                        text = str(msg.message or "")
+                        geo_obj = getattr(msg, "geo", None)
+                        text_coords = _coords_from_text(text) if geo_obj is None else None
+                        has_photo = bool(getattr(msg, "photo", None))
+                        album_id = getattr(msg, "grouped_id", None)
+                        reply_to = getattr(getattr(msg, "reply_to", None), "reply_to_msg_id", None)
+                        at_ict = (
+                            (msg.date if msg.date.tzinfo else msg.date.replace(tzinfo=timezone.utc))
+                            .astimezone(TZ)
+                            .replace(tzinfo=None)
+                        )
+                        if has_photo:
+                            if album_id:
+                                alb = banner_albums.setdefault(str(album_id), {"mids": [], "text": ""})
+                                alb["mids"].append(mid)
+                                if text:
+                                    alb["text"] = text
+                            elif _banner_type_value(text):
+                                single_banners.append(mid)
+
+                        p_kind = None
+                        if geo_obj is not None and _in_cambodia(float(geo_obj.lat), float(geo_obj.long)):
+                            p_kind = "pin"
+                        elif text_coords is not None and _in_cambodia(text_coords[0], text_coords[1]):
+                            p_kind = "pin"
+                        elif has_photo:
+                            p_kind = "photo"
+                        elif is_form(text):
+                            p_kind = "form"
+                        if p_kind:
+                            parasol_events.append(SimpleNamespace(
+                                id=mid,
+                                mid=mid,
+                                chat=chat_id,
+                                uid=int(msg.sender_id),
+                                at=at_ict,
+                                kind=p_kind,
+                                data={
+                                    "text": text,
+                                    "album": str(album_id) if album_id else None,
+                                    "reply": int(reply_to) if reply_to else None,
+                                },
+                            ))
+
+                    for album_key, alb in banner_albums.items():
+                        if _banner_type_value(alb["text"]):
+                            if await _forward_missed_central_messages(
+                                http_client, chat_id, alb["mids"], "banner_report",
+                                f"banner_report:{chat_id}:{album_key}",
+                            ):
+                                recovered_banners += 1
+                    for mid in single_banners:
+                        if await _forward_missed_central_messages(
+                            http_client, chat_id, [mid], "banner_report",
+                            f"banner_report:{chat_id}:{mid}",
+                        ):
+                            recovered_banners += 1
+
+                    if parasol_events:
+                        for report in link_visits(parasol_events):
+                            pin = report["pin"]
+                            items = report["events"]
+                            if not pin or not any(e.kind == "photo" for e in items):
+                                continue
+                            if not _qualifies_for_parasol(report["text"]):
+                                continue
+                            mids = sorted({int(e.mid) for e in items} | {int(pin.mid)})
+                            anchor = report["event"]
+                            identity = anchor.data.get("album") or anchor.mid
+                            if await _forward_missed_central_messages(
+                                http_client, chat_id, mids, "parasol",
+                                f"parasol:{chat_id}:{identity}",
+                            ):
+                                recovered_parasols += 1
                 except Exception as exc:
                     log.warning("History recovery skipped group %s (%s): %s", chat_id, title, exc)
                     errors.append(f"{group_code or chat_id}: {type(exc).__name__}")
         finally:
+            await http_client.aclose()
             await client.disconnect()
 
         total_recovered = recovered_pins + recovered_forms + recovered_photos
@@ -514,6 +698,8 @@ async def recover_history(
             "recovered_pins": recovered_pins,
             "recovered_forms": recovered_forms,
             "recovered_photos": recovered_photos,
+            "recovered_banners": recovered_banners,
+            "recovered_parasols": recovered_parasols,
             "total_recovered": total_recovered,
             "skipped_existing": skipped_existing,
             "errors": errors[:10],
@@ -521,8 +707,9 @@ async def recover_history(
         with db.session() as s:
             put(s, LAST_RUN_KEY, summary)
         log.info(
-            "History recovery finished trigger=%s date=%s groups=%s pins=%s forms=%s photos=%s skipped=%s",
-            trigger, target_date.isoformat(), groups_scanned, recovered_pins, recovered_forms, recovered_photos, skipped_existing,
+            "History recovery finished trigger=%s date=%s groups=%s pins=%s forms=%s photos=%s banners=%s parasols=%s skipped=%s",
+            trigger, target_date.isoformat(), groups_scanned, recovered_pins, recovered_forms,
+            recovered_photos, recovered_banners, recovered_parasols, skipped_existing,
         )
         return summary
 
