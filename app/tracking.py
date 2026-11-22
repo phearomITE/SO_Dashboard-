@@ -174,7 +174,9 @@ async def analyze_pin_event(application,event_id):
         who=f'{name} | @{username}' if username else f'{name} | ID {event.uid}'
         map_url=f'https://maps.google.com/maps?q={lat},{lon}'
         message_url=telegram_link(event_chat,event_mid)
-        # Never spam retroactive alerts for historical pins older than 45 minutes during startup backfill.
+        # Never send retroactive alerts for old or previous-day pins; live real-time only.
+        if getattr(application,'bot_data',{}).get('started') and (event_at.date()!=db.now().date() or abs((db.now()-event_at).total_seconds())>900):
+            return
         if abs((db.now()-event_at).total_seconds())>2700 and event_at.date()<db.now().date():
             return
         if status=='Incorrect':

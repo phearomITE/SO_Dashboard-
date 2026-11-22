@@ -115,10 +115,10 @@ def main():
             name='startup-master-sync',
             daemon=True,
         ).start()
-        logging.info('SO bot ready: concurrent update workers=128, isolation=per-chat, test_mode=%s', TEST_MODE)
+        logging.info('SO bot ready: concurrent update workers=128, isolation=per-chat, test_mode=%s, live_realtime_only=True', TEST_MODE)
         create_bot().run_polling(
             allowed_updates=['message', 'edited_message', 'chat_member'],
-            drop_pending_updates=False,
+            drop_pending_updates=True,
             bootstrap_retries=-1,
         )
     finally:

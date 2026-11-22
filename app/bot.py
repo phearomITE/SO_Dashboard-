@@ -262,6 +262,7 @@ async def notify_global_admins_new_member(application,chat,new_user,actor,at):
 async def chat_member_update(update,context):
     change=update.chat_member
     if not change:return
+    if not is_live_realtime_message(context.application,change.date,max_age_seconds=900):return
     old_present=member_is_present(change.old_chat_member)
     new_present=member_is_present(change.new_chat_member)
     if old_present or not new_present:return
@@ -1121,9 +1122,9 @@ async def activity(update,context):
         banner_allowed=bool(banner_group and enabled(banner_group) and
                             (banner_group.topic is None or
                              msg.message_thread_id==banner_group.topic))
-    if banner_allowed:
+    if banner_allowed and is_live_realtime_message(context.application,at,max_age_seconds=900):
         collect_parasol_message(context.application,msg,u.id,text,at)
-    if banner_allowed and (msg.photo or
+    if banner_allowed and is_live_realtime_message(context.application,at,max_age_seconds=900) and (msg.photo or
             (msg.document and (msg.document.mime_type or '').startswith('image/'))):
         queue_banner_forward(context.application,msg,text)
     with db.session() as s:
@@ -1399,9 +1400,27 @@ async def ocr_event(context,eid,msg,at):
             if e:e.data={**e.data,**result,'ocr_done':True}
         await auto_refresh_warehouse(context.application,'photo_ocr')
 
+def is_live_realtime_message(application,at,max_age_seconds=900):
+    """True only for live real-time messages (never replay stale/backdated updates).
+
+    Offline unit tests that call handlers directly without post_init() setting
+    bot_data['started'] are unaffected.
+    """
+    bot_data=getattr(application,'bot_data',None)
+    if not isinstance(bot_data,dict) or not bot_data.get('started'):
+        return True
+    if at is None:return True
+    if getattr(at,'tzinfo',None):at=at.astimezone(TZ).replace(tzinfo=None)
+    now_dt=db.now()
+    if at.date()!=now_dt.date():return False
+    return abs((now_dt-at).total_seconds())<=max_age_seconds
+
 async def route(update,context):
     if not update.effective_message or not update.effective_user:return
     msg=update.effective_message
+    msg_date=getattr(msg,'date',None)
+    if msg_date is not None and not is_live_realtime_message(context.application,msg_date,max_age_seconds=900):
+        return
     command_text=(msg.text or getattr(msg,'caption',None) or '').lstrip()
     command_name=parse(command_text)[0] if command_text.startswith('/') else ''
     started=time.monotonic()
