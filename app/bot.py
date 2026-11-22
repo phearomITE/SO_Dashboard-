@@ -1449,7 +1449,15 @@ async def route(update,context):
                 log.info('Command finished command=%s chat=%s user=%s seconds=%.3f',command_name,update.effective_chat.id,update.effective_user.id,time.monotonic()-started)
 
 async def error(update,context):
-    log.error('Bot operation failed',exc_info=context.error)
+    err=context.error
+    err_name=type(err).__name__ if err else ''
+    if err_name=='Conflict':
+        log.warning('Transient Telegram getUpdates conflict (rolling deploy handoff); polling will retry automatically.')
+        return
+    if err_name in ('TimedOut','NetworkError'):
+        log.warning('Transient Telegram network warning (%s): %s',err_name,err)
+        return
+    log.error('Bot operation failed',exc_info=err)
     if isinstance(update,Update) and update.effective_message:
         try:await update.effective_message.reply_text('Operation failed. Check logs/bot.log for details; no successful result is assumed.')
         except Exception:pass

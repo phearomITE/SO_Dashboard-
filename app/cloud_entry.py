@@ -78,8 +78,11 @@ def main() -> int:
     log.info("Starting dashboard HTTP server on 0.0.0.0:%s", port)
     web_proc = subprocess.Popen(web_cmd)
     bot_proc = None
-    bot_backoff = 2
-    next_bot_start = time.monotonic() + 0.2
+    bot_backoff = 3
+    web_ready = False
+    is_render = bool(os.getenv("RENDER") or os.getenv("RENDER_EXTERNAL_URL"))
+    local_health_url = f"http://127.0.0.1:{port}/health"
+    next_bot_start = 0.0
     stopping = False
     stop_event = threading.Event()
 
@@ -118,11 +121,23 @@ def main() -> int:
                 return web_code
 
             if run_bot:
-                if bot_proc is None:
+                if not web_ready:
+                    try:
+                        _ping_url(local_health_url, timeout=1.5)
+                        web_ready = True
+                        # Wait briefly after web health is ready on Render so the
+                        # rolling deploy sends SIGTERM to the previous container
+                        # before the new container starts Telegram getUpdates.
+                        grace = 8.0 if is_render else 0.5
+                        next_bot_start = time.monotonic() + grace
+                        log.info("Dashboard HTTP ready; starting Telegram bot in %.1fs to avoid deploy getUpdates conflict", grace)
+                    except Exception:
+                        pass
+                elif bot_proc is None:
                     if time.monotonic() >= next_bot_start:
                         log.info("Starting Telegram bot subprocess (app.main)")
                         bot_proc = subprocess.Popen([sys.executable, "-m", "app.main"])
-                        bot_backoff = 2
+                        bot_backoff = 3
                 else:
                     bot_code = bot_proc.poll()
                     if bot_code is not None:
