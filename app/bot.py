@@ -1470,7 +1470,7 @@ async def post_init(app):
     app.bot_data['route_analysis_lock']=asyncio.Lock()
     # Start at the next complete reporting window. Never invent misses during downtime.
     app.bot_data['started']=db.now()
-    app.job_queue.run_repeating(tick,interval=5,first=5,job_kwargs={'max_instances':1,'coalesce':True,'misfire_grace_time':30})
+    app.job_queue.run_repeating(tick,interval=20,first=15,job_kwargs={'max_instances':1,'coalesce':True,'misfire_grace_time':60})
     if WAREHOUSE_ENABLED:
         # The refresh handles a large historical event set. Run it in the
         # existing worker-thread path only after Telegram polling has started.
