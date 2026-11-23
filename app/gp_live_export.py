@@ -600,42 +600,58 @@ def _write_gp_workbook_for_day(conn: Session, target_day: date, template_path: P
             if dlr:
                 dlr_al[dlr] += 1
 
-    # Aggregate visits by region & dealer
-    reg_visits: dict[str, int] = defaultdict(int)
-    reg_districts: dict[str, set[str]] = defaultdict(set)
-    reg_communes: dict[str, set[str]] = defaultdict(set)
-    reg_metrics: dict[tuple[str, str, str], float] = defaultdict(float)
-
+    # Aggregate visits by dealer first, then roll up each Region (R1..R8) directly
+    # from its canonical dealers so both sheets ('Report GP' and 'Report with Dealer')
+    # reconcile 100% with each other and with the live Report GP dashboard.
     dlr_visits: dict[str, int] = defaultdict(int)
+    dlr_actors: dict[str, set[str]] = defaultdict(set)
     dlr_districts: dict[str, set[str]] = defaultdict(set)
     dlr_communes: dict[str, set[str]] = defaultdict(set)
     dlr_metrics: dict[tuple[str, str, str], float] = defaultdict(float)
 
-    all_districts: set[str] = set()
-    all_communes: set[str] = set()
-
     for v in visits:
-        reg = v["region"]
         dlr = v["dealer"]
         ot = v["outlet_type"]
-        if reg:
-            reg_visits[reg] += 1
-            if v["district"]:
-                reg_districts[reg].add(v["district"])
-                all_districts.add(v["district"])
-            if v["commune"]:
-                reg_communes[reg].add(v["commune"])
-                all_communes.add(v["commune"])
-            for mkey, _, _ in REPORT_METRICS:
-                reg_metrics[(reg, mkey, ot)] += float(v[mkey])
+        actor = str(v.get("actor") or "").strip()
         if dlr:
             dlr_visits[dlr] += 1
+            if actor:
+                dlr_actors[dlr].add(actor)
             if v["district"]:
                 dlr_districts[dlr].add(v["district"])
             if v["commune"]:
                 dlr_communes[dlr].add(v["commune"])
             for mkey, _, _ in REPORT_METRICS:
                 dlr_metrics[(dlr, mkey, ot)] += float(v[mkey])
+
+    dlr_active: dict[str, int] = {}
+    for dlr in CANONICAL_DEALER_TO_REGION:
+        outlets = dlr_visits[dlr]
+        dlr_active[dlr] = len(dlr_actors[dlr]) or (1 if outlets > 0 else 0)
+
+    reg_so_rollup: dict[str, int] = defaultdict(int)
+    reg_ss_rollup: dict[str, int] = defaultdict(int)
+    reg_al_rollup: dict[str, int] = defaultdict(int)
+    reg_active: dict[str, int] = defaultdict(int)
+    reg_district_cnt: dict[str, int] = defaultdict(int)
+    reg_commune_cnt: dict[str, int] = defaultdict(int)
+    reg_visits: dict[str, int] = defaultdict(int)
+    reg_metrics: dict[tuple[str, str, str], float] = defaultdict(float)
+
+    for dlr, reg in CANONICAL_DEALER_TO_REGION.items():
+        reg_so_rollup[reg] += dlr_so[dlr]
+        reg_ss_rollup[reg] += dlr_ss[dlr]
+        reg_al_rollup[reg] += dlr_al[dlr]
+        reg_active[reg] += dlr_active[dlr]
+        reg_district_cnt[reg] += len(dlr_districts[dlr])
+        reg_commune_cnt[reg] += len(dlr_communes[dlr])
+        reg_visits[reg] += dlr_visits[dlr]
+        for mkey, _, _ in REPORT_METRICS:
+            for ot in OUTLET_TYPES:
+                reg_metrics[(reg, mkey, ot)] += dlr_metrics[(dlr, mkey, ot)]
+
+    tot_districts = sum(reg_district_cnt.values())
+    tot_communes = sum(reg_commune_cnt.values())
 
     date_label = f"Date:{target_day:%d.%m.%Y}" if win_end == target_day else f"Date:{target_day:%d.%m.%Y} - {win_end:%d.%m.%Y}"
     bundled_tpl = Path(__file__).resolve().parent / "templates" / "Simple-Report GP.xlsx"
@@ -674,12 +690,12 @@ def _write_gp_workbook_for_day(conn: Session, target_day: date, template_path: P
         for idx in range(8):
             row_num = 10 + idx
             reg = str(report.cell(row_num, 2).value or f"R{idx + 1}").strip().upper()
-            _safe_write(report, row_num, 4, reg_so[reg])
-            _safe_write(report, row_num, 5, reg_ss[reg])
-            _safe_write(report, row_num, 6, reg_al[reg])
-            _safe_write(report, row_num, 7, f"=D{row_num}+E{row_num}-F{row_num}")
-            _safe_write(report, row_num, 8, len(reg_districts[reg]))
-            _safe_write(report, row_num, 9, len(reg_communes[reg]))
+            _safe_write(report, row_num, 4, reg_so_rollup[reg])
+            _safe_write(report, row_num, 5, reg_ss_rollup[reg])
+            _safe_write(report, row_num, 6, reg_al_rollup[reg])
+            _safe_write(report, row_num, 7, reg_active[reg])
+            _safe_write(report, row_num, 8, reg_district_cnt[reg])
+            _safe_write(report, row_num, 9, reg_commune_cnt[reg])
             _safe_write(report, row_num, 10, reg_visits[reg])
             _safe_write(report, row_num, 11, f"=IFERROR(J{row_num}/G{row_num},0)")
             report.cell(row_num, 11).number_format = "0"
@@ -687,18 +703,22 @@ def _write_gp_workbook_for_day(conn: Session, target_day: date, template_path: P
                 for i, ot in enumerate(OUTLET_TYPES):
                     val = reg_metrics[(reg, mkey, ot)]
                     _safe_write(report, row_num, start_col + i, int(val) if val == int(val) else round(val, 2))
-        _safe_write(report, 18, 8, len(all_districts))
-        _safe_write(report, 18, 9, len(all_communes))
+        _safe_write(report, 18, 7, "=SUM(G10:G17)")
+        _safe_write(report, 18, 8, tot_districts)
+        _safe_write(report, 18, 9, tot_communes)
+        _safe_write(report, 18, 10, "=SUM(J10:J17)")
         _safe_write(report, 18, 11, "=IFERROR(J18/G18,0)")
         report.cell(18, 11).number_format = "0"
 
         # Populate Report with Dealer (65 dealers in rows 10..74, Grand Total in row 75)
         for row_num in range(10, 75):
             dlr = normalized_dealer(dealer_ws.cell(row_num, 3).value)
+            if dlr in CANONICAL_DEALER_TO_REGION:
+                _safe_write(dealer_ws, row_num, 2, CANONICAL_DEALER_TO_REGION[dlr])
             _safe_write(dealer_ws, row_num, 4, dlr_so[dlr])
             _safe_write(dealer_ws, row_num, 5, dlr_ss[dlr])
             _safe_write(dealer_ws, row_num, 6, dlr_al[dlr])
-            _safe_write(dealer_ws, row_num, 7, f"=D{row_num}+E{row_num}-F{row_num}")
+            _safe_write(dealer_ws, row_num, 7, dlr_active.get(dlr, 0))
             _safe_write(dealer_ws, row_num, 8, len(dlr_districts[dlr]))
             _safe_write(dealer_ws, row_num, 9, len(dlr_communes[dlr]))
             _safe_write(dealer_ws, row_num, 10, dlr_visits[dlr])
@@ -708,8 +728,10 @@ def _write_gp_workbook_for_day(conn: Session, target_day: date, template_path: P
                 for i, ot in enumerate(OUTLET_TYPES):
                     val = dlr_metrics[(dlr, mkey, ot)]
                     _safe_write(dealer_ws, row_num, start_col + i, int(val) if val == int(val) else round(val, 2))
-        _safe_write(dealer_ws, 75, 8, len(all_districts))
-        _safe_write(dealer_ws, 75, 9, len(all_communes))
+        _safe_write(dealer_ws, 75, 7, "=SUM(G10:G74)")
+        _safe_write(dealer_ws, 75, 8, tot_districts)
+        _safe_write(dealer_ws, 75, 9, tot_communes)
+        _safe_write(dealer_ws, 75, 10, "=SUM(J10:J74)")
         _safe_write(dealer_ws, 75, 11, "=IFERROR(J75/G75,0)")
         dealer_ws.cell(75, 11).number_format = "0"
 
@@ -731,12 +753,12 @@ def _write_gp_workbook_for_day(conn: Session, target_day: date, template_path: P
         reg = f"R{idx + 1}"
         report.cell(row_num, 2, reg)
         report.merge_cells(start_row=row_num, start_column=2, end_row=row_num, end_column=3)
-        report.cell(row_num, 4, reg_so[reg])
-        report.cell(row_num, 5, reg_ss[reg])
-        report.cell(row_num, 6, reg_al[reg])
-        report.cell(row_num, 7, f"=D{row_num}+E{row_num}-F{row_num}")
-        report.cell(row_num, 8, len(reg_districts[reg]))
-        report.cell(row_num, 9, len(reg_communes[reg]))
+        report.cell(row_num, 4, reg_so_rollup[reg])
+        report.cell(row_num, 5, reg_ss_rollup[reg])
+        report.cell(row_num, 6, reg_al_rollup[reg])
+        report.cell(row_num, 7, reg_active[reg])
+        report.cell(row_num, 8, reg_district_cnt[reg])
+        report.cell(row_num, 9, reg_commune_cnt[reg])
         report.cell(row_num, 10, reg_visits[reg])
         report.cell(row_num, 11, f"=IFERROR(J{row_num}/G{row_num},0)")
         for mkey, _, start_col in REPORT_METRICS:
@@ -758,8 +780,8 @@ def _write_gp_workbook_for_day(conn: Session, target_day: date, template_path: P
     for col in range(4, 8):
         col_let = report.cell(10, col).column_letter
         report.cell(18, col, f"=SUM({col_let}10:{col_let}17)")
-    report.cell(18, 8, len(all_districts))
-    report.cell(18, 9, len(all_communes))
+    report.cell(18, 8, tot_districts)
+    report.cell(18, 9, tot_communes)
     report.cell(18, 10, "=SUM(J10:J17)")
     report.cell(18, 11, "=IFERROR(J18/G18,0)")
     for col in range(12, 44):
@@ -787,7 +809,7 @@ def _write_gp_workbook_for_day(conn: Session, target_day: date, template_path: P
         dealer_ws.cell(row_num, 4, dlr_so[dlr])
         dealer_ws.cell(row_num, 5, dlr_ss[dlr])
         dealer_ws.cell(row_num, 6, dlr_al[dlr])
-        dealer_ws.cell(row_num, 7, f"=D{row_num}+E{row_num}-F{row_num}")
+        dealer_ws.cell(row_num, 7, dlr_active.get(dlr, 0))
         dealer_ws.cell(row_num, 8, len(dlr_districts[dlr]))
         dealer_ws.cell(row_num, 9, len(dlr_communes[dlr]))
         dealer_ws.cell(row_num, 10, dlr_visits[dlr])
@@ -811,8 +833,8 @@ def _write_gp_workbook_for_day(conn: Session, target_day: date, template_path: P
     for col in range(4, 8):
         col_let = dealer_ws.cell(10, col).column_letter
         dealer_ws.cell(total_row, col, f"=SUM({col_let}10:{col_let}74)")
-    dealer_ws.cell(total_row, 8, len(all_districts))
-    dealer_ws.cell(total_row, 9, len(all_communes))
+    dealer_ws.cell(total_row, 8, tot_districts)
+    dealer_ws.cell(total_row, 9, tot_communes)
     dealer_ws.cell(total_row, 10, "=SUM(J10:J74)")
     dealer_ws.cell(total_row, 11, f"=IFERROR(J{total_row}/G{total_row},0)")
     for col in range(12, 44):
