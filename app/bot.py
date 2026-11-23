@@ -104,7 +104,7 @@ def schedule_warehouse_refresh(application,trigger):
     create_task=getattr(application,'create_task',None)
     if WAREHOUSE_ENABLED and callable(create_task):
         create_task(auto_refresh_warehouse(application,trigger))
-ALL_COMMANDS={x:x for x in ['start','myid','chatid','export','export_so_list','remove','restore','al','al_summary','al_morning','al_afternoon','add','change','change_dealer_from','pin','status','alert_now','reset_today','register_topic','register_alert_topic','alert_topics','setup_group','sync_so_list','update_list_so','update_plan','update_location','update_location_master','update_dealer_master','warehouse_refresh','warehouse_status','summary_by_so','export_raw_data','currect_plan','set_dealer_location','dealer_location','add_dealer_location','update_dealer_location','change_alert_interval','change_alert_interval_minutes_15','change_alert_interval_minutes_20','change_alert_interval_minutes_30','alert_interval','questions','stop_bot','start_bot','bot_status','break_bot_1h','break_bot_2h','group_not_morning','group_not_morning_talk','stop_ask','start_ask','ask_status','hermes_summary','hermes_status']}
+ALL_COMMANDS={x:x for x in ['start','myid','chatid','export','export_so_list','remove','restore','al','al_summary','al_morning','al_afternoon','add','change','change_dealer_from','pin','status','alert_now','reset_today','register_topic','register_alert_topic','alert_topics','setup_group','sync_so_list','update_list_so','update_plan','update_location','update_location_master','update_dealer_master','warehouse_refresh','warehouse_status','summary_by_so','export_raw_data','currect_plan','set_dealer_location','dealer_location','add_dealer_location','update_dealer_location','change_alert_interval','change_alert_interval_minutes_15','change_alert_interval_minutes_20','change_alert_interval_minutes_30','alert_interval','questions','stop_bot','start_bot','bot_status','break_bot_1h','break_bot_2h','group_not_morning','group_not_morning_talk','stop_ask','start_ask','ask_status','hermes_summary','hermes_status','db_size','db_purge']}
 HELP='''SO Alert Bot
 /myid • /chatid • /status • /pin
 /setup_group | R1-CA2 | TEST_USER_ID1,TEST_USER_ID2
@@ -173,6 +173,10 @@ Compact form: /change_dealer_from_TELEGRAM_ID | Real Name | R1 | CA2 | _to_deale
 /currect_plan (export the latest successfully uploaded plan)
 /alert_now (check latest completed window)
 /reset_today (clear today's missing alerts for this group)
+/hermes_status (show Hermes AI status & DB storage)
+/hermes_summary [YYYY-MM-DD] (send bilingual summary to Detect Error)
+/db_size (show Supabase database storage size & largest tables)
+/db_purge (safely purge old images >7d & historical logs)
 Global admins manage setup, controller access, plan, roster, and resets.
 Controllers manage only their assigned groups. Send text reasons as replies to the alert or follow-up question.'''
 
@@ -473,15 +477,52 @@ async def command(update,context):
                 value=state(s,f'central_topic:{category}',{})
                 lines.append(f'{label}: {value.get("topic_id","Not registered")}')
             await msg.reply_text('\n'.join(lines));return
-        if cmd in ('hermes_summary','hermes_status'):
+        if cmd in ('hermes_summary','hermes_status','db_size','db_purge'):
             admin(uid)
-            from app.hermes_agent import get_hermes_status, send_daily_summary_to_detect_error
+            from app.hermes_agent import (
+                auto_purge_old_database_data,
+                get_database_storage_stats,
+                get_hermes_status,
+                send_daily_summary_to_detect_error,
+            )
+            if cmd=='db_size':
+                st_db=get_database_storage_stats(s)
+                badge='🔴 Critical (>=95%)' if st_db['is_critical'] else ('⚠️ Warning (>=90%)' if st_db['is_warning'] else '🟢 Healthy')
+                lines=[
+                    '🗄️ Supabase Database Size / ទំហំផ្ទុក Database',
+                    f'Usage: {st_db["total_mb"]} MB / {st_db["quota_mb"]} MB ({st_db["used_pct"]}%)',
+                    f'Status: {badge}',
+                    '',
+                    '📊 Top Largest Tables:',
+                ]
+                for t in (st_db.get('largest_tables') or [])[:8]:
+                    lines.append(f'• {t["table_name"]}: {t["mb"]} MB')
+                lines.append('\n💡 Tip: Send /db_purge to safely clean old images (>7d) & logs.')
+                await msg.reply_text('\n'.join(lines));return
+            if cmd=='db_purge':
+                before=get_database_storage_stats(s)
+                purged=auto_purge_old_database_data(s,keep_image_days=7,keep_etl_days=14,keep_dq_days=30,keep_audit_count=1000)
+                after=get_database_storage_stats(s)
+                freed=max(0.0,round(before['total_mb']-after['total_mb'],2))
+                await msg.reply_text(
+                    '🧹 Database Safe Purge Completed / សម្អាត Database រួចរាល់\n\n'
+                    f'Before: {before["total_mb"]} MB ({before["used_pct"]}%)\n'
+                    f'After: {after["total_mb"]} MB ({after["used_pct"]}%)\n'
+                    f'Freed: ~{freed} MB\n\n'
+                    f'• Report Images (>7d): {purged.get("report_images",0)}\n'
+                    f'• ETL Runs (>14d): {purged.get("etl_runs",0)}\n'
+                    f'• Quality Issues (>30d): {purged.get("quality_issues",0)}\n'
+                    f'• Reconciliations (>30d): {purged.get("reconciliations",0)}\n'
+                    f'• Audit Logs (kept latest 1,000): {purged.get("audit_logs",0)}'
+                );return
             if cmd=='hermes_status':
                 st=get_hermes_status(s)
+                st_db=st.get('storage') or {}
                 await msg.reply_text(
                     '🧠 Hermes AI Self-Healing Status\n'
                     f'Date: {st["today"]}\n'
                     f'Detect Error Topic ID: {st["detect_error_topic_id"] or "General"}\n'
+                    f'DB Storage: {st_db.get("total_mb",0)} / {st_db.get("quota_mb",500)} MB ({st_db.get("used_pct",0)}%)\n'
                     f'Banner_Report: {st["banner_forwarded"]}/{st["banner_total"]}\n'
                     f'Parasol: {st["parasol_forwarded"]}/{st["parasol_total"]}\n'
                     f'Incidents Today: {st["incidents_today"]} (Auto-Fixed: {st["auto_fixed_today"]})\n'
