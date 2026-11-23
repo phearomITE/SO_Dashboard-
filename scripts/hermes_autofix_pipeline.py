@@ -73,12 +73,16 @@ def release_lock(lock_path: Path = LOCKFILE) -> None:
 
 
 def _run_cmd(args: list[str], cwd: Path = ROOT, timeout: int = 120) -> tuple[int, str]:
+    kwargs: dict[str, Any] = {}
+    if os.name == "nt":
+        kwargs["creationflags"] = 0x08000000  # CREATE_NO_WINDOW (zero terminal popup)
     proc = subprocess.run(
         args,
         cwd=str(cwd),
         capture_output=True,
         text=True,
         timeout=timeout,
+        **kwargs,
     )
     out = (proc.stdout or "") + ("\n" + proc.stderr if proc.stderr else "")
     return proc.returncode, out.strip()
