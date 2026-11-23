@@ -225,7 +225,7 @@ html.embedded .journey-panel h3{justify-content:space-between}
 </section>
 <div id="dashboardStatus" class="dashboard-status" role="status" aria-live="polite" hidden></div>
 <section class="kpis"><div class="card kpi"><div class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="10" cy="7" r="4"/><path d="M20 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg></div><div><div class="label">Sales Checked In</div><div class="value" id="active">0</div></div></div><div class="card kpi"><div class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/></svg></div><div><div class="label">Total Check-Ins <span class="kpi-detail-link">· Detail ↗</span></div><div class="value" id="total">0</div></div></div><div class="card kpi"><div class="ico orange"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M12 12v4m0 3h.01"/></svg></div><div><div class="label">Missing Reports</div><div class="value" id="missing">0</div></div></div><div class="card kpi"><div class="ico orange"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg></div><div><div class="label">Over 10 km</div><div class="value" id="over10">0</div></div></div><div class="card kpi"><div class="ico orange"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11Z"/><path d="m9 12 2 2 4-4"/></svg></div><div><div class="label">Actual Plan</div><div class="value" id="actualPlan">—</div></div></div><div class="card kpi"><div class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18M9 15l2 2 4-4"/></svg></div><div><div class="label">Annual Leave</div><div class="value" id="al">0</div></div></div><div class="card kpi coverage"><div class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1 4-10 15.3 15.3 0 0 1 4-10Z"/></svg></div><div class="metric"><b id="pcover">0</b><span>Provinces</span></div><div class="metric"><b id="dcover">0</b><span>Districts</span></div><div class="metric"><b id="ccover">0</b><span>Communes</span></div></div></section>
-<dialog class="kpi-modal" id="kpiModal"><div class="kpi-modal-head"><div><div class="kpi-modal-eyebrow" id="kpiModalEyebrow"></div><h3 id="kpiModalTitle">Details</h3></div><div class="kpi-modal-actions"><input type="search" id="kpiModalSearch" class="kpi-modal-search" placeholder="Search group, employee ID, location…" hidden><button type="button" id="kpiModalExport" class="kpi-modal-export" hidden>↓ Export CSV</button><button type="button" id="kpiModalClose" class="kpi-modal-close">✕</button></div></div><div class="kpi-modal-body" id="kpiModalBody"></div></dialog>
+<dialog class="kpi-modal" id="kpiModal"><div class="kpi-modal-head"><div><div class="kpi-modal-eyebrow" id="kpiModalEyebrow"></div><h3 id="kpiModalTitle">Details</h3></div><div class="kpi-modal-actions"><input type="search" id="kpiModalSearch" class="kpi-modal-search" placeholder="Search group, outlet, name, location…" hidden><button type="button" id="kpiModalExport" class="kpi-modal-export" hidden>↓ Export CSV</button><button type="button" id="kpiModalClose" class="kpi-modal-close">✕</button></div></div><div class="kpi-modal-body" id="kpiModalBody"></div></dialog>
 <main class="main"><div class="mapwrap sa-map-card"><div class="sa-map-card-head"><div class="sa-map-card-title"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#156454" stroke-width="2" aria-hidden="true"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/></svg><span>Check-in map</span></div><div class="sa-map-card-actions"><span class="sa-live-10s-pill" id="liveBadge"><i aria-hidden="true"></i><span id="liveBadgeText">Live · 10s</span></span><button type="button" class="sa-refresh-icon-btn" id="refreshNowBtn" title="Refresh now" aria-label="Refresh now">⟳</button></div></div><div class="sa-map-stage"><div id="map"></div><div class="sa-map-toolbar" id="saMapBar" role="toolbar" aria-label="Map layers"><span class="sa-layers-icon" aria-hidden="true">◫</span><button type="button" class="sa-map-btn" data-basemap="street">Street</button><button type="button" class="sa-map-btn active" data-basemap="satellite">Satellite</button><button type="button" class="sa-map-btn" data-basemap="light">Light</button><button type="button" class="sa-map-btn" data-basemap="terrain">Terrain</button><label class="sa-dealer-toggle"><input type="checkbox" id="toggleDealers" checked><span>Dealers</span></label></div><button type="button" class="sa-recenter-btn" id="recenterMapBtn" title="Fit map to markers" aria-label="Fit map to markers">⌖</button><div class="map-key" aria-label="Outlet plan status"><span><i></i>Outlet check-in</span><span class="wrong"><i></i>Wrong plan</span><span class="dealer"><i></i>Dealer origin</span></div></div></div><aside class="side"><section class="card panel journey-panel"><div id="employeesListWrap" class="sa-employees-wrap"></div><div id="employeeDetailWrap" hidden><div class="sa-route-top-bar"><button type="button" id="backToEmployeesBtn" class="sa-back-link">← All employees</button></div><div id="employeeProfile" class="sa-route-head-block"></div><section id="employeeReasons" class="sa-written-reasons" aria-live="polite"></section><div id="journeys" class="sa-timeline-wrap"></div></div></section></aside></main>
 <footer class="foot"><span>⟳ Live auto-refresh every 10s</span><span>● Data quality: <b id="dq">Loading</b></span><span>▰ Last successful warehouse sync: <b id="wh">—</b></span><span id="rows">0 rows</span></footer>
 <script>
@@ -246,9 +246,31 @@ function renderActualPlan(data){
  $('actualPlan').title=count?`${unique.size} check-ins / ${count} planned outlets`:'Plan outlet targets not uploaded';
 }
 let currentCheckinItems=[];
+function buildOutletLegLabels(items){
+ const byEmpDay=new Map();
+ for(const x of items){
+  const key=`${x.pin_date||raw?.date||''}|${x.employee_id||x.telegram_id||x.real_name||''}`;
+  if(!byEmpDay.has(key))byEmpDay.set(key,[]);
+  byEmpDay.get(key).push(x);
+ }
+ const labels=new Map();
+ for(const group of byEmpDay.values()){
+  const ordered=[...group].sort((a,b)=>{
+   const oa=Number(a.point_order),ob=Number(b.point_order);
+   if(Number.isFinite(oa)&&Number.isFinite(ob)&&oa!==ob)return oa-ob;
+   return String(a.pin_at||a.pin_time||'').localeCompare(String(b.pin_at||b.pin_time||''));
+  });
+  ordered.forEach((x,i)=>{
+   const from=i===0?`Dealer ${x.dealer||'—'}`:`Outlet ${i}`;
+   labels.set(x,`${from} → Outlet ${i+1}`);
+  });
+ }
+ return labels;
+}
 function renderCheckinDetailTable(){
  const q=$('kpiModalSearch').value.trim().toLowerCase();
- const list=currentCheckinItems.filter(x=>!q||[x.group_name,x.region,x.dealer,x.employee_id,x.real_name,x.province,x.district,x.commune,x.road_distance_km,x._distance_km].join(' ').toLowerCase().includes(q));
+ const outletLabels=buildOutletLegLabels(currentCheckinItems);
+ const list=currentCheckinItems.filter(x=>!q||[x.group_name,x.region,x.dealer,outletLabels.get(x),x.real_name,x.province,x.district,x.commune,x.road_distance_km,x._distance_km].join(' ').toLowerCase().includes(q));
  const rows=list.slice(0,1500).map(x=>{
   const distVal=x.road_distance_km??x._distance_km;
   const rawNum=distVal!=null&&distVal!==''?Number(distVal):null;
@@ -256,18 +278,20 @@ function renderCheckinDetailTable(){
   const distTxt=`${distNum.toFixed(2)} km`;
   const badgeCls=distNum>10?'sa-plan-badge--bad':'sa-plan-badge--ok';
   const groupLabel=x.group_name||(x.region&&x.dealer?`${x.region}-SO-${x.dealer}`:'—');
+  const outletLabel=outletLabels.get(x)||'—';
   const lat=x.latitude!=null?Number(x.latitude).toFixed(6):'—';
   const lon=x.longitude!=null?Number(x.longitude).toFixed(6):'—';
   const link=x.pin_id?`<button class="kpi-map-button" data-jump-pin="${esc(x.pin_id)}">Show on map ↗</button>`:'—';
-  return `<tr><td>${esc((x.pin_date||raw.date||'')+(x.pin_time?' '+x.pin_time:''))}</td><td>${esc(groupLabel)}</td><td>${esc(x.employee_id||'—')}</td><td><strong>${esc(x.real_name||'—')}</strong></td><td class="sa-mono">${esc(lat)}</td><td class="sa-mono">${esc(lon)}</td><td><span class="sa-plan-badge ${badgeCls}">${esc(distTxt)}</span></td><td>${esc(x.province||'—')}</td><td>${esc(x.district||'—')}</td><td>${esc(x.commune||'—')}</td><td>${link}</td></tr>`;
+  return `<tr><td>${esc((x.pin_date||raw.date||'')+(x.pin_time?' '+x.pin_time:''))}</td><td>${esc(groupLabel)}</td><td>${esc(outletLabel)}</td><td><strong>${esc(x.real_name||'—')}</strong></td><td class="sa-mono">${esc(lat)}</td><td class="sa-mono">${esc(lon)}</td><td><span class="sa-plan-badge ${badgeCls}">${esc(distTxt)}</span></td><td>${esc(x.province||'—')}</td><td>${esc(x.district||'—')}</td><td>${esc(x.commune||'—')}</td><td>${link}</td></tr>`;
  }).join('');
- $('kpiModalBody').innerHTML=`<table><thead><tr><th>Date</th><th>Group</th><th>Employee ID</th><th>Name</th><th>Latitude</th><th>Longitude</th><th>Distance</th><th>Province</th><th>District</th><th>Commune</th><th>Action</th></tr></thead><tbody>${rows||'<tr><td colspan="11">No matching check-ins.</td></tr>'}</tbody></table>`;
+ $('kpiModalBody').innerHTML=`<table><thead><tr><th>Date</th><th>Group</th><th>Outlet</th><th>Name</th><th>Latitude</th><th>Longitude</th><th>Distance</th><th>Province</th><th>District</th><th>Commune</th><th>Action</th></tr></thead><tbody>${rows||'<tr><td colspan="11">No matching check-ins.</td></tr>'}</tbody></table>`;
 }
 function exportCheckinModalCsv(){
  const q=$('kpiModalSearch').value.trim().toLowerCase();
- const list=currentCheckinItems.filter(x=>!q||[x.group_name,x.region,x.dealer,x.employee_id,x.real_name,x.province,x.district,x.commune,x.road_distance_km,x._distance_km].join(' ').toLowerCase().includes(q));
- const headers=['Date','Group','Employee ID','Name','Latitude','Longitude','Distance (km)','Province','District','Commune'];
- const rows=list.map(x=>{const distVal=x.road_distance_km??x._distance_km;const rawNum=distVal!=null&&distVal!==''?Number(distVal):null;const distNum=rawNum!=null&&Number.isFinite(rawNum)?Math.max(0.01,rawNum):0.01;return [(x.pin_date||raw.date||'')+(x.pin_time?' '+x.pin_time:''),x.group_name||`${x.region||''}-${x.dealer||''}`,x.employee_id||'',x.real_name||'',x.latitude??'',x.longitude??'',distNum.toFixed(2),x.province||'',x.district||'',x.commune||'']});
+ const outletLabels=buildOutletLegLabels(currentCheckinItems);
+ const list=currentCheckinItems.filter(x=>!q||[x.group_name,x.region,x.dealer,outletLabels.get(x),x.real_name,x.province,x.district,x.commune,x.road_distance_km,x._distance_km].join(' ').toLowerCase().includes(q));
+ const headers=['Date','Group','Outlet','Name','Latitude','Longitude','Distance (km)','Province','District','Commune'];
+ const rows=list.map(x=>{const distVal=x.road_distance_km??x._distance_km;const rawNum=distVal!=null&&distVal!==''?Number(distVal):null;const distNum=rawNum!=null&&Number.isFinite(rawNum)?Math.max(0.01,rawNum):0.01;return [(x.pin_date||raw.date||'')+(x.pin_time?' '+x.pin_time:''),x.group_name||`${x.region||''}-${x.dealer||''}`,outletLabels.get(x)||'',x.real_name||'',x.latitude??'',x.longitude??'',distNum.toFixed(2),x.province||'',x.district||'',x.commune||'']});
  const quote=v=>{let t=String(v??'');if(/^[=+\-@]/.test(t))t="'"+t;return '"'+t.replaceAll('"','""')+'"'};
  const csv=[headers,...rows].map(r=>r.map(quote).join(',')).join('\r\n');
  const url=URL.createObjectURL(new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8'}));
