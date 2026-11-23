@@ -17,12 +17,21 @@ from app import db
 from app.db import Event, Group, Leave, Roster, SilverVisit
 from app.english_geo import normalize_checkin_geo
 from app.gp_legacy.banner_tracker.groups import DEALER_TO_REGION, normalized_dealer
+from app.gp_legacy.banner_tracker.outlet_visit import (
+    _alias_pattern,
+    _binary_quantity,
+    _normalize as _norm_gp_text,
+    normalize_outlet_type,
+)
 from app.imports import DEALER_REGIONS
 from app.miss_report import EXCLUDED_CHAT_IDS, _is_test_group
-from app.rules import is_form, link_visits
+from app.rules import is_form, is_morning_talk, link_visits
 
 # Canonical 65-dealer -> region map (overrides legacy GP typos like PPT3: R5 -> R4)
 CANONICAL_DEALER_TO_REGION: dict[str, str] = {**DEALER_TO_REGION, **DEALER_REGIONS}
+FIRST_DEALER_BY_REGION: dict[str, str] = {}
+for _dlr, _reg in sorted(CANONICAL_DEALER_TO_REGION.items(), key=lambda item: (item[1], item[0])):
+    FIRST_DEALER_BY_REGION.setdefault(_reg, _dlr)
 
 OUTLET_TYPES = ("WS", "Retail", "DS", "ON")
 REPORT_METRICS = [
@@ -45,12 +54,15 @@ THIN_BORDER = Border(
 
 
 def _norm_outlet_type(value: str | None) -> str:
+    norm = normalize_outlet_type(str(value or ""))
+    if norm in OUTLET_TYPES:
+        return norm
     raw = str(value or "").strip().upper()
     if raw in ("WS", "WHOLESALE", "W/S"):
         return "WS"
-    if raw in ("DS", "DISTRIBUTOR"):
+    if raw in ("DS", "DISTRIBUTOR", "D/S", "DRINK SHOP"):
         return "DS"
-    if raw in ("ON", "ON-PREMISE", "ON PREMISE", "HORECA"):
+    if raw in ("ON", "ON-PREMISE", "ON PREMISE", "HORECA", "O/N"):
         return "ON"
     return "Retail"
 
@@ -61,6 +73,17 @@ _LEAKED_LABEL_PREFIXES = (
     "program", "posm", "banner", "outlet type", "outlet name", "dealer", "phone",
 )
 
+_METRIC_ALIASES: dict[str, list[str]] = {
+    "emergency_outlet": ["Emergency Outlet", "EmergencyOutlet", "Emergency Outle"],
+    "attacking_stock": ["Attacking Stock Outlet", "AttackingStockOutlet", "Attacking Stock", "AttackingStock"],
+    "tour_program_outlet": ["Tour Program Outlet", "TourProgramOutlet", "Tour Program", "TourProgram"],
+    "key_wholesale": ["Key Wholesale", "KeyWholesale"],
+    "water": ["Water"],
+    "c_cola": ["C-Cola", "C Cola", "C.Cola", "CCola"],
+    "ize_pet_300ml": ["Ize PET 300mL", "IzePET300mL", "IZE PET 300 ml", "Ize 300mL", "Ize 300 ml"],
+    "ize_pet_1500ml": ["Ize PET 1500mL", "IzePET1500mL", "IZE PET 1500 ml", "Ize PET 1.5L", "Ize 1500mL", "Ize 1.5L"],
+}
+
 
 def _metric_qty(value: object) -> int:
     """Binary outlet-count conversion (0 or 1) matching GP Execution Purchase outlet By SKU."""
@@ -68,34 +91,63 @@ def _metric_qty(value: object) -> int:
     if not text_val:
         return 0
     low = text_val.casefold()
-    if low in ("-", "—", "–", "no", "n", "o", "none", "nil", "null", "n/a", "na", "false"):
+    if low in ("-", "—", "–", "no", "n", "o", "none", "nil", "null", "n/a", "na", "false", "អត់"):
         return 0
-    # Guard against legacy rows where a blank field accidentally captured the next form label
-    if ":" in text_val or "៖" in text_val:
-        return 0
+    # Allow wrapped 'Outlet: No' / 'Outlet\:No' / 'Outlet: 1' via _binary_quantity,
+    # while blocking leaked labels from adjacent fields.
     if any(low.startswith(prefix) for prefix in _LEAKED_LABEL_PREFIXES):
         return 0
-    m = re.fullmatch(r"[-+]?\d+(?:\.\d+)?", text_val)
-    if m:
-        try:
-            return 1 if float(text_val) > 0 else 0
-        except ValueError:
-            return 0
-    return 1
+    if (":" in text_val or "៖" in text_val or "：" in text_val) and not re.match(r"(?i)^\s*outlet\s*\\?\s*[:៖：=\-]", text_val):
+        return 0
+    qty, _status = _binary_quantity(text_val)
+    return int(qty)
+
+
+def _extract_gp_line(text_val: str, aliases: list[str]) -> str:
+    norm = _norm_gp_text(text_val)
+    if not norm:
+        return ""
+    names = "|".join(_alias_pattern(a) for a in sorted(aliases, key=len, reverse=True))
+    m = re.search(
+        rf"(?im)^[ \t]*(?:[-–—•·▪▫*]+[ \t]*)?\*?[ \t]*(?:{names})[ \t\\]*(?:[:៖：=\-][ \t\\]*)?(.*?)[ \t]*$",
+        norm,
+    )
+    return m.group(1).strip().strip("*").strip() if m else ""
 
 
 def _parse_form_fields(text_val: str) -> dict[str, str]:
     fields: dict[str, str] = {}
     for line in str(text_val or "").splitlines():
-        m = re.match(r"^\s*\*?\s*([^:៖：]+)[:៖：](.*)$", line)
+        m = re.match(r"^\s*(?:[-–—•·▪▫*]+\s*)?\*?\s*([^:៖：=\-]+)[:៖：=\-](.*)$", line)
         if m:
             k = " ".join(m[1].casefold().split())
             fields.setdefault(k, m[2].strip().strip("*").strip())
+    # Enrich with flexible GP alias extraction so variations like 'C.Cola', 'Ize PET 300 ml', 'Outlet Type' never miss
+    ot_val = _extract_gp_line(text_val, ["Outlet Type", "OutletType", "Type"])
+    if ot_val:
+        fields.setdefault("outlet type", ot_val)
+    dlr_val = _extract_gp_line(text_val, ["Dealer"])
+    if dlr_val:
+        fields.setdefault("dealer", dlr_val)
+    for mkey, aliases in _METRIC_ALIASES.items():
+        extracted = _extract_gp_line(text_val, aliases)
+        if extracted:
+            fields[mkey] = extracted
     return fields
 
 
+def _has_form_content(text_val: str) -> bool:
+    txt = str(text_val or "").strip()
+    if not txt or is_morning_talk(txt):
+        return False
+    if is_form(txt):
+        return True
+    parsed = _parse_form_fields(txt)
+    return any(k in parsed for k in ("outlet type", "dealer", *_METRIC_ALIASES.keys()))
+
+
 def _collect_day_visits(conn: Session, target_day: date) -> list[dict]:
-    """Combine silver_so_visit_v1 and any un-synced live so_events_v1 visits for target_day."""
+    """Collect deduplicated GPS check-in visits for target_day from live events and SilverVisit."""
     excluded_chats = set(EXCLUDED_CHAT_IDS)
     group_by_id: dict[int, Group] = {}
     for g in conn.scalars(select(Group)).all():
@@ -103,12 +155,192 @@ def _collect_day_visits(conn: Session, target_day: date) -> list[dict]:
         if _is_test_group(g.title, g.code):
             excluded_chats.add(int(g.id))
 
+    roster_by_uid: dict[int, Roster] = {}
+    roster_by_emp: dict[str, Roster] = {}
+    for r in conn.scalars(select(Roster).where(Roster.active == 1)).all():
+        if r.uid:
+            roster_by_uid.setdefault(int(r.uid), r)
+        if r.employee:
+            roster_by_emp.setdefault(str(r.employee).strip(), r)
+
+    seen_event_ids: set[int] = set()
+    seen_pin_ids: set[int] = set()
+    seen_visit_signatures: set[tuple[int, str, int, int]] = set()
+    visits: list[dict] = []
+
+    day_start = datetime.combine(target_day, datetime.min.time())
+    day_end = day_start + timedelta(days=1)
+    live_events = conn.scalars(
+        select(Event).where(Event.at >= day_start, Event.at < day_end).order_by(Event.at, Event.mid)
+    ).all()
+
+    if live_events:
+        events_by_chat: dict[int, list[Event]] = defaultdict(list)
+        for e in live_events:
+            events_by_chat[int(e.chat or 0)].append(e)
+
+        for chat_id, chat_events in events_by_chat.items():
+            grp = group_by_id.get(chat_id)
+            if chat_id in excluded_chats or (grp and _is_test_group(grp.title, grp.code)):
+                continue
+            chat_text_events = [
+                e for e in chat_events
+                if e.kind in ("form", "photo") and _has_form_content((e.data or {}).get("text") or "")
+            ]
+
+            for item in link_visits(chat_events):
+                ev = item["event"]
+                pin = item["pin"]
+                if not pin:
+                    continue
+                pin_data = pin.data if isinstance(pin.data, dict) else {}
+                try:
+                    lat = float(pin_data.get("lat"))
+                    lon = float(pin_data.get("lon"))
+                except (TypeError, ValueError):
+                    continue
+                if not (9.80 <= lat <= 14.75 and 102.30 <= lon <= 107.70):
+                    continue
+                seen_pin_ids.add(int(pin.id))
+                for sub_ev in item.get("events", [ev]):
+                    seen_event_ids.add(int(sub_ev.id))
+
+                r_obj = roster_by_uid.get(int(ev.uid or pin.uid or 0))
+                pjson = (ev.data or {}).get("person") or pin_data.get("person") or {}
+                pos = str((r_obj.position if r_obj else pjson.get("position")) or "SO").strip().upper()
+                if pos in ("HEAD OF SALES", "AREA SALES MANAGER"):
+                    continue
+
+                form_text = str(item.get("text") or "")
+                if not _has_form_content(form_text):
+                    near_unused = [
+                        f for f in chat_text_events
+                        if f.uid == (ev.uid or pin.uid) and int(f.id) not in seen_event_ids
+                        and abs((f.at - pin.at).total_seconds()) <= 1800
+                    ]
+                    if near_unused:
+                        best_f = min(near_unused, key=lambda f: abs((f.at - pin.at).total_seconds()))
+                        seen_event_ids.add(int(best_f.id))
+                        form_text = str((best_f.data or {}).get("text") or "")
+
+                fields = _parse_form_fields(form_text)
+                grp_dlr = grp.code.split("-", 1)[1].strip() if (grp and grp.code and "-" in grp.code) else ""
+                dlr = normalized_dealer((r_obj.dealer if r_obj else "") or fields.get("dealer", "") or pjson.get("dealer", "") or grp_dlr)
+                reg = str((r_obj.region if r_obj else "") or pjson.get("region", "") or "").strip().upper()
+                if dlr in CANONICAL_DEALER_TO_REGION:
+                    reg = CANONICAL_DEALER_TO_REGION[dlr]
+                if not reg and grp and grp.code and "-" in grp.code:
+                    reg = grp.code.split("-", 1)[0].strip().upper()
+                if reg and dlr not in CANONICAL_DEALER_TO_REGION:
+                    dlr = FIRST_DEALER_BY_REGION.get(reg, dlr)
+
+                geo = pin_data.get("geo") if isinstance(pin_data.get("geo"), dict) else {}
+                ngeo = normalize_checkin_geo(
+                    lat=lat,
+                    lon=lon,
+                    province=geo.get("province", ""),
+                    district=geo.get("district", ""),
+                    commune=geo.get("commune", ""),
+                    commune_code=geo.get("commune_code", ""),
+                    dealer=dlr,
+                )
+                actor = str((r_obj.employee if r_obj else "") or pin.uid or ev.uid or "").strip()
+                seen_visit_signatures.add((chat_id, actor, int(round(lat * 1000)), int(round(lon * 1000))))
+                visits.append({
+                    "actor": actor,
+                    "region": reg,
+                    "dealer": dlr,
+                    "district": ngeo["district"] or str(geo.get("district") or "").strip(),
+                    "commune": ngeo["commune_code"] or ngeo["commune"] or str(geo.get("commune_code") or geo.get("commune") or "").strip(),
+                    "outlet_type": _norm_outlet_type(fields.get("outlet type")),
+                    "emergency_outlet": _metric_qty(fields.get("emergency_outlet") or fields.get("emergency outlet")),
+                    "attacking_stock": _metric_qty(fields.get("attacking_stock") or fields.get("attacking stock outlet") or fields.get("attacking stock")),
+                    "tour_program_outlet": _metric_qty(fields.get("tour_program_outlet") or fields.get("tour program outlet") or fields.get("tour program")),
+                    "key_wholesale": _metric_qty(fields.get("key_wholesale") or fields.get("key wholesale")),
+                    "water": _metric_qty(fields.get("water")),
+                    "c_cola": _metric_qty(fields.get("c_cola") or fields.get("c-cola") or fields.get("c cola")),
+                    "ize_pet_300ml": _metric_qty(fields.get("ize_pet_300ml") or fields.get("ize pet 300ml")),
+                    "ize_pet_1500ml": _metric_qty(fields.get("ize_pet_1500ml") or fields.get("ize pet 1500ml")),
+                })
+
+            # Also include any remaining 24h location check-in pins (>5 min from form or standalone)
+            for pin in chat_events:
+                if pin.kind != "pin" or int(pin.id) in seen_pin_ids:
+                    continue
+                pin_data = pin.data if isinstance(pin.data, dict) else {}
+                try:
+                    lat = float(pin_data.get("lat"))
+                    lon = float(pin_data.get("lon"))
+                except (TypeError, ValueError):
+                    continue
+                if not (9.80 <= lat <= 14.75 and 102.30 <= lon <= 107.70):
+                    continue
+                seen_pin_ids.add(int(pin.id))
+                r_obj = roster_by_uid.get(int(pin.uid or 0))
+                pjson = pin_data.get("person") if isinstance(pin_data.get("person"), dict) else {}
+                pos = str((r_obj.position if r_obj else pjson.get("position")) or "SO").strip().upper()
+                if pos in ("HEAD OF SALES", "AREA SALES MANAGER"):
+                    continue
+
+                near_forms = [
+                    f for f in chat_text_events
+                    if f.uid == pin.uid and int(f.id) not in seen_event_ids
+                    and abs((f.at - pin.at).total_seconds()) <= 1800
+                ]
+                if not near_forms:
+                    near_forms = [
+                        f for f in chat_text_events
+                        if f.uid == pin.uid and abs((f.at - pin.at).total_seconds()) <= 900
+                    ]
+                fields: dict[str, str] = {}
+                if near_forms:
+                    best_f = min(near_forms, key=lambda f: abs((f.at - pin.at).total_seconds()))
+                    seen_event_ids.add(int(best_f.id))
+                    fields = _parse_form_fields((best_f.data or {}).get("text") or "")
+
+                grp_dlr = grp.code.split("-", 1)[1].strip() if (grp and grp.code and "-" in grp.code) else ""
+                dlr = normalized_dealer((r_obj.dealer if r_obj else "") or fields.get("dealer", "") or pjson.get("dealer", "") or grp_dlr)
+                reg = str((r_obj.region if r_obj else "") or pjson.get("region", "") or "").strip().upper()
+                if dlr in CANONICAL_DEALER_TO_REGION:
+                    reg = CANONICAL_DEALER_TO_REGION[dlr]
+                if not reg and grp and grp.code and "-" in grp.code:
+                    reg = grp.code.split("-", 1)[0].strip().upper()
+                if reg and dlr not in CANONICAL_DEALER_TO_REGION:
+                    dlr = FIRST_DEALER_BY_REGION.get(reg, dlr)
+
+                geo = pin_data.get("geo") if isinstance(pin_data.get("geo"), dict) else {}
+                ngeo = normalize_checkin_geo(
+                    lat=lat,
+                    lon=lon,
+                    province=geo.get("province", ""),
+                    district=geo.get("district", ""),
+                    commune=geo.get("commune", ""),
+                    commune_code=geo.get("commune_code", ""),
+                    dealer=dlr,
+                )
+                actor = str((r_obj.employee if r_obj else "") or pin.uid or "").strip()
+                seen_visit_signatures.add((chat_id, actor, int(round(lat * 1000)), int(round(lon * 1000))))
+                visits.append({
+                    "actor": actor,
+                    "region": reg,
+                    "dealer": dlr,
+                    "district": ngeo["district"] or str(geo.get("district") or "").strip(),
+                    "commune": ngeo["commune_code"] or ngeo["commune"] or str(geo.get("commune_code") or geo.get("commune") or "").strip(),
+                    "outlet_type": _norm_outlet_type(fields.get("outlet type")),
+                    "emergency_outlet": _metric_qty(fields.get("emergency_outlet") or fields.get("emergency outlet")),
+                    "attacking_stock": _metric_qty(fields.get("attacking_stock") or fields.get("attacking stock outlet") or fields.get("attacking stock")),
+                    "tour_program_outlet": _metric_qty(fields.get("tour_program_outlet") or fields.get("tour program outlet") or fields.get("tour program")),
+                    "key_wholesale": _metric_qty(fields.get("key_wholesale") or fields.get("key wholesale")),
+                    "water": _metric_qty(fields.get("water")),
+                    "c_cola": _metric_qty(fields.get("c_cola") or fields.get("c-cola") or fields.get("c cola")),
+                    "ize_pet_300ml": _metric_qty(fields.get("ize_pet_300ml") or fields.get("ize pet 300ml")),
+                    "ize_pet_1500ml": _metric_qty(fields.get("ize_pet_1500ml") or fields.get("ize pet 1500ml")),
+                })
+
+    # Include any valid GPS-pinned SilverVisit rows not already present in live_events (e.g. historical days or unit tests)
     silver_rows = conn.scalars(
         select(SilverVisit).where(SilverVisit.report_date == target_day)
     ).all()
-
-    seen_event_ids: set[int] = set()
-    visits: list[dict] = []
     for v in silver_rows:
         chat_id = int(v.chat_id or 0)
         if chat_id in excluded_chats or _is_test_group(v.group_name):
@@ -116,15 +348,36 @@ def _collect_day_visits(conn: Session, target_day: date) -> list[dict]:
         pos = str(v.position or "SO").strip().upper()
         if pos not in ("SO", "SS"):
             continue
+        try:
+            v_lat = float(v.latitude)
+            v_lon = float(v.longitude)
+        except (TypeError, ValueError):
+            # Never count unpinned Morning Talk or unpinned photo rows as outlet visits
+            continue
+        if not (9.80 <= v_lat <= 14.75 and 102.30 <= v_lon <= 107.70):
+            continue
+        if v.source_event_id and (int(v.source_event_id) in seen_event_ids or int(v.source_event_id) in seen_pin_ids):
+            continue
+        r_obj = roster_by_emp.get(str(v.employee_id or "").strip()) or roster_by_uid.get(int(v.telegram_id or 0))
+        actor = str((r_obj.employee if r_obj else "") or v.employee_id or v.telegram_id or "").strip()
+        sig = (chat_id, actor, int(round(v_lat * 1000)), int(round(v_lon * 1000)))
+        if sig in seen_visit_signatures:
+            continue
+        seen_visit_signatures.add(sig)
         if v.source_event_id:
             seen_event_ids.add(int(v.source_event_id))
-        reg = str(v.region or "").strip().upper()
-        dlr = normalized_dealer(v.dealer)
+
+        raw_fields = _parse_form_fields(getattr(v, "raw_text", "") or "")
+        reg = str((r_obj.region if r_obj else "") or v.region or "").strip().upper()
+        dlr = normalized_dealer((r_obj.dealer if r_obj else "") or v.dealer or raw_fields.get("dealer", ""))
         if dlr in CANONICAL_DEALER_TO_REGION:
             reg = CANONICAL_DEALER_TO_REGION[dlr]
+        if reg and dlr not in CANONICAL_DEALER_TO_REGION:
+            dlr = FIRST_DEALER_BY_REGION.get(reg, dlr)
+
         ngeo = normalize_checkin_geo(
-            lat=getattr(v, "latitude", None),
-            lon=getattr(v, "longitude", None),
+            lat=v_lat,
+            lon=v_lon,
             province=getattr(v, "actual_province", ""),
             district=getattr(v, "actual_district", ""),
             commune=getattr(v, "actual_commune", ""),
@@ -132,152 +385,21 @@ def _collect_day_visits(conn: Session, target_day: date) -> list[dict]:
             dealer=dlr,
         )
         visits.append({
-            "actor": str(v.employee_id or v.telegram_id or "").strip(),
+            "actor": actor,
             "region": reg,
             "dealer": dlr,
             "district": ngeo["district"] or str(v.actual_district or "").strip(),
             "commune": ngeo["commune_code"] or ngeo["commune"] or str(getattr(v, "actual_commune_code", None) or v.actual_commune or "").strip(),
-            "outlet_type": _norm_outlet_type(v.outlet_type),
-            "emergency_outlet": _metric_qty(v.emergency_outlet),
-            "attacking_stock": _metric_qty(v.attacking_stock),
-            "tour_program_outlet": _metric_qty(v.tour_program_outlet),
-            "key_wholesale": _metric_qty(v.key_wholesale),
-            "water": _metric_qty(v.water),
-            "c_cola": _metric_qty(v.c_cola),
-            "ize_pet_300ml": _metric_qty(v.ize_pet_300ml),
-            "ize_pet_1500ml": _metric_qty(v.ize_pet_1500ml),
+            "outlet_type": _norm_outlet_type(v.outlet_type or raw_fields.get("outlet type")),
+            "emergency_outlet": max(_metric_qty(v.emergency_outlet), _metric_qty(raw_fields.get("emergency_outlet"))),
+            "attacking_stock": max(_metric_qty(v.attacking_stock), _metric_qty(raw_fields.get("attacking_stock"))),
+            "tour_program_outlet": max(_metric_qty(v.tour_program_outlet), _metric_qty(raw_fields.get("tour_program_outlet"))),
+            "key_wholesale": max(_metric_qty(v.key_wholesale), _metric_qty(raw_fields.get("key_wholesale"))),
+            "water": max(_metric_qty(v.water), _metric_qty(raw_fields.get("water"))),
+            "c_cola": max(_metric_qty(v.c_cola), _metric_qty(raw_fields.get("c_cola"))),
+            "ize_pet_300ml": max(_metric_qty(v.ize_pet_300ml), _metric_qty(raw_fields.get("ize_pet_300ml"))),
+            "ize_pet_1500ml": max(_metric_qty(v.ize_pet_1500ml), _metric_qty(raw_fields.get("ize_pet_1500ml"))),
         })
-
-    # Include live events from today/day that have not yet landed in silver_so_visit_v1
-    day_start = datetime.combine(target_day, datetime.min.time())
-    day_end = day_start + timedelta(days=1)
-    live_events = conn.scalars(
-        select(Event).where(Event.at >= day_start, Event.at < day_end).order_by(Event.at, Event.mid)
-    ).all()
-    if live_events:
-        roster_by_uid: dict[int, Roster] = {}
-        for r in conn.scalars(select(Roster).where(Roster.active == 1)).all():
-            if r.uid:
-                roster_by_uid.setdefault(int(r.uid), r)
-        seen_pin_ids: set[int] = set()
-        for item in link_visits(live_events):
-            ev = item["event"]
-            pin = item["pin"]
-            if pin:
-                seen_pin_ids.add(int(pin.id))
-            if not pin or int(ev.id) in seen_event_ids:
-                continue
-            seen_event_ids.add(int(ev.id))
-            chat_id = int(ev.chat or 0)
-            grp = group_by_id.get(chat_id)
-            if chat_id in excluded_chats or (grp and _is_test_group(grp.title, grp.code)):
-                continue
-            r_obj = roster_by_uid.get(int(ev.uid or 0))
-            pjson = (ev.data or {}).get("person") or {}
-            pos = str((r_obj.position if r_obj else pjson.get("position")) or "SO").strip().upper()
-            if pos in ("HEAD OF SALES", "AREA SALES MANAGER"):
-                continue
-            fields = _parse_form_fields(item.get("text") or "")
-            grp_dlr = grp.code.split("-", 1)[1].strip() if (grp and grp.code and "-" in grp.code) else ""
-            dlr = normalized_dealer((r_obj.dealer if r_obj else "") or fields.get("dealer", "") or pjson.get("dealer", "") or grp_dlr)
-            reg = str((r_obj.region if r_obj else "") or pjson.get("region", "") or "").strip().upper()
-            if dlr in CANONICAL_DEALER_TO_REGION:
-                reg = CANONICAL_DEALER_TO_REGION[dlr]
-            if not reg and grp and grp.code and "-" in grp.code:
-                reg = grp.code.split("-", 1)[0].strip().upper()
-            pin_data = pin.data if isinstance(pin.data, dict) else {}
-            geo = pin_data.get("geo") if isinstance(pin_data.get("geo"), dict) else {}
-            ngeo = normalize_checkin_geo(
-                lat=pin_data.get("lat"),
-                lon=pin_data.get("lon"),
-                province=geo.get("province", ""),
-                district=geo.get("district", ""),
-                commune=geo.get("commune", ""),
-                commune_code=geo.get("commune_code", ""),
-                dealer=dlr,
-            )
-            visits.append({
-                "actor": str((r_obj.employee if r_obj else "") or pin.uid or "").strip(),
-                "region": reg,
-                "dealer": dlr,
-                "district": ngeo["district"] or str(geo.get("district") or "").strip(),
-                "commune": ngeo["commune_code"] or ngeo["commune"] or str(geo.get("commune_code") or geo.get("commune") or "").strip(),
-                "outlet_type": _norm_outlet_type(fields.get("outlet type")),
-                "emergency_outlet": _metric_qty(fields.get("emergency outlet")),
-                "attacking_stock": _metric_qty(fields.get("attacking stock outlet") or fields.get("attacking stock")),
-                "tour_program_outlet": _metric_qty(fields.get("tour program outlet") or fields.get("tour program")),
-                "key_wholesale": _metric_qty(fields.get("key wholesale")),
-                "water": _metric_qty(fields.get("water")),
-                "c_cola": _metric_qty(fields.get("c-cola") or fields.get("c cola")),
-                "ize_pet_300ml": _metric_qty(fields.get("ize pet 300ml")),
-                "ize_pet_1500ml": _metric_qty(fields.get("ize pet 1500ml")),
-            })
-        # Also include any remaining 24h location check-in pins (standalone or >5 min from form)
-        form_candidates = [e for e in live_events if e.kind in ("form", "photo") and int(e.id) not in seen_event_ids]
-        for pin in live_events:
-            if pin.kind != "pin" or int(pin.id) in seen_pin_ids:
-                continue
-            chat_id = int(pin.chat or 0)
-            grp = group_by_id.get(chat_id)
-            if chat_id in excluded_chats or (grp and _is_test_group(grp.title, grp.code)):
-                continue
-            pin_data = pin.data if isinstance(pin.data, dict) else {}
-            try:
-                lat = float(pin_data.get("lat"))
-                lon = float(pin_data.get("lon"))
-            except (TypeError, ValueError):
-                continue
-            if not (9.80 <= lat <= 14.75 and 102.30 <= lon <= 107.70):
-                continue
-            r_obj = roster_by_uid.get(int(pin.uid or 0))
-            pjson = pin_data.get("person") if isinstance(pin_data.get("person"), dict) else {}
-            pos = str((r_obj.position if r_obj else pjson.get("position")) or "SO").strip().upper()
-            if pos in ("HEAD OF SALES", "AREA SALES MANAGER"):
-                continue
-            # Match nearest unpaired form/photo within ±30 minutes if available
-            near_forms = [
-                f for f in form_candidates
-                if f.chat == pin.chat and f.uid == pin.uid and int(f.id) not in seen_event_ids
-                and abs((f.at - pin.at).total_seconds()) <= 1800
-            ]
-            fields: dict[str, str] = {}
-            if near_forms:
-                best_f = min(near_forms, key=lambda f: abs((f.at - pin.at).total_seconds()))
-                seen_event_ids.add(int(best_f.id))
-                fields = _parse_form_fields((best_f.data or {}).get("text") or "")
-            grp_dlr = grp.code.split("-", 1)[1].strip() if (grp and grp.code and "-" in grp.code) else ""
-            dlr = normalized_dealer((r_obj.dealer if r_obj else "") or fields.get("dealer", "") or pjson.get("dealer", "") or grp_dlr)
-            reg = str((r_obj.region if r_obj else "") or pjson.get("region", "") or "").strip().upper()
-            if dlr in CANONICAL_DEALER_TO_REGION:
-                reg = CANONICAL_DEALER_TO_REGION[dlr]
-            if not reg and grp and grp.code and "-" in grp.code:
-                reg = grp.code.split("-", 1)[0].strip().upper()
-            geo = pin_data.get("geo") if isinstance(pin_data.get("geo"), dict) else {}
-            ngeo = normalize_checkin_geo(
-                lat=lat,
-                lon=lon,
-                province=geo.get("province", ""),
-                district=geo.get("district", ""),
-                commune=geo.get("commune", ""),
-                commune_code=geo.get("commune_code", ""),
-                dealer=dlr,
-            )
-            visits.append({
-                "actor": str((r_obj.employee if r_obj else "") or pin.uid or "").strip(),
-                "region": reg,
-                "dealer": dlr,
-                "district": ngeo["district"] or str(geo.get("district") or "").strip(),
-                "commune": ngeo["commune_code"] or ngeo["commune"] or str(geo.get("commune_code") or geo.get("commune") or "").strip(),
-                "outlet_type": _norm_outlet_type(fields.get("outlet type")),
-                "emergency_outlet": _metric_qty(fields.get("emergency outlet")),
-                "attacking_stock": _metric_qty(fields.get("attacking stock outlet") or fields.get("attacking stock")),
-                "tour_program_outlet": _metric_qty(fields.get("tour program outlet") or fields.get("tour program")),
-                "key_wholesale": _metric_qty(fields.get("key wholesale")),
-                "water": _metric_qty(fields.get("water")),
-                "c_cola": _metric_qty(fields.get("c-cola") or fields.get("c cola")),
-                "ize_pet_300ml": _metric_qty(fields.get("ize pet 300ml")),
-                "ize_pet_1500ml": _metric_qty(fields.get("ize pet 1500ml")),
-            })
     return visits
 
 
@@ -843,44 +965,9 @@ def build_live_gp_structured(start_date: str, end_date: str) -> dict:
         for mkey, label, _ in REPORT_METRICS
     ]
 
-    regions_out = []
-    tot_so = tot_ss = tot_al = tot_outlets = tot_sku = 0
-    tot_metrics: dict[str, int] = defaultdict(int)
-    for idx in range(1, 9):
-        reg = f"R{idx}"
-        so = reg_so[reg]
-        ss = reg_ss[reg]
-        al = reg_al[reg]
-        outlets = reg_visits[reg]
-        active = len(reg_actors[reg]) or (1 if outlets > 0 else 0)
-        avg_int = max(1, int(round(outlets / active))) if (outlets > 0 and active > 0) else 0
-        m_vals: dict[str, int] = {}
-        for mkey, _, _ in REPORT_METRICS:
-            for ot in OUTLET_TYPES:
-                k = f"{mkey}:{ot}"
-                val = int(reg_metrics[(reg, mkey, ot)])
-                m_vals[k] = val
-                tot_metrics[k] += val
-                tot_sku += val
-        tot_so += so
-        tot_ss += ss
-        tot_al += al
-        tot_outlets += outlets
-        regions_out.append({
-            "region": reg,
-            "so": so,
-            "ss": ss,
-            "al": al,
-            "active": active,
-            "district": len(reg_districts[reg]),
-            "commune": len(reg_communes[reg]),
-            "outlets": outlets,
-            "avg_outlets": avg_int,
-            "metrics": m_vals,
-        })
-
     ordered_dealers = sorted(CANONICAL_DEALER_TO_REGION.items(), key=lambda item: (item[1], item[0]))
     dealers_out = []
+    dealers_by_region: dict[str, list[dict]] = defaultdict(list)
     for dlr, reg in ordered_dealers:
         so = dlr_so[dlr]
         ss = dlr_ss[dlr]
@@ -893,7 +980,7 @@ def build_live_gp_structured(start_date: str, end_date: str) -> dict:
             for mkey, _, _ in REPORT_METRICS
             for ot in OUTLET_TYPES
         }
-        dealers_out.append({
+        row_obj = {
             "region": reg,
             "dealer": dlr,
             "so": so,
@@ -905,9 +992,56 @@ def build_live_gp_structured(start_date: str, end_date: str) -> dict:
             "outlets": outlets,
             "avg_outlets": avg_int,
             "metrics": m_vals,
+        }
+        dealers_out.append(row_obj)
+        dealers_by_region[reg].append(row_obj)
+
+    # Roll up each Region row directly from its Dealer rows so:
+    # 1) Every Region row equals the exact sum of its Dealer rows
+    # 2) Both tables' Grand Total rows equal the exact vertical sum of every column
+    # 3) Both tables' Grand Total rows are 100% identical
+    regions_out = []
+    tot_so = tot_ss = tot_al = tot_active = tot_districts = tot_communes = tot_outlets = tot_sku = 0
+    tot_metrics: dict[str, int] = defaultdict(int)
+    for idx in range(1, 9):
+        reg = f"R{idx}"
+        r_dealers = dealers_by_region.get(reg, [])
+        so = sum(d["so"] for d in r_dealers)
+        ss = sum(d["ss"] for d in r_dealers)
+        al = sum(d["al"] for d in r_dealers)
+        active = sum(d["active"] for d in r_dealers)
+        districts = sum(d["district"] for d in r_dealers)
+        communes = sum(d["commune"] for d in r_dealers)
+        outlets = sum(d["outlets"] for d in r_dealers)
+        avg_int = max(1, int(round(outlets / active))) if (outlets > 0 and active > 0) else 0
+        m_vals: dict[str, int] = {}
+        for mkey, _, _ in REPORT_METRICS:
+            for ot in OUTLET_TYPES:
+                k = f"{mkey}:{ot}"
+                val = sum(d["metrics"][k] for d in r_dealers)
+                m_vals[k] = val
+                tot_metrics[k] += val
+                tot_sku += val
+        tot_so += so
+        tot_ss += ss
+        tot_al += al
+        tot_active += active
+        tot_districts += districts
+        tot_communes += communes
+        tot_outlets += outlets
+        regions_out.append({
+            "region": reg,
+            "so": so,
+            "ss": ss,
+            "al": al,
+            "active": active,
+            "district": districts,
+            "commune": communes,
+            "outlets": outlets,
+            "avg_outlets": avg_int,
+            "metrics": m_vals,
         })
 
-    tot_active = len(all_actors) or (1 if tot_outlets > 0 else 0)
     grand_avg_int = max(1, int(round(tot_outlets / tot_active))) if (tot_outlets > 0 and tot_active > 0) else 0
     return {
         "start": start.isoformat(),
@@ -920,8 +1054,8 @@ def build_live_gp_structured(start_date: str, end_date: str) -> dict:
             "ss": tot_ss,
             "al": tot_al,
             "active": tot_active,
-            "districts": len(all_districts),
-            "communes": len(all_communes),
+            "districts": tot_districts,
+            "communes": tot_communes,
             "outlets": tot_outlets,
             "avg_outlets": grand_avg_int,
             "sku_executions": tot_sku,
@@ -934,8 +1068,8 @@ def build_live_gp_structured(start_date: str, end_date: str) -> dict:
             "ss": tot_ss,
             "al": tot_al,
             "active": tot_active,
-            "district": len(all_districts),
-            "commune": len(all_communes),
+            "district": tot_districts,
+            "commune": tot_communes,
             "outlets": tot_outlets,
             "avg_outlets": grand_avg_int,
             "metrics": dict(tot_metrics),
@@ -947,8 +1081,8 @@ def build_live_gp_structured(start_date: str, end_date: str) -> dict:
             "ss": tot_ss,
             "al": tot_al,
             "active": tot_active,
-            "district": len(all_districts),
-            "commune": len(all_communes),
+            "district": tot_districts,
+            "commune": tot_communes,
             "outlets": tot_outlets,
             "avg_outlets": grand_avg_int,
             "metrics": dict(tot_metrics),

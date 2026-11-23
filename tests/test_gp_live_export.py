@@ -110,32 +110,58 @@ def test_gp_ignores_leaked_labels_and_preserves_merged_template_headers(tmp_path
         db.engine.dispose()
 
 
-def test_build_live_gp_structured_deduplicates_grand_total_and_maps_ppt3_to_r4():
+def test_build_live_gp_structured_exact_sums_and_no_unpinned_double_count():
+    from app.db import Event, Group
     from app.gp_live_export import build_live_gp_structured
 
     db.connect("sqlite:///:memory:")
     try:
         day = date(2026, 11, 23)
         with db.session() as session:
+            session.add(Group(id=-1005, title="R5-PUK7 Execution", code="R5-PUK7", active=1))
+            session.add(Group(id=-1006, title="R5-SRP1 Execution", code="R5-SRP1", active=1))
             session.add(Roster(id=1, employee="9010", uid=2001, name="PPT3 SO", region="R4", dealer="PPT3", position="SO", active=1, source="excel"))
             session.add(Roster(id=2, employee="9011", uid=2002, name="PUK7 SO", region="R5", dealer="PUK7", position="SO", active=1, source="excel"))
             session.add(Roster(id=3, employee="9012", uid=2003, name="SRP1 SO", region="R5", dealer="SRP1", position="SO", active=1, source="excel"))
-            # Two dealers in R5 visiting the SAME district & commune -> unique count must be 1, not 2!
+            # Unpinned SilverVisit row (e.g. Morning Talk photo with no GPS) -> MUST be ignored!
             session.add(SilverVisit(
-                visit_id=10, source_event_id=201, chat_id=-1005,
+                visit_id=9, source_event_id=200, chat_id=-1005,
+                employee_id="9011", telegram_id=2002, report_date=day,
+                submitted_at=datetime(2026, 11, 23, 8, 5),
+                latitude=None, longitude=None,
+                region="R5", dealer="PUK7", position="SO", group_name="R5-PUK7 Execution",
+                actual_province="Siem Reap", actual_district="Puok", actual_commune="Puok",
+            ))
+            # Live Event: uncaptioned photo + GP form caption (no Outlet Name) + GPS pin -> must pair & count ONCE!
+            session.add(Event(
+                id=301, chat=-1005, mid=10, uid=2002, at=datetime(2026, 11, 23, 8, 15),
+                kind="photo", data={"text": "", "album": "alb1"},
+            ))
+            session.add(Event(
+                id=302, chat=-1005, mid=11, uid=2002, at=datetime(2026, 11, 23, 8, 15, 2),
+                kind="photo", data={"text": "Dealer: PUK7\nOutlet Type: W/S\nEmergency Outlet: No\nAttacking Stock Outlet: 2\nWater: 5\nC.Cola: 0", "album": "alb1"},
+            ))
+            session.add(Event(
+                id=303, chat=-1005, mid=12, uid=2002, at=datetime(2026, 11, 23, 8, 15, 10),
+                kind="pin", data={"lat": 13.36, "lon": 103.86, "geo": {"province": "Siem Reap", "district": "Siem Reap", "commune": "Sala Kamreuk"}},
+            ))
+            # Matching SilverVisit for the same visit -> must NOT double-count!
+            session.add(SilverVisit(
+                visit_id=10, source_event_id=301, chat_id=-1005,
                 employee_id="9011", telegram_id=2002, report_date=day,
                 submitted_at=datetime(2026, 11, 23, 8, 15),
                 latitude=13.36, longitude=103.86,
-                region="R5", dealer="PUK7", position="SO", group_name="R5-SO-PUK7",
-                actual_province="Siem Reap", actual_district="Siem Reap", actual_commune="Svay Dangkum",
-                outlet_type="WS", water="2",
+                region="R5", dealer="PUK7", position="SO", group_name="R5-PUK7 Execution",
+                actual_province="Siem Reap", actual_district="Siem Reap", actual_commune="Sala Kamreuk",
+                outlet_type="WS", water="5",
             ))
+            # Second dealer (SRP1) in R5 visiting Siem Reap
             session.add(SilverVisit(
                 visit_id=11, source_event_id=202, chat_id=-1006,
                 employee_id="9012", telegram_id=2003, report_date=day,
                 submitted_at=datetime(2026, 11, 23, 8, 25),
                 latitude=13.36, longitude=103.86,
-                region="R5", dealer="SRP1", position="SO", group_name="R5-SO-SRP1",
+                region="R5", dealer="SRP1", position="SO", group_name="R5-SRP1 Execution",
                 actual_province="Siem Reap", actual_district="Siem Reap", actual_commune="Svay Dangkum",
                 outlet_type="WS", water="1",
             ))
@@ -146,17 +172,22 @@ def test_build_live_gp_structured_deduplicates_grand_total_and_maps_ppt3_to_r4()
         assert ppt3["region"] == "R4"
         assert ppt3["so"] == 1
 
-        r4 = next(r for r in data["regions"] if r["region"] == "R4")
-        r5 = next(r for r in data["regions"] if r["region"] == "R5")
-        assert r4["so"] == sum(d["so"] for d in data["dealers"] if d["region"] == "R4") == 1
-        assert r5["so"] == sum(d["so"] for d in data["dealers"] if d["region"] == "R5") == 2
+        puk7 = next(d for d in data["dealers"] if d["dealer"] == "PUK7")
+        assert puk7["outlets"] == 1  # unpinned row ignored & live+silver not double-counted
+        assert puk7["metrics"]["attacking_stock:WS"] == 1
+        assert puk7["metrics"]["water:WS"] == 1
+        assert puk7["metrics"]["c_cola:WS"] == 0
 
-        # Both Grand Totals must match 100% and NOT double-count shared district/commune
-        assert data["region_total"]["district"] == 1
-        assert data["region_total"]["commune"] == 1
-        assert data["dealer_total"]["district"] == 1
-        assert data["dealer_total"]["commune"] == 1
-        assert data["dealer_total"]["outlets"] == data["region_total"]["outlets"] == 2
-        assert data["dealer_total"]["so"] == data["region_total"]["so"] == 3
+        # Every Region row must equal the exact sum of its Dealer rows
+        for reg_row in data["regions"]:
+            r_dealers = [d for d in data["dealers"] if d["region"] == reg_row["region"]]
+            for col in ("so", "ss", "al", "active", "district", "commune", "outlets"):
+                assert reg_row[col] == sum(d[col] for d in r_dealers), f"Mismatch in {reg_row['region']}.{col}"
+
+        # Both Grand Totals must equal the exact vertical sum of every column AND match each other 100%
+        for col in ("so", "ss", "al", "active", "district", "commune", "outlets"):
+            assert data["region_total"][col] == sum(r[col] for r in data["regions"])
+            assert data["dealer_total"][col] == sum(d[col] for d in data["dealers"])
+            assert data["region_total"][col] == data["dealer_total"][col]
     finally:
         db.engine.dispose()

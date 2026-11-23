@@ -25,7 +25,21 @@ def is_ss(position):return normalize_position(position)=='SS'
 def is_reporter(position):return normalize_position(position) in ('SO','SS')
 def code(region,dealer):return f'{region}-{dealer}'.upper().strip()
 def person(r):return {k:getattr(r,k) for k in ['employee','uid','name','username','region','dealer','position']}
-def is_form(text):return bool(re.search(r'Outlet\s*Name\s*[:៖]',text,re.I) and re.search(r'Dealer\s*[:៖]',text,re.I))
+def is_form(text):
+    cleaned=str(text or '').replace('\u200b','').replace('\ufeff','')
+    if re.search(r'Outlet\s*Nam(?:e)?\s*\\?\s*[:៖：=\-]',cleaned,re.I) and re.search(r'Dealer\s*\\?\s*[:៖：=\-]',cleaned,re.I):
+        return True
+    if re.search(r'(?im)^\s*(?:[*_`~]+\s*)*morning\s+talk\b',cleaned):
+        return False
+    gp_hits=sum(
+        1 for pat in (
+            r'Emergency\s*Outle(?:t)?',r'Attacking\s*Stock',r'Tour\s*Program',
+            r'Key\s*Wholesale',r'\bWater\b',r'C[\s._-]*Cola',
+            r'Ize\s*PET\s*300',r'Ize\s*PET\s*(?:1500|1\.5)',
+        )
+        if re.search(rf'(?im)^\s*\*?\s*{pat}\s*\\?\s*[:៖：=\-]',cleaned)
+    )
+    return gp_hits>=3
 def is_morning_talk(text):
     """Recognize Morning Talk headers despite Telegram/Markdown decoration."""
     cleaned=str(text or '').replace('\u200b','').replace('\ufeff','')
@@ -112,7 +126,8 @@ def link_visits(events):
         key=(e.chat,e.uid,album) if album else (e.chat,e.uid,e.mid)
         if key in albums:
             r=albums[key];r['events'].append(e)
-            if is_form(e.data.get('text','')):r['text']=e.data['text']
+            txt=e.data.get('text','')
+            if is_form(txt) or (txt.strip() and not is_form(r['text'])):r['text']=txt
         else:
             r={'event':e,'events':[e],'text':e.data.get('text',''),'pin':None,'match':''}
             albums[key]=r;reports.append(r)
@@ -122,8 +137,9 @@ def link_visits(events):
         e=r['event']
         if e.kind=='photo' and not is_form(r['text']):
             candidates=[f for f in reports if f is not r and is_form(f['text']) and f['event'].uid==e.uid and f['event'].chat==e.chat and abs((f['event'].at-e.at).total_seconds())<=120]
-            if len(candidates)==1:
-                candidates[0]['events'].extend(r['events']);folded.append(r)
+            if candidates:
+                best_f=min(candidates,key=lambda f:abs((f['event'].at-e.at).total_seconds()))
+                best_f['events'].extend(r['events']);folded.append(r)
     reports=[r for r in reports if r not in folded]
     used=set()
     for r in reports:
@@ -131,7 +147,8 @@ def link_visits(events):
         direct=[p for p in pins if p.id not in used and p.uid==e.uid and p.chat==e.chat and (p.mid in replies or p.data.get('reply') in mids) and p.at.date()==e.at.date()]
         if direct:
             p=min(direct,key=lambda p:abs((p.at-e.at).total_seconds()));r.update(pin=p,match='Reply');used.add(p.id)
-    for r in reports:
+    # Pair reports that carry form/caption text before uncaptioned photo-only reports
+    for r in sorted(reports,key=lambda item:(0 if is_form(item['text']) else (1 if str(item['text'] or '').strip() else 2))):
         if r['pin']:continue
         e=r['event']
         near=[p for p in pins if p.id not in used and p.uid==e.uid and p.chat==e.chat and p.at.date()==e.at.date() and min(abs((p.at-x.at).total_seconds()) for x in r['events'])<=300]

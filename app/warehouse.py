@@ -63,17 +63,22 @@ def import_locations(s,path,source_name=None):
     return len(rows),batch
 
 FORM_LABELS={
-    'outlet_name':['Outlet Name'], 'phone':['Phone'], 'outlet_type':['Outlet Type'],
+    'outlet_name':['Outlet Name','Outlet Nam','OutletName'], 'phone':['Phone','Telephone','Tel'], 'outlet_type':['Outlet Type','OutletType'],
     'banner_type':['Banner Type','BannerType','Banner-Type','Banner_Type','Banner','Bunner Type','Banner Ty'],
-    'posm':['POSM'], 'program':['PROGRAM','Program'], 'emergency_outlet':['Emergency Outlet'],
-    'attacking_stock':['Attacking Stock','Attacking Stock Outlet'],
-    'tour_program_outlet':['Tour Program Outlet','Tour Program'], 'key_wholesale':['Key Wholesale'],
-    'water':['Water'], 'c_cola':['C-Cola','C Cola'], 'ize_pet_300ml':['Ize PET 300mL'],
-    'ize_pet_1500ml':['Ize PET 1500mL'], 'product_display':['Product Display']}
+    'posm':['POSM'], 'program':['PROGRAM','Program'],
+    'emergency_outlet':['Emergency Outlet','EmergencyOutlet','Emergency Outle'],
+    'attacking_stock':['Attacking Stock Outlet','AttackingStockOutlet','Attacking Stock','AttackingStock'],
+    'tour_program_outlet':['Tour Program Outlet','TourProgramOutlet','Tour Program','TourProgram'],
+    'key_wholesale':['Key Wholesale','KeyWholesale'],
+    'water':['Water'], 'c_cola':['C-Cola','C Cola','C.Cola','CCola'],
+    'ize_pet_300ml':['Ize PET 300mL','Ize PET 300 ml','IzePET300mL'],
+    'ize_pet_1500ml':['Ize PET 1500mL','Ize PET 1500 ml','IzePET1500mL','Ize PET 1.5L'],
+    'product_display':['Product Display']}
 
 def field(text,labels):
-    labels='|'.join(re.escape(x) for x in labels)
-    match=re.search(rf'(?im)^\s*(?:{labels})\s*[:៖,=\-][ \t]*([^\n]*)',str(text or ''))
+    ordered=sorted(labels,key=len,reverse=True)
+    pattern='|'.join(re.escape(x) for x in ordered)
+    match=re.search(rf'(?im)^\s*(?:[-–—•·▪▫*]+\s*)?(?:{pattern})\s*\\?\s*[:៖：,=\-][ \t]*([^\r\n]*)',str(text or ''))
     return match.group(1).strip() if match else ''
 
 def refresh_warehouse(s,mode='incremental'):

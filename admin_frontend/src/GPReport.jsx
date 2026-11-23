@@ -153,10 +153,6 @@ export default function GPReport({ api }) {
   }, [data, filteredRegions, regionFilter, q, metricCols]);
 
   const dealerTotal = useMemo(() => {
-    // Unfiltered: always use exact deduplicated Grand Total so Region & Dealer tables match 100%
-    if (!regionFilter && !dealerFilter && !q && (data?.dealer_total || data?.region_total)) {
-      return { ...(data.dealer_total || data.region_total), region: "Grand Total", dealer: "" };
-    }
     const tot = { region: "Grand Total", dealer: "", so: 0, ss: 0, al: 0, active: 0, district: 0, commune: 0, outlets: 0, avg_outlets: 0, metrics: {} };
     for (const c of metricCols) tot.metrics[c.key] = 0;
     for (const r of filteredDealers) {
@@ -169,18 +165,9 @@ export default function GPReport({ api }) {
       tot.outlets += r.outlets || 0;
       for (const c of metricCols) tot.metrics[c.key] += r.metrics?.[c.key] || 0;
     }
-    // Single-region filter: use that region's exact unique District/Commune/Active counts (never double-count shared areas)
-    if (regionFilter && !dealerFilter && !q) {
-      const regRow = (data?.regions || []).find(r => r.region === regionFilter);
-      if (regRow) {
-        tot.active = regRow.active || 0;
-        tot.district = regRow.district || 0;
-        tot.commune = regRow.commune || 0;
-      }
-    }
     tot.avg_outlets = tot.outlets > 0 && tot.active > 0 ? Math.max(1, Math.round(tot.outlets / tot.active)) : 0;
     return tot;
-  }, [data, filteredDealers, regionFilter, dealerFilter, q, metricCols]);
+  }, [filteredDealers, metricCols]);
 
   async function exportExcel() {
     if (downloading) return;
