@@ -208,3 +208,47 @@ def test_hermes_trigger_hosting_redeploy_and_anti_loop_cooldown(monkeypatch):
         assert len(called) == 1
     finally:
         db.engine.dispose()
+
+
+def test_hermes_1min_autofix_pipeline_branches(tmp_path, monkeypatch):
+    from scripts import hermes_autofix_pipeline as pipe
+
+    lock = tmp_path / "hermes.lock"
+    mem_file = tmp_path / "memory.json"
+    monkeypatch.setattr(pipe, "MEMORY_FILE", mem_file)
+
+    # 1. No errors -> exit immediately
+    monkeypatch.setattr(pipe, "audit_health", lambda health_url="": {"ok": True, "issues": []})
+    res_ok = pipe.run_once(lock_path=lock)
+    assert res_ok["status"] == "healthy_exit"
+    assert not lock.exists()
+
+    # 2. Error found + Tests FAIL -> revert + retry max 3x then stop
+    reverts = []
+    monkeypatch.setattr(pipe, "audit_health", lambda health_url="": {"ok": False, "issues": [{"source": "hosting_health", "error": "HTTP 502"}]})
+    monkeypatch.setattr(pipe, "run_build_and_health_tests", lambda: (False, "test fail"))
+    monkeypatch.setattr(pipe, "revert_changes", lambda: reverts.append(1))
+    res_fail = pipe.run_once(lock_path=lock)
+    assert res_fail["status"] == "failed_reverted_max_retries"
+    assert len(reverts) == 3
+
+    # Next run for same signature must stop immediately at max retries
+    res_stop = pipe.run_once(lock_path=lock)
+    assert res_stop["status"] == "stopped_max_retries"
+
+    # 3. Error found + Tests PASS -> Update Memory DB -> commit -> push -> deploy
+    mem_file.unlink(missing_ok=True)
+    deploy_calls = []
+    monkeypatch.setattr(pipe, "run_build_and_health_tests", lambda: (True, "ok"))
+    monkeypatch.setattr(
+        pipe,
+        "commit_push_and_deploy",
+        lambda sig, summary, deploy_hook_url="": (deploy_calls.append(sig) or {"committed": True, "pushed": True, "deployed": True}),
+    )
+    res_pass = pipe.run_once(lock_path=lock)
+    assert res_pass["status"] == "fixed_and_deployed"
+    assert res_pass["pushed"] is True
+    assert res_pass["deployed"] is True
+    assert len(deploy_calls) == 1
+    saved = pipe._load_memory()
+    assert saved["playbooks"][res_pass["signature"]]["success_count"] == 1
