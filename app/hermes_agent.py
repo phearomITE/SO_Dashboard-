@@ -1056,6 +1056,116 @@ _ACTIVE_EXTRA_TABLES = {
     "dashboard_auth_kv_v1",
 }
 
+_RESOURCE_ALERT_COOLDOWN: dict[str, float] = {}
+
+
+def get_system_resource_stats() -> dict[str, Any]:
+    """Read live CPU, RAM, Disk, and Network I/O stats (Linux cgroup/proc on Render + Windows fallback)."""
+    import shutil
+
+    cpu_cores = os.cpu_count() or 1
+    cpu_pct = 0.0
+    ram_used_mb = 0.0
+    ram_total_mb = 0.0
+    ram_pct = 0.0
+    net_rx_mb = 0.0
+    net_tx_mb = 0.0
+
+    # 1. CPU load estimate (Linux / Render container)
+    try:
+        if hasattr(os, "getloadavg"):
+            load1 = os.getloadavg()[0]
+            cpu_pct = round(min(100.0, max(0.0, (load1 / max(1, cpu_cores)) * 100.0)), 1)
+    except Exception:
+        cpu_pct = 0.0
+
+    # 2. RAM usage (prefer container cgroup v2 / v1 limit on Render, fallback to /proc/meminfo)
+    try:
+        cg2_cur = "/sys/fs/cgroup/memory.current"
+        cg2_max = "/sys/fs/cgroup/memory.max"
+        cg1_cur = "/sys/fs/cgroup/memory/memory.usage_in_bytes"
+        cg1_max = "/sys/fs/cgroup/memory/memory.limit_in_bytes"
+        used_b = 0
+        limit_b = 0
+        if os.path.exists(cg2_cur) and os.path.exists(cg2_max):
+            used_b = int(open(cg2_cur).read().strip() or 0)
+            raw_max = open(cg2_max).read().strip()
+            if raw_max.isdigit():
+                limit_b = int(raw_max)
+        elif os.path.exists(cg1_cur) and os.path.exists(cg1_max):
+            used_b = int(open(cg1_cur).read().strip() or 0)
+            raw_max = open(cg1_max).read().strip()
+            if raw_max.isdigit() and int(raw_max) < (1 << 60):
+                limit_b = int(raw_max)
+
+        if limit_b <= 0 and os.path.exists("/proc/meminfo"):
+            meminfo: dict[str, int] = {}
+            with open("/proc/meminfo") as fh:
+                for line in fh:
+                    parts = line.split()
+                    if len(parts) >= 2 and parts[1].isdigit():
+                        meminfo[parts[0].rstrip(":")] = int(parts[1]) * 1024
+            limit_b = meminfo.get("MemTotal", 0)
+            avail_b = meminfo.get("MemAvailable", meminfo.get("MemFree", 0))
+            if used_b <= 0 and limit_b > 0:
+                used_b = max(0, limit_b - avail_b)
+
+        if limit_b > 0:
+            ram_used_mb = round(used_b / (1024 * 1024), 1)
+            ram_total_mb = round(limit_b / (1024 * 1024), 1)
+            ram_pct = round(min(100.0, (used_b / limit_b) * 100.0), 1)
+    except Exception:
+        pass
+
+    # 3. Disk usage
+    disk_used_gb = 0.0
+    disk_total_gb = 0.0
+    disk_pct = 0.0
+    try:
+        du = shutil.disk_usage("/" if os.name != "nt" else ".")
+        disk_used_gb = round(du.used / (1024 ** 3), 2)
+        disk_total_gb = round(du.total / (1024 ** 3), 2)
+        disk_pct = round((du.used / du.total) * 100.0, 1) if du.total > 0 else 0.0
+    except Exception:
+        pass
+
+    # 4. Network RX/TX MB (Linux /proc/net/dev)
+    try:
+        if os.path.exists("/proc/net/dev"):
+            rx_b = 0
+            tx_b = 0
+            with open("/proc/net/dev") as fh:
+                for line in fh.readlines()[2:]:
+                    if ":" not in line:
+                        continue
+                    iface, data_str = line.split(":", 1)
+                    if iface.strip() == "lo":
+                        continue
+                    cols = data_str.split()
+                    if len(cols) >= 9:
+                        rx_b += int(cols[0])
+                        tx_b += int(cols[8])
+            net_rx_mb = round(rx_b / (1024 * 1024), 1)
+            net_tx_mb = round(tx_b / (1024 * 1024), 1)
+    except Exception:
+        pass
+
+    return {
+        "cpu_pct": cpu_pct,
+        "cpu_cores": cpu_cores,
+        "cpu_warning": cpu_pct >= 85.0,
+        "ram_used_mb": ram_used_mb,
+        "ram_total_mb": ram_total_mb,
+        "ram_pct": ram_pct,
+        "ram_warning": ram_pct >= 85.0,
+        "disk_used_gb": disk_used_gb,
+        "disk_total_gb": disk_total_gb,
+        "disk_pct": disk_pct,
+        "disk_warning": disk_pct >= 85.0,
+        "net_rx_mb": net_rx_mb,
+        "net_tx_mb": net_tx_mb,
+    }
+
 
 def get_database_storage_stats(s) -> dict[str, Any]:
     """Return database size in bytes, MB, connections, percentage of 500 MB Supabase quota, top tables with row counts, and unused tables."""
@@ -1063,6 +1173,8 @@ def get_database_storage_stats(s) -> dict[str, Any]:
     quota_bytes = 500 * 1024 * 1024  # 500 MB Supabase free tier
     tables: list[dict[str, Any]] = []
     unused_tables: list[str] = []
+    unused_tables_detail: list[dict[str, Any]] = []
+    total_tables_count = 0
     connections_active = 0
     connections_max = 0
     active_names = set(db.Base.metadata.tables.keys()) | _ACTIVE_EXTRA_TABLES
@@ -1088,19 +1200,27 @@ def get_database_storage_stats(s) -> dict[str, Any]:
                 WHERE io.schemaname = 'public'
                 ORDER BY pg_total_relation_size(io.relid) DESC
             """)).mappings().all()
+            total_tables_count = len(all_rows)
             for r in all_rows:
                 t_name = str(r["table_name"])
                 t_bytes = int(r["total_bytes"] or 0)
                 t_rows = int(r["row_count"] or 0)
+                t_mb = round(t_bytes / (1024 * 1024), 3)
                 if len(tables) < 10:
                     tables.append({
                         "table_name": t_name,
                         "bytes": t_bytes,
-                        "mb": round(t_bytes / (1024 * 1024), 3),
+                        "mb": t_mb,
                         "rows": t_rows,
                     })
                 if t_name not in active_names:
                     unused_tables.append(t_name)
+                    unused_tables_detail.append({
+                        "table_name": t_name,
+                        "bytes": t_bytes,
+                        "mb": t_mb,
+                        "rows": t_rows,
+                    })
         except Exception as exc:
             log.warning("Postgres storage stats query failed: %s", exc)
     elif dialect_name == "sqlite":
@@ -1114,17 +1234,25 @@ def get_database_storage_stats(s) -> dict[str, Any]:
                 str(r[0])
                 for r in s.execute(text("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")).fetchall()
             ]
+            total_tables_count = len(sqlite_tables)
             for tbl in sqlite_tables:
                 try:
                     cnt = int(s.execute(text(f'SELECT count(*) FROM "{tbl}"')).scalar() or 0)
+                    t_mb = round((cnt * 1024) / (1024 * 1024), 3)
                     tables.append({
                         "table_name": tbl,
                         "bytes": cnt * 1024,
-                        "mb": round((cnt * 1024) / (1024 * 1024), 3),
+                        "mb": t_mb,
                         "rows": cnt,
                     })
                     if tbl not in active_names:
                         unused_tables.append(tbl)
+                        unused_tables_detail.append({
+                            "table_name": tbl,
+                            "bytes": cnt * 1024,
+                            "mb": t_mb,
+                            "rows": cnt,
+                        })
                 except Exception:
                     pass
             tables.sort(key=lambda x: x["bytes"], reverse=True)
@@ -1135,6 +1263,7 @@ def get_database_storage_stats(s) -> dict[str, Any]:
     total_mb = round(total_bytes / (1024 * 1024), 2)
     quota_mb = round(quota_bytes / (1024 * 1024), 2)
     pct = round((total_bytes / quota_bytes) * 100, 1) if quota_bytes > 0 else 0.0
+    conn_pct = round((connections_active / connections_max) * 100.0, 1) if connections_max > 0 else 0.0
 
     return {
         "total_bytes": total_bytes,
@@ -1142,30 +1271,91 @@ def get_database_storage_stats(s) -> dict[str, Any]:
         "quota_bytes": quota_bytes,
         "quota_mb": quota_mb,
         "used_pct": pct,
+        "total_tables_count": total_tables_count,
         "connections_active": connections_active,
         "connections_max": connections_max,
+        "connections_pct": conn_pct,
         "is_warning": total_bytes >= 450 * 1024 * 1024,  # 450 MB / 90%
         "is_critical": total_bytes >= 475 * 1024 * 1024,  # 475 MB / 95%
         "largest_tables": tables,
         "unused_tables": unused_tables,
+        "unused_tables_detail": unused_tables_detail,
+    }
+
+
+def _vacuum_reclaim_postgres(table_names: tuple[str, ...] = ("so_report_images_v1",)) -> bool:
+    """Run VACUUM FULL on PostgreSQL tables in AUTOCOMMIT mode so Supabase physically reclaims deleted disk space."""
+    engine = db.engine
+    if engine is None or engine.dialect.name != "postgresql":
+        return False
+    ok = True
+    try:
+        with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+            for tbl in table_names:
+                if re.fullmatch(r"[a-zA-Z0-9_]+", tbl):
+                    try:
+                        conn.execute(text(f'VACUUM FULL "{tbl}"'))
+                    except Exception as exc:
+                        log.warning("VACUUM FULL %s skipped: %s", tbl, exc)
+                        ok = False
+    except Exception as exc:
+        log.warning("PostgreSQL VACUUM FULL connection failed: %s", exc)
+        return False
+    return ok
+
+
+def drop_unused_database_tables(s) -> dict[str, Any]:
+    """Admin-approved action: safely drop tables in public schema NOT used by this project.
+
+    Strictly protects all active project tables (db.Base.metadata.tables + _ACTIVE_EXTRA_TABLES).
+    Never called autonomously without explicit human admin command/click.
+    """
+    active_names = set(db.Base.metadata.tables.keys()) | _ACTIVE_EXTRA_TABLES
+    before = get_database_storage_stats(s)
+    candidates = [t for t in before.get("unused_tables", []) if t not in active_names and re.fullmatch(r"[a-zA-Z0-9_]+", t)]
+    dropped: list[str] = []
+    engine = db.engine
+    dialect_name = engine.dialect.name if engine else ""
+
+    for tbl in candidates:
+        try:
+            if dialect_name == "postgresql":
+                s.execute(text(f'DROP TABLE IF EXISTS "public"."{tbl}" CASCADE'))
+            else:
+                s.execute(text(f'DROP TABLE IF EXISTS "{tbl}"'))
+            dropped.append(tbl)
+        except Exception as exc:
+            log.warning("Failed to drop unused table %s: %s", tbl, exc)
+    s.commit()
+
+    after = get_database_storage_stats(s)
+    return {
+        "dropped": dropped,
+        "dropped_count": len(dropped),
+        "before_mb": before["total_mb"],
+        "after_mb": after["total_mb"],
+        "freed_mb": max(0.0, round(before["total_mb"] - after["total_mb"], 2)),
+        "remaining_tables_count": after.get("total_tables_count", 0),
     }
 
 
 def auto_purge_old_database_data(
     s,
     *,
-    keep_image_days: int = 7,
+    keep_image_days: int = 2,
     keep_etl_days: int = 14,
     keep_dq_days: int = 30,
     keep_audit_count: int = 1000,
+    vacuum: bool = True,
 ) -> dict[str, Any]:
     """Safely purge bulky old binary blobs and stale logs to protect Supabase 500 MB quota.
 
-    - ReportImage (>7 days): Binary images consume ~90% of Supabase disk quota. Keeps 7 days for live dashboard inspection.
+    - ReportImage (>keep_image_days): Binary images consume ~90% of Supabase disk quota.
     - WarehouseRun (>14 days): Old sync execution logs.
     - QualityIssue (>30 days): Old data quality flags.
     - Reconciliation (>30 days): Old reconciliation audit records.
     - DashboardAudit: Keeps latest 1,000 records.
+    - Runs VACUUM FULL on so_report_images_v1 in PostgreSQL so Supabase immediately reclaims disk space.
     Core tables (Roster, Groups, Controllers, SilverVisit, Plans, Leaves) are NEVER touched.
     """
     now_dt = db.now()
@@ -1177,7 +1367,7 @@ def auto_purge_old_database_data(
         "audit_logs": 0,
     }
 
-    # 1. Purge bulky ReportImage (> 7 days)
+    # 1. Purge bulky ReportImage (> keep_image_days)
     img_cutoff = now_dt - timedelta(days=max(1, keep_image_days))
     try:
         del_imgs = s.query(db.ReportImage).filter(db.ReportImage.created_at < img_cutoff).delete(synchronize_session=False)
@@ -1219,12 +1409,17 @@ def auto_purge_old_database_data(
         log.debug("Prune dashboard_audit_v1 skipped: %s", exc)
 
     s.commit()
+
+    # 6. Reclaim physical disk space in PostgreSQL immediately
+    if vacuum:
+        _vacuum_reclaim_postgres(("so_report_images_v1",))
+
     return purged
 
 
 async def auto_guard_database_quota(target_day: date | None = None, *, notify_telegram: bool = True) -> dict[str, Any]:
     """Every-1-minute guard: checks database storage quota against Supabase 500 MB limit.
-    If storage >= 450 MB (90%), auto-purges old blobs and triggers Hermes incident with before/after stats.
+    If storage >= 450 MB (90%), auto-purges old blobs + VACUUM FULL and triggers Hermes incident with before/after stats.
     """
     ensure_hermes_tables()
     with db.session() as s:
@@ -1237,10 +1432,15 @@ async def auto_guard_database_quota(target_day: date | None = None, *, notify_te
     if not is_warn:
         return {"action": "none", "stats": before_stats, "purged": {}}
 
-    # Perform safe auto-purge
+    # Perform safe auto-purge (keep latest 2 days; tighten to 1 day if still >= 450 MB)
     with db.session() as s:
-        purged = auto_purge_old_database_data(s)
+        purged = auto_purge_old_database_data(s, keep_image_days=2, vacuum=True)
         after_stats = get_database_storage_stats(s)
+        if after_stats["is_warning"]:
+            extra = auto_purge_old_database_data(s, keep_image_days=1, vacuum=True)
+            for k, v in extra.items():
+                purged[k] = purged.get(k, 0) + int(v or 0)
+            after_stats = get_database_storage_stats(s)
 
     inc_msg = (
         f"Database storage reached {used_mb:.1f} MB / 500 MB ({used_pct:.1f}%). "
@@ -1266,8 +1466,68 @@ async def auto_guard_database_quota(target_day: date | None = None, *, notify_te
     }
 
 
+async def auto_guard_system_resources(target_day: date | None = None, *, notify_telegram: bool = True) -> dict[str, Any]:
+    """Every-1-minute guard: checks Server CPU, RAM, Disk, and DB Connections.
+    Alerts Detect Error topic in bilingual EN+KM whenever any resource hits >= 85%, and runs safe GC/pool cleanup.
+    """
+    import gc
+
+    res = get_system_resource_stats()
+    with db.session() as s:
+        st_db = get_database_storage_stats(s)
+
+    alerts_en: list[str] = []
+    alerts_km: list[str] = []
+    actions_taken: list[str] = []
+
+    if res["cpu_warning"]:
+        alerts_en.append(f"CPU high: {res['cpu_pct']}% ({res['cpu_cores']} cores)")
+        alerts_km.append(f"CPU ខ្ពស់: {res['cpu_pct']}%")
+    if res["ram_warning"]:
+        gc.collect()
+        actions_taken.append("gc.collect()")
+        alerts_en.append(f"RAM high: {res['ram_used_mb']} / {res['ram_total_mb']} MB ({res['ram_pct']}%)")
+        alerts_km.append(f"RAM ជិតពេញ: {res['ram_used_mb']} / {res['ram_total_mb']} MB ({res['ram_pct']}%)")
+    if res["disk_warning"]:
+        alerts_en.append(f"Disk high: {res['disk_used_gb']} / {res['disk_total_gb']} GB ({res['disk_pct']}%)")
+        alerts_km.append(f"Disk ជិតពេញ: {res['disk_used_gb']} / {res['disk_total_gb']} GB ({res['disk_pct']}%)")
+    if st_db.get("connections_pct", 0.0) >= 85.0 and st_db.get("connections_max", 0) > 1:
+        if db.engine is not None and db.engine.dialect.name != "sqlite":
+            db.engine.dispose()
+            actions_taken.append("reset_db_pool")
+        alerts_en.append(f"DB Connections high: {st_db['connections_active']} / {st_db['connections_max']} ({st_db['connections_pct']}%)")
+        alerts_km.append(f"ការតភ្ជាប់ Database ខ្ពស់: {st_db['connections_active']} / {st_db['connections_max']} ({st_db['connections_pct']}%)")
+
+    notified = False
+    if alerts_en and notify_telegram:
+        key = "|".join(sorted(a.split(":")[0] for a in alerts_en))
+        now_m = time.monotonic()
+        if now_m - _RESOURCE_ALERT_COOLDOWN.get(key, 0.0) >= 900.0:  # 15-min anti-spam cooldown
+            _RESOURCE_ALERT_COOLDOWN[key] = now_m
+            ts = db.now().strftime("%H:%M ICT")
+            msg = (
+                f"⚠️ Hermes AI Server Resource Alert ({ts})\n"
+                f"⚠️ ការព្រមានធនធាន Server ជិតពេញ ({ts})\n\n"
+                f"• CPU: {res['cpu_pct']}%\n"
+                f"• RAM: {res['ram_used_mb']} / {res['ram_total_mb']} MB ({res['ram_pct']}%)\n"
+                f"• Disk: {res['disk_used_gb']} / {res['disk_total_gb']} GB ({res['disk_pct']}%)\n"
+                f"• DB Storage: {st_db['total_mb']} / {st_db['quota_mb']} MB ({st_db['used_pct']}%)\n"
+                f"• DB Connections: {st_db['connections_active']} / {st_db['connections_max']}\n\n"
+                f"Alerts / បញ្ហា:\n• EN: {'; '.join(alerts_en)}\n• KM: {'; '.join(alerts_km)}\n"
+                + (f"Auto-Action: {', '.join(actions_taken)}" if actions_taken else "")
+            )
+            notified = await send_detect_error_message(msg)
+
+    return {
+        "resources": res,
+        "alerts": alerts_en,
+        "actions_taken": actions_taken,
+        "notified": notified,
+    }
+
+
 async def autonomous_minute_audit(target_day: date | None = None, *, notify_if_clean: bool = False) -> dict[str, Any]:
-    """Every-1-minute autonomous AIOps check: DB health + Holiday Guard + Quota Monitor + 100% Banner/Parasol forwarding."""
+    """Every-1-minute autonomous AIOps check: DB health + Holiday Guard + Quota Monitor + Resource Guard + 100% Banner/Parasol forwarding."""
     ensure_hermes_tables()
     day = target_day or db.now().date()
 
@@ -1286,7 +1546,10 @@ async def autonomous_minute_audit(target_day: date | None = None, *, notify_if_c
     # 3. Database Storage & Disk Quota Guard (Supabase 500 MB quota protection)
     quota_res = await auto_guard_database_quota(target_day=day, notify_telegram=True)
 
-    # 4. 100% zero-miss Banner_Report & Parasol forwarding audit & auto-heal
+    # 4. Server Resource Guard (CPU, RAM, Disk, DB Connections >= 85% alert)
+    resource_res = await auto_guard_system_resources(target_day=day, notify_telegram=True)
+
+    # 5. 100% zero-miss Banner_Report & Parasol forwarding audit & auto-heal
     fwd_res = await audit_and_heal_forwarding(target_day=day, notify_if_clean=notify_if_clean, emit_incident=True)
 
     return {
@@ -1294,6 +1557,7 @@ async def autonomous_minute_audit(target_day: date | None = None, *, notify_if_c
         "db_ok": db_ok,
         "holiday_guard": holiday_res,
         "storage_guard": quota_res,
+        "resource_guard": resource_res,
         **fwd_res,
     }
 
@@ -1472,6 +1736,7 @@ def get_hermes_status(s) -> dict[str, Any]:
         "auto_fixed_today": today_summary["auto_fixed_today"],
         "learned_playbooks_count": len(playbooks),
         "storage": get_database_storage_stats(s),
+        "resources": get_system_resource_stats(),
         "playbooks": playbooks,
         "recent_incidents": recent_incidents,
     }

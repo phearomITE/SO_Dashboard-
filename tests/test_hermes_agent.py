@@ -340,3 +340,60 @@ def test_hermes_database_storage_monitor_and_autopurge(monkeypatch):
     finally:
         db.engine.dispose()
 
+
+def test_hermes_resource_alerts_and_drop_unused_tables(monkeypatch):
+    db.connect("sqlite:///:memory:")
+    try:
+        from sqlalchemy import text
+
+        with db.session() as s:
+            # Create one unused legacy table
+            s.execute(text("CREATE TABLE legacy_unused_demo (id INTEGER PRIMARY KEY)"))
+            s.commit()
+
+            st_before = hermes_agent.get_database_storage_stats(s)
+            assert "legacy_unused_demo" in st_before["unused_tables"]
+
+            drop_res = hermes_agent.drop_unused_database_tables(s)
+            assert drop_res["dropped"] == ["legacy_unused_demo"]
+            assert drop_res["dropped_count"] == 1
+
+            st_after = hermes_agent.get_database_storage_stats(s)
+            assert "legacy_unused_demo" not in st_after["unused_tables"]
+            assert "so_roster_v1" in {t["table_name"] for t in st_after["largest_tables"]} or st_after["total_tables_count"] >= 10
+
+        # Test resource alert when CPU/RAM >= 85%
+        sent_messages = []
+
+        async def fake_send(m):
+            sent_messages.append(m)
+            return True
+
+        monkeypatch.setattr(hermes_agent, "send_detect_error_message", fake_send)
+        hermes_agent._RESOURCE_ALERT_COOLDOWN.clear()
+        monkeypatch.setattr(
+            hermes_agent,
+            "get_system_resource_stats",
+            lambda: {
+                "cpu_pct": 88.5,
+                "cpu_cores": 2,
+                "cpu_warning": True,
+                "ram_used_mb": 470.0,
+                "ram_total_mb": 512.0,
+                "ram_pct": 91.8,
+                "ram_warning": True,
+                "disk_used_gb": 5.0,
+                "disk_total_gb": 20.0,
+                "disk_pct": 25.0,
+                "disk_warning": False,
+                "net_rx_mb": 12.3,
+                "net_tx_mb": 8.4,
+            },
+        )
+        res = asyncio.run(hermes_agent.auto_guard_system_resources(notify_telegram=True))
+        assert res["notified"] is True
+        assert any("Server Resource Alert" in m and "CPU: 88.5%" in m and "RAM: 470.0" in m for m in sent_messages)
+    finally:
+        db.engine.dispose()
+
+

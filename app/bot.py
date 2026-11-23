@@ -104,7 +104,7 @@ def schedule_warehouse_refresh(application,trigger):
     create_task=getattr(application,'create_task',None)
     if WAREHOUSE_ENABLED and callable(create_task):
         create_task(auto_refresh_warehouse(application,trigger))
-ALL_COMMANDS={x:x for x in ['start','myid','chatid','export','export_so_list','remove','restore','al','al_summary','al_morning','al_afternoon','add','change','change_dealer_from','pin','status','alert_now','reset_today','register_topic','register_alert_topic','alert_topics','setup_group','sync_so_list','update_list_so','update_plan','update_location','update_location_master','update_dealer_master','warehouse_refresh','warehouse_status','summary_by_so','export_raw_data','currect_plan','set_dealer_location','dealer_location','add_dealer_location','update_dealer_location','change_alert_interval','change_alert_interval_minutes_15','change_alert_interval_minutes_20','change_alert_interval_minutes_30','alert_interval','questions','stop_bot','start_bot','bot_status','break_bot_1h','break_bot_2h','group_not_morning','group_not_morning_talk','stop_ask','start_ask','ask_status','hermes_summary','hermes_status','db_size','db_purge']}
+ALL_COMMANDS={x:x for x in ['start','myid','chatid','export','export_so_list','remove','restore','al','al_summary','al_morning','al_afternoon','add','change','change_dealer_from','pin','status','alert_now','reset_today','register_topic','register_alert_topic','alert_topics','setup_group','sync_so_list','update_list_so','update_plan','update_location','update_location_master','update_dealer_master','warehouse_refresh','warehouse_status','summary_by_so','export_raw_data','currect_plan','set_dealer_location','dealer_location','add_dealer_location','update_dealer_location','change_alert_interval','change_alert_interval_minutes_15','change_alert_interval_minutes_20','change_alert_interval_minutes_30','alert_interval','questions','stop_bot','start_bot','bot_status','break_bot_1h','break_bot_2h','group_not_morning','group_not_morning_talk','stop_ask','start_ask','ask_status','hermes_summary','hermes_status','db_size','db_purge','db_drop_unused','server_status']}
 HELP='''SO Alert Bot
 /myid • /chatid • /status • /pin
 /setup_group | R1-CA2 | TEST_USER_ID1,TEST_USER_ID2
@@ -175,8 +175,10 @@ Compact form: /change_dealer_from_TELEGRAM_ID | Real Name | R1 | CA2 | _to_deale
 /reset_today (clear today's missing alerts for this group)
 /hermes_status (show Hermes AI status & DB storage)
 /hermes_summary [YYYY-MM-DD] (send bilingual summary to Detect Error)
-/db_size (show Supabase database storage size & largest tables)
-/db_purge (safely purge old images >7d & historical logs)
+/db_size (show Supabase storage, CPU, RAM, Disk, top tables & unused tables)
+/server_status (show live server CPU, RAM, Disk, Network & DB stats)
+/db_purge [days] (safely purge old images & VACUUM FULL to free Supabase MB)
+/db_drop_unused (safely remove unused database tables not used by dashboard)
 Global admins manage setup, controller access, plan, roster, and resets.
 Controllers manage only their assigned groups. Send text reasons as replies to the alert or follow-up question.'''
 
@@ -477,53 +479,83 @@ async def command(update,context):
                 value=state(s,f'central_topic:{category}',{})
                 lines.append(f'{label}: {value.get("topic_id","Not registered")}')
             await msg.reply_text('\n'.join(lines));return
-        if cmd in ('hermes_summary','hermes_status','db_size','db_purge'):
+        if cmd in ('hermes_summary','hermes_status','db_size','db_purge','db_drop_unused','server_status'):
             admin(uid)
             from app.hermes_agent import (
                 auto_purge_old_database_data,
+                drop_unused_database_tables,
                 get_database_storage_stats,
                 get_hermes_status,
+                get_system_resource_stats,
                 send_daily_summary_to_detect_error,
             )
-            if cmd=='db_size':
+            if cmd in ('db_size','server_status'):
                 import html as _html
                 st_db=get_database_storage_stats(s)
-                dot='🔴' if st_db['is_critical'] else ('🟡' if st_db['is_warning'] else '🟢')
+                res=get_system_resource_stats()
+                dot='🔴' if (st_db['is_critical'] or res['ram_pct']>=92 or res['cpu_pct']>=95) else ('🟡' if (st_db['is_warning'] or res['ram_warning'] or res['cpu_warning'] or res['disk_warning']) else '🟢')
                 used_mb=f'{float(st_db["total_mb"]):.2f}'
                 quota_mb=f'{int(round(float(st_db["quota_mb"])))}'
                 conn_a=int(st_db.get('connections_active') or 0)
                 conn_m=int(st_db.get('connections_max') or 0)
+                cpu_dot='🔴' if res['cpu_pct']>=95 else ('🟡' if res['cpu_warning'] else '🟢')
+                ram_dot='🔴' if res['ram_pct']>=92 else ('🟡' if res['ram_warning'] else '🟢')
+                dsk_dot='🟡' if res['disk_warning'] else '🟢'
                 lines=[
-                    f'{dot} <b>ទំហំ Database (Supabase PostgreSQL Storage)</b>',
-                    f'ទំហំប្រើប្រាស់ (Used): <b>{used_mb} MB / {quota_mb} MB ({st_db["used_pct"]}%)</b>',
-                    f'ការតភ្ជាប់ (Connections): <b>{conn_a} / {conn_m}</b>',
+                    f'{dot} <b>ទំហំ Database &amp; Server Resources</b>',
+                    f'ទំហំប្រើប្រាស់ (DB Used): <b>{used_mb} MB / {quota_mb} MB ({st_db["used_pct"]}%)</b>',
+                    f'ការតភ្ជាប់ (Connections): <b>{conn_a} / {conn_m}</b> · Tables: <b>{st_db.get("total_tables_count",0)}</b>',
                     '',
-                    '<b>តារាងធំបំផុត (Top Tables):</b>',
+                    '<b>ធនធាន Server (Render Instance):</b>',
+                    f'{cpu_dot} CPU: <b>{res["cpu_pct"]}%</b> ({res["cpu_cores"]} cores)',
+                    f'{ram_dot} RAM: <b>{res["ram_used_mb"]} MB / {res["ram_total_mb"]} MB ({res["ram_pct"]}%)</b>',
+                    f'{dsk_dot} Disk: <b>{res["disk_used_gb"]} GB / {res["disk_total_gb"]} GB ({res["disk_pct"]}%)</b>',
+                    f'🌐 Network I/O: <b>↓ {res["net_rx_mb"]} MB / ↑ {res["net_tx_mb"]} MB</b>',
                 ]
-                for t in (st_db.get('largest_tables') or [])[:8]:
-                    tname=_html.escape(str(t['table_name']))
-                    tmb=f'{float(t["mb"]):.3f}'
-                    trows=int(t.get('rows') or 0)
-                    lines.append(f'• <code>{tname}</code>: {tmb} MB ({trows} rows)')
-                unused=st_db.get('unused_tables') or []
-                lines.append('')
-                if not unused:
-                    lines.append('✅ គ្មានតារាងដែលមិនប្រើប្រាស់ទេ (0 unused tables).')
-                else:
-                    unused_txt=', '.join(f'<code>{_html.escape(str(u))}</code>' for u in unused[:10])
-                    lines.append(f'⚠️ តារាងមិនប្រើប្រាស់ ({len(unused)} unused tables): {unused_txt}')
+                if cmd=='db_size':
+                    lines.append('')
+                    lines.append('<b>តារាងធំបំផុត (Top Tables):</b>')
+                    for t in (st_db.get('largest_tables') or [])[:8]:
+                        tname=_html.escape(str(t['table_name']))
+                        tmb=f'{float(t["mb"]):.3f}'
+                        trows=int(t.get('rows') or 0)
+                        lines.append(f'• <code>{tname}</code>: {tmb} MB ({trows} rows)')
+                    unused=st_db.get('unused_tables') or []
+                    lines.append('')
+                    if not unused:
+                        lines.append('✅ គ្មានតារាងដែលមិនប្រើប្រាស់ទេ (0 unused tables).')
+                    else:
+                        unused_txt=', '.join(f'<code>{_html.escape(str(u))}</code>' for u in unused[:12])
+                        more=f' (+{len(unused)-12} more)' if len(unused)>12 else ''
+                        lines.append(f'⚠️ តារាងមិនប្រើប្រាស់ ({len(unused)} unused tables): {unused_txt}{more}')
+                        lines.append('💡 ផ្ញើ <code>/db_drop_unused</code> ដើម្បីលុបតារាងដែលមិនប្រើប្រាស់ទាំងនេះដោយសុវត្ថិភាព។')
                 await msg.reply_text('\n'.join(lines),parse_mode='HTML');return
+            if cmd=='db_drop_unused':
+                import html as _html
+                res_drop=drop_unused_database_tables(s)
+                if not res_drop['dropped_count']:
+                    await msg.reply_text('✅ គ្មានតារាងដែលមិនប្រើប្រាស់ទេ (0 unused tables found).');return
+                dropped_txt=', '.join(f'<code>{_html.escape(str(t))}</code>' for t in res_drop['dropped'][:20])
+                await msg.reply_text(
+                    '🧹 <b>បានលុបតារាងមិនប្រើប្រាស់រួចរាល់ (Unused Tables Dropped)</b>\n\n'
+                    f'Removed: <b>{res_drop["dropped_count"]} tables</b>\n'
+                    f'Tables: {dropped_txt}\n'
+                    f'Before: <b>{res_drop["before_mb"]} MB</b> → After: <b>{res_drop["after_mb"]} MB</b> (Freed ~{res_drop["freed_mb"]} MB)\n'
+                    f'Active Tables Remaining: <b>{res_drop["remaining_tables_count"]}</b>',
+                    parse_mode='HTML',
+                );return
             if cmd=='db_purge':
+                keep_days=int(args[0]) if (args and str(args[0]).isdigit() and 1<=int(args[0])<=30) else 2
                 before=get_database_storage_stats(s)
-                purged=auto_purge_old_database_data(s,keep_image_days=7,keep_etl_days=14,keep_dq_days=30,keep_audit_count=1000)
+                purged=auto_purge_old_database_data(s,keep_image_days=keep_days,keep_etl_days=14,keep_dq_days=30,keep_audit_count=1000,vacuum=True)
                 after=get_database_storage_stats(s)
                 freed=max(0.0,round(before['total_mb']-after['total_mb'],2))
                 await msg.reply_text(
-                    '🧹 Database Safe Purge Completed / សម្អាត Database រួចរាល់\n\n'
+                    '🧹 Database Safe Purge + VACUUM Completed / សម្អាត Database រួចរាល់\n\n'
                     f'Before: {before["total_mb"]} MB ({before["used_pct"]}%)\n'
                     f'After: {after["total_mb"]} MB ({after["used_pct"]}%)\n'
                     f'Freed: ~{freed} MB\n\n'
-                    f'• Report Images (>7d): {purged.get("report_images",0)}\n'
+                    f'• Report Images (>{keep_days}d): {purged.get("report_images",0)}\n'
                     f'• ETL Runs (>14d): {purged.get("etl_runs",0)}\n'
                     f'• Quality Issues (>30d): {purged.get("quality_issues",0)}\n'
                     f'• Reconciliations (>30d): {purged.get("reconciliations",0)}\n'
@@ -532,11 +564,13 @@ async def command(update,context):
             if cmd=='hermes_status':
                 st=get_hermes_status(s)
                 st_db=st.get('storage') or {}
+                res=st.get('resources') or {}
                 await msg.reply_text(
                     '🧠 Hermes AI Self-Healing Status\n'
                     f'Date: {st["today"]}\n'
                     f'Detect Error Topic ID: {st["detect_error_topic_id"] or "General"}\n'
                     f'DB Storage: {st_db.get("total_mb",0)} / {st_db.get("quota_mb",500)} MB ({st_db.get("used_pct",0)}%)\n'
+                    f'CPU: {res.get("cpu_pct",0)}% | RAM: {res.get("ram_pct",0)}% | Disk: {res.get("disk_pct",0)}%\n'
                     f'Banner_Report: {st["banner_forwarded"]}/{st["banner_total"]}\n'
                     f'Parasol: {st["parasol_forwarded"]}/{st["parasol_total"]}\n'
                     f'Incidents Today: {st["incidents_today"]} (Auto-Fixed: {st["auto_fixed_today"]})\n'

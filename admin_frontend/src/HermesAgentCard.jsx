@@ -77,16 +77,42 @@ export default function HermesAgentCard({ api }) {
       const res = await api("/api/v1/admin/hermes/purge", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ keep_image_days: 7, keep_etl_days: 14 }),
+        body: JSON.stringify({ keep_image_days: 2, keep_etl_days: 14 }),
       });
       setNotice(
-        `Database Storage Purged: Freed ~${res.freed_mb} MB! ` +
+        `Database Storage Purged + VACUUM: Freed ~${res.freed_mb} MB! ` +
         `(Images purged: ${res.purged?.report_images || 0}, ETL runs: ${res.purged?.etl_runs || 0}, Audit logs: ${res.purged?.audit_logs || 0}). ` +
         `Current size: ${res.after?.total_mb || 0} MB / 500 MB (${res.after?.used_pct || 0}%).`
       );
       await load();
     } catch (e) {
       setErr(e.message || "Purge failed.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function dropUnusedTables() {
+    if (busy) return;
+    const unused = st?.storage?.unused_tables || [];
+    if (!unused.length) return;
+    if (!window.confirm(`Safely drop ${unused.length} unused tables NOT used by this dashboard?\n\n${unused.join(", ")}\n\nAll 22 active project tables are strictly protected.`)) {
+      return;
+    }
+    setBusy("drop_unused");
+    setErr("");
+    setNotice("");
+    try {
+      const res = await api("/api/v1/admin/hermes/drop-unused-tables", {
+        method: "POST",
+      });
+      setNotice(
+        `Dropped ${res.dropped_count} unused tables (Freed ~${res.freed_mb} MB). ` +
+        `Active tables remaining: ${res.remaining_tables_count}. DB size: ${res.after_mb} MB / 500 MB.`
+      );
+      await load();
+    } catch (e) {
+      setErr(e.message || "Could not drop unused tables.");
     } finally {
       setBusy("");
     }
@@ -149,10 +175,18 @@ export default function HermesAgentCard({ api }) {
           </div>
           <div style={{ padding: "10px 12px", borderRadius: 10, background: st?.storage?.is_critical ? "#fef2f2" : st?.storage?.is_warning ? "#fffbeb" : "#f8fafc", border: `1px solid ${st?.storage?.is_critical ? "#fca5a5" : st?.storage?.is_warning ? "#fcd34d" : "#e2e8f0"}` }}>
             <div style={{ fontSize: 11, fontWeight: 700, color: st?.storage?.is_critical ? "#b91c1c" : st?.storage?.is_warning ? "#b45309" : "#64748b", textTransform: "uppercase" }}>
-              DB Storage ({st?.storage?.used_pct ?? 0}%)
+              DB Storage ({st?.storage?.used_pct ?? 0}%) · {st?.storage?.total_tables_count ?? 0} Tables
             </div>
             <div style={{ fontSize: 18, fontWeight: 800, color: st?.storage?.is_critical ? "#b91c1c" : st?.storage?.is_warning ? "#b45309" : "#0f172a", marginTop: 2 }}>
               {st?.storage?.total_mb ?? 0} / 500 MB
+            </div>
+          </div>
+          <div style={{ padding: "10px 12px", borderRadius: 10, background: (st?.resources?.ram_warning || st?.resources?.cpu_warning) ? "#fffbeb" : "#f8fafc", border: `1px solid ${(st?.resources?.ram_warning || st?.resources?.cpu_warning) ? "#fcd34d" : "#e2e8f0"}` }}>
+            <div style={{ fontSize: 11, fontWeight: 700, color: (st?.resources?.ram_warning || st?.resources?.cpu_warning) ? "#b45309" : "#64748b", textTransform: "uppercase" }}>
+              Server CPU · RAM
+            </div>
+            <div style={{ fontSize: 18, fontWeight: 800, color: (st?.resources?.ram_warning || st?.resources?.cpu_warning) ? "#b45309" : "#0f172a", marginTop: 2 }}>
+              {st?.resources?.cpu_pct ?? 0}% · {st?.resources?.ram_pct ?? 0}%
             </div>
           </div>
         </div>
@@ -166,8 +200,13 @@ export default function HermesAgentCard({ api }) {
           {busy === "summary" ? "Sending…" : "Send Daily Summary → Detect Error"}
         </button>
         <button type="button" className="secondary compact" disabled={Boolean(busy)} onClick={purgeOldData}>
-          {busy === "purge" ? "Purging Blobs…" : "Purge Safe Old Blobs (>7d)"}
+          {busy === "purge" ? "Purging + VACUUM…" : "Purge Old Blobs (>2d) + VACUUM"}
         </button>
+        {(st?.storage?.unused_tables?.length || 0) > 0 && (
+          <button type="button" className="secondary compact" disabled={Boolean(busy)} onClick={dropUnusedTables} style={{ color: "#b91c1c", borderColor: "#fca5a5" }}>
+            {busy === "drop_unused" ? "Dropping…" : `Drop Unused Tables (${st.storage.unused_tables.length})`}
+          </button>
+        )}
         <span style={{ fontSize: 12, color: "#64748b", marginLeft: "auto" }}>
           Register topic in Group_SO_Controll: <code>/register_alert_topic | Detect Error</code>
         </span>
