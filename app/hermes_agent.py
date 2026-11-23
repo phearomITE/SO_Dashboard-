@@ -1049,32 +1049,58 @@ async def auto_guard_holiday_pause(target_day: date | None = None, *, notify_tel
     return {"holiday": holiday_name or "", "healed": False}
 
 
+_ACTIVE_EXTRA_TABLES = {
+    "dashboard_audit_v1",
+    "dashboard_users_v1",
+    "dashboard_sessions_v1",
+    "dashboard_auth_kv_v1",
+}
+
+
 def get_database_storage_stats(s) -> dict[str, Any]:
-    """Return database size in bytes, MB, percentage of 500 MB Supabase quota, and largest tables."""
+    """Return database size in bytes, MB, connections, percentage of 500 MB Supabase quota, top tables with row counts, and unused tables."""
     total_bytes = 0
     quota_bytes = 500 * 1024 * 1024  # 500 MB Supabase free tier
     tables: list[dict[str, Any]] = []
+    unused_tables: list[str] = []
+    connections_active = 0
+    connections_max = 0
+    active_names = set(db.Base.metadata.tables.keys()) | _ACTIVE_EXTRA_TABLES
     engine = db.engine
     dialect_name = engine.dialect.name if engine else ""
 
     if dialect_name == "postgresql":
         try:
             total_bytes = int(s.execute(text("SELECT pg_database_size(current_database())")).scalar() or 0)
-            rows = s.execute(text("""
+            connections_active = int(
+                s.execute(text("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()")).scalar() or 0
+            )
+            connections_max = int(
+                s.execute(text("SELECT setting::int FROM pg_settings WHERE name = 'max_connections'")).scalar() or 0
+            )
+            all_rows = s.execute(text("""
                 SELECT
-                    relname AS table_name,
-                    pg_total_relation_size(relid) AS total_bytes
-                FROM pg_catalog.pg_statio_user_tables
-                ORDER BY pg_total_relation_size(relid) DESC
-                LIMIT 10
+                    io.relname AS table_name,
+                    pg_total_relation_size(io.relid) AS total_bytes,
+                    COALESCE(st.n_live_tup, 0) AS row_count
+                FROM pg_catalog.pg_statio_user_tables io
+                LEFT JOIN pg_catalog.pg_stat_user_tables st ON st.relid = io.relid
+                WHERE io.schemaname = 'public'
+                ORDER BY pg_total_relation_size(io.relid) DESC
             """)).mappings().all()
-            for r in rows:
+            for r in all_rows:
+                t_name = str(r["table_name"])
                 t_bytes = int(r["total_bytes"] or 0)
-                tables.append({
-                    "table_name": str(r["table_name"]),
-                    "bytes": t_bytes,
-                    "mb": round(t_bytes / (1024 * 1024), 2),
-                })
+                t_rows = int(r["row_count"] or 0)
+                if len(tables) < 10:
+                    tables.append({
+                        "table_name": t_name,
+                        "bytes": t_bytes,
+                        "mb": round(t_bytes / (1024 * 1024), 3),
+                        "rows": t_rows,
+                    })
+                if t_name not in active_names:
+                    unused_tables.append(t_name)
         except Exception as exc:
             log.warning("Postgres storage stats query failed: %s", exc)
     elif dialect_name == "sqlite":
@@ -1082,12 +1108,27 @@ def get_database_storage_stats(s) -> dict[str, Any]:
             page_count = int(s.execute(text("PRAGMA page_count")).scalar() or 0)
             page_size = int(s.execute(text("PRAGMA page_size")).scalar() or 4096)
             total_bytes = page_count * page_size
-            for tbl in ("so_report_images_v1", "so_events_v1", "etl_run_v1", "dq_issue_v1", "dashboard_audit_v1"):
+            connections_active = 1
+            connections_max = 1
+            sqlite_tables = [
+                str(r[0])
+                for r in s.execute(text("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")).fetchall()
+            ]
+            for tbl in sqlite_tables:
                 try:
-                    cnt = int(s.execute(text(f"SELECT count(*) FROM {tbl}")).scalar() or 0)
-                    tables.append({"table_name": tbl, "bytes": cnt * 1024, "mb": round((cnt * 1024) / (1024 * 1024), 2)})
+                    cnt = int(s.execute(text(f'SELECT count(*) FROM "{tbl}"')).scalar() or 0)
+                    tables.append({
+                        "table_name": tbl,
+                        "bytes": cnt * 1024,
+                        "mb": round((cnt * 1024) / (1024 * 1024), 3),
+                        "rows": cnt,
+                    })
+                    if tbl not in active_names:
+                        unused_tables.append(tbl)
                 except Exception:
                     pass
+            tables.sort(key=lambda x: x["bytes"], reverse=True)
+            tables = tables[:10]
         except Exception as exc:
             log.warning("SQLite storage stats query failed: %s", exc)
 
@@ -1101,9 +1142,12 @@ def get_database_storage_stats(s) -> dict[str, Any]:
         "quota_bytes": quota_bytes,
         "quota_mb": quota_mb,
         "used_pct": pct,
+        "connections_active": connections_active,
+        "connections_max": connections_max,
         "is_warning": total_bytes >= 450 * 1024 * 1024,  # 450 MB / 90%
         "is_critical": total_bytes >= 475 * 1024 * 1024,  # 475 MB / 95%
         "largest_tables": tables,
+        "unused_tables": unused_tables,
     }
 
 

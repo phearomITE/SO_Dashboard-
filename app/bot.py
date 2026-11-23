@@ -486,19 +486,33 @@ async def command(update,context):
                 send_daily_summary_to_detect_error,
             )
             if cmd=='db_size':
+                import html as _html
                 st_db=get_database_storage_stats(s)
-                badge='🔴 Critical (>=95%)' if st_db['is_critical'] else ('⚠️ Warning (>=90%)' if st_db['is_warning'] else '🟢 Healthy')
+                dot='🔴' if st_db['is_critical'] else ('🟡' if st_db['is_warning'] else '🟢')
+                used_mb=f'{float(st_db["total_mb"]):.2f}'
+                quota_mb=f'{int(round(float(st_db["quota_mb"])))}'
+                conn_a=int(st_db.get('connections_active') or 0)
+                conn_m=int(st_db.get('connections_max') or 0)
                 lines=[
-                    '🗄️ Supabase Database Size / ទំហំផ្ទុក Database',
-                    f'Usage: {st_db["total_mb"]} MB / {st_db["quota_mb"]} MB ({st_db["used_pct"]}%)',
-                    f'Status: {badge}',
+                    f'{dot} <b>ទំហំ Database (Supabase PostgreSQL Storage)</b>',
+                    f'ទំហំប្រើប្រាស់ (Used): <b>{used_mb} MB / {quota_mb} MB ({st_db["used_pct"]}%)</b>',
+                    f'ការតភ្ជាប់ (Connections): <b>{conn_a} / {conn_m}</b>',
                     '',
-                    '📊 Top Largest Tables:',
+                    '<b>តារាងធំបំផុត (Top Tables):</b>',
                 ]
                 for t in (st_db.get('largest_tables') or [])[:8]:
-                    lines.append(f'• {t["table_name"]}: {t["mb"]} MB')
-                lines.append('\n💡 Tip: Send /db_purge to safely clean old images (>7d) & logs.')
-                await msg.reply_text('\n'.join(lines));return
+                    tname=_html.escape(str(t['table_name']))
+                    tmb=f'{float(t["mb"]):.3f}'
+                    trows=int(t.get('rows') or 0)
+                    lines.append(f'• <code>{tname}</code>: {tmb} MB ({trows} rows)')
+                unused=st_db.get('unused_tables') or []
+                lines.append('')
+                if not unused:
+                    lines.append('✅ គ្មានតារាងដែលមិនប្រើប្រាស់ទេ (0 unused tables).')
+                else:
+                    unused_txt=', '.join(f'<code>{_html.escape(str(u))}</code>' for u in unused[:10])
+                    lines.append(f'⚠️ តារាងមិនប្រើប្រាស់ ({len(unused)} unused tables): {unused_txt}')
+                await msg.reply_text('\n'.join(lines),parse_mode='HTML');return
             if cmd=='db_purge':
                 before=get_database_storage_stats(s)
                 purged=auto_purge_old_database_data(s,keep_image_days=7,keep_etl_days=14,keep_dq_days=30,keep_audit_count=1000)
