@@ -148,7 +148,7 @@ export default function GPReport({ api }) {
       tot.outlets += r.outlets || 0;
       for (const c of metricCols) tot.metrics[c.key] += r.metrics?.[c.key] || 0;
     }
-    tot.avg_outlets = tot.active > 0 ? Math.round(tot.outlets / tot.active) : 0;
+    tot.avg_outlets = tot.outlets > 0 && tot.active > 0 ? Math.max(1, Math.round(tot.outlets / tot.active)) : 0;
     return tot;
   }, [data, filteredRegions, regionFilter, q, metricCols]);
 
@@ -165,7 +165,7 @@ export default function GPReport({ api }) {
       tot.outlets += r.outlets || 0;
       for (const c of metricCols) tot.metrics[c.key] += r.metrics?.[c.key] || 0;
     }
-    tot.avg_outlets = tot.active > 0 ? Math.round(tot.outlets / tot.active) : 0;
+    tot.avg_outlets = tot.outlets > 0 && tot.active > 0 ? Math.max(1, Math.round(tot.outlets / tot.active)) : 0;
     return tot;
   }, [filteredDealers, metricCols]);
 
@@ -437,7 +437,7 @@ export default function GPReport({ api }) {
           <strong className="k-val">
             {fmtInt(summary.active)} <span className="k-muted">/ {fmtInt(summary.sales_team)}</span>
           </strong>
-          <small>{activePct}% active on duty</small>
+          <small>{activePct}% checked in</small>
         </div>
         <div className="sa-gp-kpi">
           <span className="k-label">ANNUAL LEAVE (AL)</span>

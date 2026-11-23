@@ -128,6 +128,7 @@ def _collect_day_visits(conn: Session, target_day: date) -> list[dict]:
             dealer=dlr,
         )
         visits.append({
+            "actor": str(v.employee_id or v.telegram_id or "").strip(),
             "region": reg,
             "dealer": dlr,
             "district": ngeo["district"] or str(v.actual_district or "").strip(),
@@ -192,6 +193,7 @@ def _collect_day_visits(conn: Session, target_day: date) -> list[dict]:
                 dealer=dlr,
             )
             visits.append({
+                "actor": str((r_obj.employee if r_obj else "") or pin.uid or "").strip(),
                 "region": reg,
                 "dealer": dlr,
                 "district": ngeo["district"] or str(geo.get("district") or "").strip(),
@@ -257,6 +259,7 @@ def _collect_day_visits(conn: Session, target_day: date) -> list[dict]:
                 dealer=dlr,
             )
             visits.append({
+                "actor": str((r_obj.employee if r_obj else "") or pin.uid or "").strip(),
                 "region": reg,
                 "dealer": dlr,
                 "district": ngeo["district"] or str(geo.get("district") or "").strip(),
@@ -789,22 +792,29 @@ def build_live_gp_structured(start_date: str, end_date: str) -> dict:
     reg_visits: dict[str, int] = defaultdict(int)
     reg_districts: dict[str, set[str]] = defaultdict(set)
     reg_communes: dict[str, set[str]] = defaultdict(set)
+    reg_actors: dict[str, set[str]] = defaultdict(set)
     reg_metrics: dict[tuple[str, str, str], int] = defaultdict(int)
 
     dlr_visits: dict[str, int] = defaultdict(int)
     dlr_districts: dict[str, set[str]] = defaultdict(set)
     dlr_communes: dict[str, set[str]] = defaultdict(set)
+    dlr_actors: dict[str, set[str]] = defaultdict(set)
     dlr_metrics: dict[tuple[str, str, str], int] = defaultdict(int)
 
     all_districts: set[str] = set()
     all_communes: set[str] = set()
+    all_actors: set[str] = set()
 
     for v in visits:
         reg = v["region"]
         dlr = v["dealer"]
         ot = v["outlet_type"]
+        actor = str(v.get("actor") or "").strip()
         if reg:
             reg_visits[reg] += 1
+            if actor:
+                reg_actors[reg].add(actor)
+                all_actors.add(actor)
             if v["district"]:
                 reg_districts[reg].add(v["district"])
                 all_districts.add(v["district"])
@@ -815,6 +825,8 @@ def build_live_gp_structured(start_date: str, end_date: str) -> dict:
                 reg_metrics[(reg, mkey, ot)] += int(v[mkey])
         if dlr:
             dlr_visits[dlr] += 1
+            if actor:
+                dlr_actors[dlr].add(actor)
             if v["district"]:
                 dlr_districts[dlr].add(v["district"])
             if v["commune"]:
@@ -828,16 +840,16 @@ def build_live_gp_structured(start_date: str, end_date: str) -> dict:
     ]
 
     regions_out = []
-    tot_so = tot_ss = tot_al = tot_active = tot_outlets = tot_sku = 0
+    tot_so = tot_ss = tot_al = tot_outlets = tot_sku = 0
     tot_metrics: dict[str, int] = defaultdict(int)
     for idx in range(1, 9):
         reg = f"R{idx}"
         so = reg_so[reg]
         ss = reg_ss[reg]
         al = reg_al[reg]
-        active = max(0, so + ss - al)
         outlets = reg_visits[reg]
-        avg_int = int(round(outlets / active)) if active > 0 else 0
+        active = len(reg_actors[reg]) or (1 if outlets > 0 else 0)
+        avg_int = max(1, int(round(outlets / active))) if (outlets > 0 and active > 0) else 0
         m_vals: dict[str, int] = {}
         for mkey, _, _ in REPORT_METRICS:
             for ot in OUTLET_TYPES:
@@ -849,7 +861,6 @@ def build_live_gp_structured(start_date: str, end_date: str) -> dict:
         tot_so += so
         tot_ss += ss
         tot_al += al
-        tot_active += active
         tot_outlets += outlets
         regions_out.append({
             "region": reg,
@@ -870,9 +881,9 @@ def build_live_gp_structured(start_date: str, end_date: str) -> dict:
         so = dlr_so[dlr]
         ss = dlr_ss[dlr]
         al = dlr_al[dlr]
-        active = max(0, so + ss - al)
         outlets = dlr_visits[dlr]
-        avg_int = int(round(outlets / active)) if active > 0 else 0
+        active = len(dlr_actors[dlr]) or (1 if outlets > 0 else 0)
+        avg_int = max(1, int(round(outlets / active))) if (outlets > 0 and active > 0) else 0
         m_vals = {
             f"{mkey}:{ot}": int(dlr_metrics[(dlr, mkey, ot)])
             for mkey, _, _ in REPORT_METRICS
@@ -892,7 +903,8 @@ def build_live_gp_structured(start_date: str, end_date: str) -> dict:
             "metrics": m_vals,
         })
 
-    grand_avg_int = int(round(tot_outlets / tot_active)) if tot_active > 0 else 0
+    tot_active = len(all_actors) or (1 if tot_outlets > 0 else 0)
+    grand_avg_int = max(1, int(round(tot_outlets / tot_active))) if (tot_outlets > 0 and tot_active > 0) else 0
     return {
         "start": start.isoformat(),
         "end": end.isoformat(),
