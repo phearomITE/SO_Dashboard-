@@ -108,3 +108,55 @@ def test_gp_ignores_leaked_labels_and_preserves_merged_template_headers(tmp_path
             wb.close()
     finally:
         db.engine.dispose()
+
+
+def test_build_live_gp_structured_deduplicates_grand_total_and_maps_ppt3_to_r4():
+    from app.gp_live_export import build_live_gp_structured
+
+    db.connect("sqlite:///:memory:")
+    try:
+        day = date(2026, 11, 23)
+        with db.session() as session:
+            session.add(Roster(id=1, employee="9010", uid=2001, name="PPT3 SO", region="R4", dealer="PPT3", position="SO", active=1, source="excel"))
+            session.add(Roster(id=2, employee="9011", uid=2002, name="PUK7 SO", region="R5", dealer="PUK7", position="SO", active=1, source="excel"))
+            session.add(Roster(id=3, employee="9012", uid=2003, name="SRP1 SO", region="R5", dealer="SRP1", position="SO", active=1, source="excel"))
+            # Two dealers in R5 visiting the SAME district & commune -> unique count must be 1, not 2!
+            session.add(SilverVisit(
+                visit_id=10, source_event_id=201, chat_id=-1005,
+                employee_id="9011", telegram_id=2002, report_date=day,
+                submitted_at=datetime(2026, 11, 23, 8, 15),
+                latitude=13.36, longitude=103.86,
+                region="R5", dealer="PUK7", position="SO", group_name="R5-SO-PUK7",
+                actual_province="Siem Reap", actual_district="Siem Reap", actual_commune="Svay Dangkum",
+                outlet_type="WS", water="2",
+            ))
+            session.add(SilverVisit(
+                visit_id=11, source_event_id=202, chat_id=-1006,
+                employee_id="9012", telegram_id=2003, report_date=day,
+                submitted_at=datetime(2026, 11, 23, 8, 25),
+                latitude=13.36, longitude=103.86,
+                region="R5", dealer="SRP1", position="SO", group_name="R5-SO-SRP1",
+                actual_province="Siem Reap", actual_district="Siem Reap", actual_commune="Svay Dangkum",
+                outlet_type="WS", water="1",
+            ))
+            session.commit()
+
+        data = build_live_gp_structured(day.isoformat(), day.isoformat())
+        ppt3 = next(d for d in data["dealers"] if d["dealer"] == "PPT3")
+        assert ppt3["region"] == "R4"
+        assert ppt3["so"] == 1
+
+        r4 = next(r for r in data["regions"] if r["region"] == "R4")
+        r5 = next(r for r in data["regions"] if r["region"] == "R5")
+        assert r4["so"] == sum(d["so"] for d in data["dealers"] if d["region"] == "R4") == 1
+        assert r5["so"] == sum(d["so"] for d in data["dealers"] if d["region"] == "R5") == 2
+
+        # Both Grand Totals must match 100% and NOT double-count shared district/commune
+        assert data["region_total"]["district"] == 1
+        assert data["region_total"]["commune"] == 1
+        assert data["dealer_total"]["district"] == 1
+        assert data["dealer_total"]["commune"] == 1
+        assert data["dealer_total"]["outlets"] == data["region_total"]["outlets"] == 2
+        assert data["dealer_total"]["so"] == data["region_total"]["so"] == 3
+    finally:
+        db.engine.dispose()

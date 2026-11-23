@@ -17,8 +17,12 @@ from app import db
 from app.db import Event, Group, Leave, Roster, SilverVisit
 from app.english_geo import normalize_checkin_geo
 from app.gp_legacy.banner_tracker.groups import DEALER_TO_REGION, normalized_dealer
+from app.imports import DEALER_REGIONS
 from app.miss_report import EXCLUDED_CHAT_IDS, _is_test_group
 from app.rules import is_form, link_visits
+
+# Canonical 65-dealer -> region map (overrides legacy GP typos like PPT3: R5 -> R4)
+CANONICAL_DEALER_TO_REGION: dict[str, str] = {**DEALER_TO_REGION, **DEALER_REGIONS}
 
 OUTLET_TYPES = ("WS", "Retail", "DS", "ON")
 REPORT_METRICS = [
@@ -116,8 +120,8 @@ def _collect_day_visits(conn: Session, target_day: date) -> list[dict]:
             seen_event_ids.add(int(v.source_event_id))
         reg = str(v.region or "").strip().upper()
         dlr = normalized_dealer(v.dealer)
-        if not reg and dlr in DEALER_TO_REGION:
-            reg = DEALER_TO_REGION[dlr]
+        if dlr in CANONICAL_DEALER_TO_REGION:
+            reg = CANONICAL_DEALER_TO_REGION[dlr]
         ngeo = normalize_checkin_geo(
             lat=getattr(v, "latitude", None),
             lon=getattr(v, "longitude", None),
@@ -177,8 +181,8 @@ def _collect_day_visits(conn: Session, target_day: date) -> list[dict]:
             grp_dlr = grp.code.split("-", 1)[1].strip() if (grp and grp.code and "-" in grp.code) else ""
             dlr = normalized_dealer((r_obj.dealer if r_obj else "") or fields.get("dealer", "") or pjson.get("dealer", "") or grp_dlr)
             reg = str((r_obj.region if r_obj else "") or pjson.get("region", "") or "").strip().upper()
-            if not reg and dlr in DEALER_TO_REGION:
-                reg = DEALER_TO_REGION[dlr]
+            if dlr in CANONICAL_DEALER_TO_REGION:
+                reg = CANONICAL_DEALER_TO_REGION[dlr]
             if not reg and grp and grp.code and "-" in grp.code:
                 reg = grp.code.split("-", 1)[0].strip().upper()
             pin_data = pin.data if isinstance(pin.data, dict) else {}
@@ -244,8 +248,8 @@ def _collect_day_visits(conn: Session, target_day: date) -> list[dict]:
             grp_dlr = grp.code.split("-", 1)[1].strip() if (grp and grp.code and "-" in grp.code) else ""
             dlr = normalized_dealer((r_obj.dealer if r_obj else "") or fields.get("dealer", "") or pjson.get("dealer", "") or grp_dlr)
             reg = str((r_obj.region if r_obj else "") or pjson.get("region", "") or "").strip().upper()
-            if not reg and dlr in DEALER_TO_REGION:
-                reg = DEALER_TO_REGION[dlr]
+            if dlr in CANONICAL_DEALER_TO_REGION:
+                reg = CANONICAL_DEALER_TO_REGION[dlr]
             if not reg and grp and grp.code and "-" in grp.code:
                 reg = grp.code.split("-", 1)[0].strip().upper()
             geo = pin_data.get("geo") if isinstance(pin_data.get("geo"), dict) else {}
@@ -458,8 +462,8 @@ def _write_gp_workbook_for_day(conn: Session, target_day: date, template_path: P
             continue
         reg = str(r.region or "").strip().upper()
         dlr = normalized_dealer(r.dealer)
-        if not reg and dlr in DEALER_TO_REGION:
-            reg = DEALER_TO_REGION[dlr]
+        if dlr in CANONICAL_DEALER_TO_REGION:
+            reg = CANONICAL_DEALER_TO_REGION[dlr]
         on_al = (str(r.employee or "").strip() in al_emps) or (r.uid and int(r.uid) in al_uids)
         if pos == "SO":
             reg_so[reg] += 1
@@ -653,7 +657,7 @@ def _write_gp_workbook_for_day(conn: Session, target_day: date, template_path: P
     dealer_ws.title = "Report with Dealer"
     _setup_headers(dealer_ws, "REGION", True, target_day)
 
-    ordered_dealers = sorted(DEALER_TO_REGION.items(), key=lambda item: (item[1], item[0]))
+    ordered_dealers = sorted(CANONICAL_DEALER_TO_REGION.items(), key=lambda item: (item[1], item[0]))
     for idx, (dlr, reg) in enumerate(ordered_dealers):
         row_num = 10 + idx
         dealer_ws.cell(row_num, 2, reg)
@@ -773,8 +777,8 @@ def build_live_gp_structured(start_date: str, end_date: str) -> dict:
             continue
         reg = str(r.region or "").strip().upper()
         dlr = normalized_dealer(r.dealer)
-        if not reg and dlr in DEALER_TO_REGION:
-            reg = DEALER_TO_REGION[dlr]
+        if dlr in CANONICAL_DEALER_TO_REGION:
+            reg = CANONICAL_DEALER_TO_REGION[dlr]
         on_al = (str(r.employee or "").strip() in al_emps) or (r.uid and int(r.uid) in al_uids)
         if pos == "SO":
             reg_so[reg] += 1
@@ -875,7 +879,7 @@ def build_live_gp_structured(start_date: str, end_date: str) -> dict:
             "metrics": m_vals,
         })
 
-    ordered_dealers = sorted(DEALER_TO_REGION.items(), key=lambda item: (item[1], item[0]))
+    ordered_dealers = sorted(CANONICAL_DEALER_TO_REGION.items(), key=lambda item: (item[1], item[0]))
     dealers_out = []
     for dlr, reg in ordered_dealers:
         so = dlr_so[dlr]
@@ -926,6 +930,19 @@ def build_live_gp_structured(start_date: str, end_date: str) -> dict:
         "regions": regions_out,
         "region_total": {
             "region": "Grand Total",
+            "so": tot_so,
+            "ss": tot_ss,
+            "al": tot_al,
+            "active": tot_active,
+            "district": len(all_districts),
+            "commune": len(all_communes),
+            "outlets": tot_outlets,
+            "avg_outlets": grand_avg_int,
+            "metrics": dict(tot_metrics),
+        },
+        "dealer_total": {
+            "region": "Grand Total",
+            "dealer": "",
             "so": tot_so,
             "ss": tot_ss,
             "al": tot_al,
