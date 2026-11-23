@@ -106,3 +106,61 @@ def test_hermes_banner_and_parasol_audit_heals_missed_and_summarizes_by_region_d
         assert "សង្ខេបរបាយការណ៍ Banner & Parasol ប្រចាំថ្ងៃ" in summary["text"]
     finally:
         db.engine.dispose()
+
+
+def test_hermes_holiday_auto_guard_and_minute_audit(monkeypatch):
+    from app.bot_control import get_khmer_holidays_pause, set_khmer_holidays_pause
+
+    db.connect("sqlite:///:memory:")
+    try:
+        holiday = date(2026, 11, 23)  # Water Festival / Bon Om Touk (Day 1)
+        with db.session() as s:
+            set_khmer_holidays_pause(s, False, changed_by=1, changed_at=datetime(2026, 11, 23, 8, 0))
+            assert get_khmer_holidays_pause(s) is False
+
+        sent_messages = []
+
+        async def fake_send(msg):
+            sent_messages.append(msg)
+            return True
+
+        monkeypatch.setattr(hermes_agent, "send_detect_error_message", fake_send)
+        hermes_agent._RECENT_ALERT_TS.clear()
+
+        res = asyncio.run(hermes_agent.autonomous_minute_audit(target_day=holiday))
+        assert res["db_ok"] is True
+        assert res["holiday_guard"]["healed"] is True
+        assert "Water Festival" in res["holiday_guard"]["holiday"]
+
+        with db.session() as s:
+            assert get_khmer_holidays_pause(s) is True
+
+        assert any("Hermes AI Restored" in m for m in sent_messages)
+    finally:
+        db.engine.dispose()
+
+
+def test_hermes_escalates_risky_error_without_guessing(monkeypatch):
+    db.connect("sqlite:///:memory:")
+    try:
+        sent_messages = []
+
+        async def fake_send(msg):
+            sent_messages.append(msg)
+            return True
+
+        monkeypatch.setattr(hermes_agent, "send_detect_error_message", fake_send)
+        hermes_agent._RECENT_ALERT_TS.clear()
+
+        res = asyncio.run(
+            hermes_agent.handle_incident(
+                "telegram_bot", "Unauthorized", "401 Unauthorized: invalid token"
+            )
+        )
+        assert res["status"] == "escalated"
+        assert res["fix_action"] == "escalate_risky"
+        assert len(sent_messages) == 1
+        assert "Human Approval Required" in sent_messages[0]
+        assert "ត្រូវការការអនុម័តពី Admin" in sent_messages[0]
+    finally:
+        db.engine.dispose()

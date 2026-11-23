@@ -1255,9 +1255,9 @@ def hermes_agent_status(_admin: str = Depends(current_admin)):
 
 @router.post("/admin/hermes/audit-now")
 async def hermes_audit_now(body: HermesDayBody | None = None, _admin: str = Depends(current_admin)):
-    from app.hermes_agent import audit_and_heal_forwarding
+    from app.hermes_agent import autonomous_minute_audit
     day = date.fromisoformat(body.day) if (body and body.day) else None
-    return await audit_and_heal_forwarding(target_day=day, notify_if_clean=True, emit_incident=True)
+    return await autonomous_minute_audit(target_day=day, notify_if_clean=True)
 
 
 @router.post("/admin/hermes/send-summary")

@@ -1494,12 +1494,12 @@ async def error(update,context):
         except Exception:pass
 
 async def hermes_forwarding_audit_job(context):
-    """Audit Banner_Report & Parasol delivery every 15 minutes (24/7) and auto-forward any missed items."""
+    """Autonomous 1-minute Hermes AIOps audit (24/7): DB health + Holiday Guard + 100% Banner/Parasol forwarding."""
     try:
-        from app.hermes_agent import audit_and_heal_forwarding
-        await audit_and_heal_forwarding(target_day=db.now().date(),notify_if_clean=False,emit_incident=True)
+        from app.hermes_agent import autonomous_minute_audit
+        await autonomous_minute_audit(target_day=db.now().date(),notify_if_clean=False)
     except Exception:
-        log.exception('Hermes 15-min forwarding audit failed')
+        log.exception('Hermes 1-min autonomous audit failed')
 
 async def hermes_daily_summary_job(context):
     """Send daily Bilingual Banner_Report & Parasol summary by Region & Dealer at 23:15 ICT to Detect Error topic."""
@@ -1533,10 +1533,10 @@ async def post_init(app):
     app.job_queue.run_repeating(tick,interval=20,first=15,job_kwargs={'max_instances':1,'coalesce':True,'misfire_grace_time':60})
     app.job_queue.run_repeating(
         hermes_forwarding_audit_job,
-        interval=900,
-        first=180,
-        name='hermes_forwarding_audit_15m',
-        job_kwargs={'max_instances': 1, 'coalesce': True, 'misfire_grace_time': 300},
+        interval=60,
+        first=30,
+        name='hermes_autonomous_audit_1m',
+        job_kwargs={'max_instances': 1, 'coalesce': True, 'misfire_grace_time': 45},
     )
     from datetime import time as dt_time
     app.job_queue.run_daily(

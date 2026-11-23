@@ -76,7 +76,7 @@ export default function HermesAgentCard({ api }) {
         <div>
           <h3>Hermes AI Self-Healing &amp; Second-Brain Memory</h3>
           <p>
-            Auto-detects errors, heals missed Banner_Report &amp; Parasol forwards (15-min audit), remembers fixes in PostgreSQL, and sends Bilingual Khmer + English alerts &amp; 23:15 ICT Region/Dealer summaries to <b>Detect Error</b> topic.
+            Auto-detects &amp; self-heals errors, runs 1-min autonomous audits (Banner/Parasol 100% delivery, DB health &amp; Holiday Auto-Skip guard), remembers verified fixes in PostgreSQL, and sends Bilingual Khmer + English alerts &amp; 23:15 ICT Region/Dealer summaries to <b>Detect Error</b> topic.
           </p>
         </div>
         <span className="sa-status-pill active">

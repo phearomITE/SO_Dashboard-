@@ -45,13 +45,54 @@ ALERT_COOLDOWN_SECONDS = 180.0
 SAFE_FIX_ACTIONS = {
     "retry_forwarding_audit",
     "reset_db_pool",
+    "enforce_holiday_pause",
+    "refresh_warehouse_safe",
     "run_telethon_gap_recovery",
     "clear_stale_locks",
     "log_and_monitor",
 }
 
+# Errors matching these keywords require human approval rather than automated guessing
+RISKY_ESCALATION_KEYWORDS = (
+    "drop table",
+    "delete from",
+    "truncate",
+    "unauthorized",
+    "401",
+    "invalid token",
+    "forbidden",
+    "403",
+    "permission denied",
+    "billing",
+    "quota exceeded",
+    "payment required",
+)
+
+# Safe fallback ladder tried in order when an unknown error's first remediation fails
+SAFE_FALLBACK_LADDER = ("reset_db_pool", "retry_forwarding_audit")
+
 # Built-in bilingual (EN + KM) diagnosis rules for fast deterministic self-healing
 _BUILT_IN_RULES: list[dict[str, Any]] = [
+    {
+        "match": ("holiday", "khmer_holidays_pause", "auto-skip"),
+        "fix_action": "enforce_holiday_pause",
+        "cause_en": "Cambodia Public Holiday detected while Holiday Auto-Skip was OFF.",
+        "cause_km": "ថ្ងៃនេះជាថ្ងៃឈប់សម្រាកបុណ្យជាតិ ប៉ុន្តែមុខងារ Auto-skip ថ្ងៃបុណ្យត្រូវបានបិទ។",
+        "next_en": "Automatically enable Cambodia Public Holiday Auto-Skip (ON) to stop holiday Miss Report alerts.",
+        "next_km": "បើកមុខងារ Auto-skip ថ្ងៃបុណ្យជាតិដោយស្វ័យប្រវត្តិ (ON) ដើម្បីបញ្ឈប់ការផ្ញើសារ Miss Report នៅថ្ងៃឈប់សម្រាក។",
+        "res_en": "Enabled Cambodia Public Holiday Auto-Skip (ON); Miss Report alerts paused for holiday while 24/7 tracking & forwarding stay active.",
+        "res_km": "បានបើក Auto-skip ថ្ងៃបុណ្យជាតិ (ON) រួចរាល់; ការផ្ញើសារ Miss Report ត្រូវបានផ្អាក តែការតាមដាន 24/7 និង Forward របាយការណ៍នៅដំណើរការធម្មតា។",
+    },
+    {
+        "match": ("warehouse", "silver_visit", "etl"),
+        "fix_action": "refresh_warehouse_safe",
+        "cause_en": "Warehouse / SilverVisit synchronization failed or fell behind.",
+        "cause_km": "ការធ្វើសមកាលកម្មទិន្នន័យ Warehouse / SilverVisit មានបញ្ហា ឬយឺតយ៉ាវ។",
+        "next_en": "Run safe warehouse refresh and verify DB integrity.",
+        "next_km": "ដំណើរការធ្វើបច្ចុប្បន្នភាព Warehouse ឡើងវិញដោយសុវត្ថិភាព និងផ្ទៀងផ្ទាត់ Database។",
+        "res_en": "Warehouse refresh completed and verified healthy.",
+        "res_km": "បានធ្វើបច្ចុប្បន្នភាព Warehouse ឡើងវិញ និងផ្ទៀងផ្ទាត់ថាដំណើរការធម្មតា។",
+    },
     {
         "match": ("banner", "parasol", "forward", "missed"),
         "fix_action": "retry_forwarding_audit",
@@ -129,11 +170,83 @@ def compute_signature(component: str, error_type: str, message: str) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]
 
 
+def _is_risky_error(component: str, error_type: str, message: str) -> bool:
+    haystack = f"{component} {error_type} {message}".lower()
+    return any(tok in haystack for tok in RISKY_ESCALATION_KEYWORDS)
+
+
+async def _llm_diagnose_unknown(component: str, error_type: str, message: str) -> dict[str, str] | None:
+    """Optional Step-1 LLM root-cause diagnosis for brand-new unknown errors.
+
+    Activates automatically if GEMINI_API_KEY or OPENAI_API_KEY is configured in environment;
+    strictly constrained to whitelisted SAFE_FIX_ACTIONS or 'escalate_risky'.
+    """
+    gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
+    openai_key = os.getenv("OPENAI_API_KEY", "").strip()
+    if not gemini_key and not openai_key:
+        return None
+
+    allowed = ", ".join(sorted(SAFE_FIX_ACTIONS) + ["escalate_risky"])
+    prompt = (
+        "You are Hermes AIOps self-healing agent for a Telegram + PostgreSQL + FastAPI sales bot. "
+        f"Component: {component}\nError: {error_type}: {str(message or '')[:400]}\n"
+        f"Choose ONE action from [{allowed}]. Use 'escalate_risky' if fixing requires deleting data, "
+        "changing credentials/security, or spending money. Reply in strict JSON with keys: "
+        '{"fix_action":"...","cause_en":"...","cause_km":"..."}'
+    )
+    import json as _json
+
+    try:
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            raw_text = ""
+            if gemini_key:
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={gemini_key}"
+                resp = await client.post(url, json={"contents": [{"parts": [{"text": prompt}]}]})
+                if resp.is_success:
+                    data = resp.json()
+                    raw_text = (
+                        data.get("candidates", [{}])[0]
+                        .get("content", {})
+                        .get("parts", [{}])[0]
+                        .get("text", "")
+                    )
+            elif openai_key:
+                resp = await client.post(
+                    "https://api.openai.com/v1/chat/completions",
+                    headers={"Authorization": f"Bearer {openai_key}"},
+                    json={
+                        "model": os.getenv("HERMES_OPENAI_MODEL", "gpt-4o-mini"),
+                        "messages": [{"role": "user", "content": prompt}],
+                        "temperature": 0.1,
+                    },
+                )
+                if resp.is_success:
+                    raw_text = resp.json().get("choices", [{}])[0].get("message", {}).get("content", "")
+            if not raw_text:
+                return None
+            match = re.search(r"\{.*\}", raw_text, re.DOTALL)
+            if not match:
+                return None
+            parsed = _json.loads(match.group(0))
+            action = str(parsed.get("fix_action") or "").strip()
+            if action not in SAFE_FIX_ACTIONS and action != "escalate_risky":
+                return None
+            return {
+                "fix_action": action,
+                "cause_en": str(parsed.get("cause_en") or "").strip(),
+                "cause_km": str(parsed.get("cause_km") or "").strip(),
+            }
+    except Exception as exc:
+        log.debug("Optional Hermes LLM diagnosis skipped: %s", exc)
+        return None
+
+
 def _classify_error(component: str, error_type: str, message: str) -> dict[str, str]:
     haystack = f"{component} {error_type} {message}".lower()
     for rule in _BUILT_IN_RULES:
         if any(tok in haystack for tok in rule["match"]):
             return {
+                "matched_rule": True,
                 "fix_action": rule["fix_action"],
                 "cause_en": rule["cause_en"],
                 "cause_km": rule["cause_km"],
@@ -143,11 +256,12 @@ def _classify_error(component: str, error_type: str, message: str) -> dict[str, 
                 "res_km": rule["res_km"],
             }
     return {
+        "matched_rule": False,
         "fix_action": "retry_forwarding_audit",
         "cause_en": f"Unexpected {error_type} in {component}: {str(message or '')[:180]}",
         "cause_km": f"មានបញ្ហា {error_type} ក្នុងផ្នែក {component}។",
-        "next_en": "Run safe health & forwarding verification and record signature to Second-Brain memory.",
-        "next_km": "ដំណើរការត្រួតពិនិត្យសុវត្ថិភាពប្រព័ន្ធ និងកត់ត្រាទុកក្នុងការចងចាំ AI (Second-Brain)។",
+        "next_en": "Run safe auto-heal verification ladder and record verified fix to Second-Brain memory.",
+        "next_km": "ដំណើរការជួសជុលសុវត្ថិភាពជាជំហាន និងកត់ត្រាដំណោះស្រាយទុកក្នុងការចងចាំ AI (Second-Brain)។",
         "res_en": "System health & Banner/Parasol forwarding verified after automated recovery check.",
         "res_km": "បានត្រួតពិនិត្យប្រព័ន្ធ និងការបញ្ជូន Banner/Parasol ឱ្យដំណើរការធម្មតាឡើងវិញ។",
     }
@@ -269,8 +383,77 @@ def format_restored_card(
     )
 
 
+def format_escalated_card(
+    component: str,
+    symptoms_en: str,
+    symptoms_km: str,
+    cause_en: str,
+    cause_km: str,
+    reason_en: str,
+    reason_km: str,
+    detected_at: datetime | None = None,
+) -> str:
+    ts = (detected_at or db.now()).strftime("%H:%M ICT")
+    return (
+        f"⚠️ Hermes AI Escalation (Human Approval Required) — {component}\n"
+        f"⚠️ ត្រូវការការអនុម័តពី Admin ដើម្បីដោះស្រាយ — {component}\n\n"
+        f"Time / ម៉ោង: {ts}\n"
+        f"Symptoms / រោគសញ្ញា:\n"
+        f"• EN: {symptoms_en}\n"
+        f"• KM: {symptoms_km}\n"
+        f"Cause / មូលហេតុ:\n"
+        f"• EN: {cause_en}\n"
+        f"• KM: {cause_km}\n"
+        f"Safety Guard / ហេតុផលផ្អាក:\n"
+        f"• EN: {reason_en}\n"
+        f"• KM: {reason_km}"
+    )
+
+
 async def _execute_safe_fix(fix_action: str, target_day: date | None = None) -> tuple[bool, str, str]:
     """Execute one whitelisted safe remediation action and verify it."""
+    if fix_action == "enforce_holiday_pause":
+        try:
+            from app.bot_control import (
+                get_bot_control,
+                get_khmer_holidays_pause,
+                khmer_holiday_name,
+                set_khmer_holidays_pause,
+            )
+            at = datetime.combine(target_day, datetime.min.time()) if target_day else db.now()
+            with db.session() as s:
+                h_name = khmer_holiday_name(at, s=s)
+                if h_name and not get_khmer_holidays_pause(s):
+                    set_khmer_holidays_pause(s, True, changed_by=0, changed_at=db.now())
+                ctrl = get_bot_control(s)
+            if h_name:
+                return (
+                    True,
+                    f"Holiday Auto-Skip enabled (ON) for '{h_name}'. Miss Report alerts paused; 24/7 tracking & forwarding active.",
+                    f"បានបើក Auto-skip ថ្ងៃបុណ្យ '{h_name}' (ON) រួចរាល់។ ការផ្ញើសារ Miss Report ត្រូវបានផ្អាក តែការតាមដាន 24/7 និង Forward នៅដំណើរការធម្មតា។",
+                )
+            return (
+                True,
+                f"Holiday check verified (pause_on_holidays={ctrl.get('khmer_holidays_pause')}).",
+                f"បានផ្ទៀងផ្ទាត់ការកំណត់ថ្ងៃបុណ្យ (pause_on_holidays={ctrl.get('khmer_holidays_pause')})។",
+            )
+        except Exception as exc:
+            return False, f"Holiday guard failed: {exc}", f"ការការពារថ្ងៃបុណ្យបរាជ័យ: {exc}"
+
+    if fix_action == "refresh_warehouse_safe":
+        try:
+            from app.warehouse import refresh_warehouse
+            with db.session() as s:
+                run_id, status_txt = refresh_warehouse(s)
+            ok = str(status_txt).lower() in ("succeeded", "ok", "completed")
+            return (
+                ok,
+                f"Warehouse refresh run={run_id} finished with status={status_txt}.",
+                f"ការធ្វើបច្ចុប្បន្នភាព Warehouse (run={run_id}) បញ្ចប់ដោយស្ថានភាព={status_txt}។",
+            )
+        except Exception as exc:
+            return False, f"Warehouse refresh failed: {exc}", f"ការធ្វើបច្ចុប្បន្នភាព Warehouse បរាជ័យ: {exc}"
+
     if fix_action == "reset_db_pool":
         try:
             if db.engine is not None and db.engine.dialect.name != "sqlite":
@@ -359,23 +542,54 @@ async def handle_incident(
 
     rule = _classify_error(component, error_type, message)
     used_learned = learned_pb is not None
-    fix_action = learned_pb["fix_action"] if used_learned else rule["fix_action"]
-    cause_en = (learned_pb["cause_en"] if used_learned and learned_pb["cause_en"] else rule["cause_en"])
-    cause_km = (learned_pb["cause_km"] if used_learned and learned_pb["cause_km"] else rule["cause_km"])
+    risky = _is_risky_error(component, error_type, message)
+    llm_diag = None
+    if not used_learned and not rule.get("matched_rule") and not risky:
+        llm_diag = await _llm_diagnose_unknown(component, error_type, message)
+        if llm_diag and llm_diag.get("fix_action") == "escalate_risky":
+            risky = True
+
+    if risky:
+        fix_action = "escalate_risky"
+    elif used_learned:
+        fix_action = learned_pb["fix_action"]
+    elif llm_diag and llm_diag.get("fix_action") in SAFE_FIX_ACTIONS:
+        fix_action = llm_diag["fix_action"]
+    else:
+        fix_action = rule["fix_action"]
+
+    cause_en = (
+        (learned_pb["cause_en"] if used_learned and learned_pb["cause_en"] else None)
+        or (llm_diag["cause_en"] if llm_diag and llm_diag.get("cause_en") else None)
+        or rule["cause_en"]
+    )
+    cause_km = (
+        (learned_pb["cause_km"] if used_learned and learned_pb["cause_km"] else None)
+        or (llm_diag["cause_km"] if llm_diag and llm_diag.get("cause_km") else None)
+        or rule["cause_km"]
+    )
     sym_en = symptoms_en or f"{error_type}: {str(message or '')[:220]}"
     sym_km = symptoms_km or f"ប្រព័ន្ធរកឃើញកំហុស {error_type} នៅក្នុងផ្នែក {component}។"
     inv_en = (
         f"Matched Second-Brain playbook ({learned_pb['success_count']} prior fixes); executing {fix_action}."
         if used_learned
-        else f"Isolated fault in {component}; selected safe remediation action: {fix_action}."
+        else (
+            f"Risky/sensitive error detected in {component}; pausing automated changes for human approval."
+            if risky
+            else f"Isolated fault in {component}; selected safe remediation action: {fix_action}."
+        )
     )
     inv_km = (
         f"រកឃើញក្នុងការចងចាំ AI (ធ្លាប់ដោះស្រាយ {learned_pb['success_count']} ដង); កំពុងដំណើរការ {fix_action} ភ្លាមៗ។"
         if used_learned
-        else f"បានញែករកមូលហេតុក្នុងផ្នែក {component}; ជ្រើសរើសវិធានការជួសជុល: {fix_action}។"
+        else (
+            f"រកឃើញបញ្ហាដែលប៉ះពាល់សុវត្ថិភាព/សិទ្ធិប្រើប្រាស់ក្នុង {component}; ផ្អាកដើម្បីសុំការអនុម័តពី Admin។"
+            if risky
+            else f"បានញែករកមូលហេតុក្នុងផ្នែក {component}; ជ្រើសរើសវិធានការជួសជុល: {fix_action}។"
+        )
     )
 
-    if should_notify:
+    if should_notify and not risky:
         _RECENT_ALERT_TS[sig] = time.monotonic()
         detected_text = format_detected_card(
             component, sym_en, sym_km, inv_en, inv_km,
@@ -384,8 +598,25 @@ async def handle_incident(
         )
         await send_detect_error_message(detected_text)
 
-    # Step 3 & 4: Execute safe fix & verify
-    ok, ver_en, ver_km = await _execute_safe_fix(fix_action, target_day=target_day)
+    # Step 2 & 3: Test safe fixes first (with fallback ladder for unknown errors); escalate risky/unrecovered
+    if risky:
+        ok = False
+        ver_en = "Paused without guessing: risky/destructive or credential-related error requires human approval."
+        ver_km = "បានផ្អាកដោយមិនស្មាន: បញ្ហាពាក់ព័ន្ធសុវត្ថិភាព/សិទ្ធិ ឬការលុបទិន្នន័យ ត្រូវការការអនុម័តពី Admin។"
+    else:
+        ok, ver_en, ver_km = await _execute_safe_fix(fix_action, target_day=target_day)
+        if not ok:
+            # Try low-risk fallback ladder so brand-new errors can still self-heal safely
+            for fallback_action in SAFE_FALLBACK_LADDER:
+                if fallback_action == fix_action:
+                    continue
+                fb_ok, fb_ver_en, fb_ver_km = await _execute_safe_fix(fallback_action, target_day=target_day)
+                if fb_ok:
+                    ok = True
+                    fix_action = fallback_action
+                    ver_en = fb_ver_en
+                    ver_km = fb_ver_km
+                    break
     recovered_at = db.now()
     duration_sec = round(max(0.1, time.monotonic() - started_mono), 2)
     status = "recovered" if ok else "escalated"
@@ -444,6 +675,13 @@ async def handle_incident(
             used_learned=used_learned, recovered_at=recovered_at,
         )
         await send_detect_error_message(restored_text)
+    elif should_notify and not ok:
+        _RECENT_ALERT_TS[sig] = time.monotonic()
+        escalated_text = format_escalated_card(
+            component, sym_en, sym_km, cause_en, cause_km,
+            ver_en, ver_km, detected_at=detected_at,
+        )
+        await send_detect_error_message(escalated_text)
 
     return {
         "signature": sig,
@@ -637,7 +875,7 @@ async def audit_and_heal_forwarding(
                     component="forwarding_audit",
                     severity="warning",
                     symptoms=sym_en,
-                    investigation="15-minute Hermes Banner_Report & Parasol delivery audit.",
+                    investigation="1-minute autonomous Hermes Banner_Report & Parasol delivery audit.",
                     root_cause="Missed live forward detected against central_alert state.",
                     fix_action="retry_forwarding_audit",
                     status="recovered",
@@ -672,6 +910,59 @@ async def audit_and_heal_forwarding(
             "parasols_forwarded": parasols_forwarded,
             "healed_parasols": healed_parasols,
         }
+
+
+async def auto_guard_holiday_pause(target_day: date | None = None, *, notify_telegram: bool = True) -> dict[str, Any]:
+    """If today is a Cambodia Public Holiday and Auto-skip is OFF, Hermes auto-enables it."""
+    from app.bot_control import get_khmer_holidays_pause, khmer_holiday_name
+
+    ensure_hermes_tables()
+    day = target_day or db.now().date()
+    at = datetime.combine(day, datetime.min.time())
+    with db.session() as s:
+        holiday_name = khmer_holiday_name(at, s=s)
+        pause_on = get_khmer_holidays_pause(s)
+    if holiday_name and not pause_on:
+        res = await handle_incident(
+            "holiday_guard",
+            "HolidayAutoSkipDisabled",
+            f"Cambodia Public Holiday ({holiday_name}) active on {day.isoformat()} while khmer_holidays_pause=False",
+            severity="warning",
+            symptoms_en=f"Today ({day.isoformat()}) is '{holiday_name}', but Holiday Auto-Skip was OFF — risking holiday Miss Report alerts.",
+            symptoms_km=f"ថ្ងៃនេះ ({day:%d/%m/%Y}) ជាថ្ងៃបុណ្យជាតិ '{holiday_name}' ប៉ុន្តែ Auto-skip ថ្ងៃបុណ្យត្រូវបានបិទ (OFF)។",
+            notify_telegram=notify_telegram,
+            target_day=day,
+        )
+        return {"holiday": holiday_name, "healed": res["status"] == "recovered", "incident": res}
+    return {"holiday": holiday_name or "", "healed": False}
+
+
+async def autonomous_minute_audit(target_day: date | None = None, *, notify_if_clean: bool = False) -> dict[str, Any]:
+    """Every-1-minute autonomous AIOps check: DB health + Holiday Guard + 100% Banner/Parasol forwarding."""
+    ensure_hermes_tables()
+    day = target_day or db.now().date()
+
+    # 1. Database health check (auto-recovers pool if dropped)
+    db_ok = True
+    try:
+        with db.session() as s:
+            db_ok = s.execute(text("SELECT 1")).scalar() == 1
+    except Exception as exc:
+        db_ok = False
+        await handle_incident("database", type(exc).__name__, str(exc), target_day=day)
+
+    # 2. Holiday Auto-Skip guard (prevents Miss Report alerts on Cambodia Public Holidays)
+    holiday_res = await auto_guard_holiday_pause(target_day=day, notify_telegram=True)
+
+    # 3. 100% zero-miss Banner_Report & Parasol forwarding audit & auto-heal
+    fwd_res = await audit_and_heal_forwarding(target_day=day, notify_if_clean=notify_if_clean, emit_incident=True)
+
+    return {
+        "date": day.isoformat(),
+        "db_ok": db_ok,
+        "holiday_guard": holiday_res,
+        **fwd_res,
+    }
 
 
 def build_daily_banner_parasol_summary(target_day: date | None = None) -> dict[str, Any]:
