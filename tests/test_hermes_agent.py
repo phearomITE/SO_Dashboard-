@@ -397,3 +397,41 @@ def test_hermes_resource_alerts_and_drop_unused_tables(monkeypatch):
         db.engine.dispose()
 
 
+def test_hermes_unforwardable_messages_do_not_spam_restored_card(monkeypatch):
+    db.connect("sqlite:///:memory:")
+    try:
+        day = date(2026, 11, 23)
+        with db.session() as s:
+            s.add(Group(id=-100999, code="R5-SRP1", title="R5-SRP1"))
+            s.add(Event(
+                chat=-100999, mid=101, uid=555, kind="photo",
+                at=datetime(2026, 11, 23, 10, 0),
+                data={"text": "Banner Type: Banner\nDealer: SRP1\nOutlet Name: Shop A"},
+            ))
+            s.commit()
+
+        sent_messages = []
+        forward_calls = []
+
+        async def fake_send(m):
+            sent_messages.append(m)
+            return True
+
+        async def fake_forward_fail(client, chat_id, mids, topic_key, alert_key):
+            forward_calls.append(alert_key)
+            return False
+
+        monkeypatch.setattr(hermes_agent, "send_detect_error_message", fake_send)
+        monkeypatch.setattr(hermes_agent, "_forward_missed_central_messages", fake_forward_fail)
+
+        # Run 5 minute audits: must NEVER spam Restored card, and must stop retrying after 3 failed attempts
+        for _ in range(5):
+            asyncio.run(hermes_agent.audit_and_heal_forwarding(target_day=day, emit_incident=True))
+
+        assert len(sent_messages) == 0
+        assert len(forward_calls) == 3
+    finally:
+        db.engine.dispose()
+
+
+

@@ -852,18 +852,24 @@ def _scan_day_banner_and_parasol_candidates(s, target_day: date) -> tuple[list[d
                     bucket["text"] = txt
             elif _banner_type_value(txt):
                 key = f"banner_report:{chat_id}:{int(ev.mid)}"
-                sent = bool(state(s, f"central_alert:{key}", {}).get("sent"))
+                st_val = state(s, f"central_alert:{key}", {})
                 banner_items.append({
                     "chat_id": chat_id, "region": reg, "dealer": dlr,
-                    "mids": [int(ev.mid)], "key": key, "sent": sent,
+                    "mids": [int(ev.mid)], "key": key,
+                    "sent": bool(st_val.get("sent")),
+                    "unforwardable": bool(st_val.get("unforwardable")),
+                    "failed_attempts": int(st_val.get("failed_attempts") or 0),
                 })
         for alb_key, bucket in albums.items():
             if _banner_type_value(bucket["text"]):
                 key = f"banner_report:{chat_id}:{alb_key}"
-                sent = bool(state(s, f"central_alert:{key}", {}).get("sent"))
+                st_val = state(s, f"central_alert:{key}", {})
                 banner_items.append({
                     "chat_id": chat_id, "region": reg, "dealer": dlr,
-                    "mids": sorted(set(bucket["mids"])), "key": key, "sent": sent,
+                    "mids": sorted(set(bucket["mids"])), "key": key,
+                    "sent": bool(st_val.get("sent")),
+                    "unforwardable": bool(st_val.get("unforwardable")),
+                    "failed_attempts": int(st_val.get("failed_attempts") or 0),
                 })
 
         # 2. Qualifying Parasol visits (paired photo + GPS pin + qualifying POSM / 4-SKU form)
@@ -877,11 +883,14 @@ def _scan_day_banner_and_parasol_candidates(s, target_day: date) -> tuple[list[d
             anchor = report["event"]
             identity = (anchor.data or {}).get("album") or anchor.mid
             key = f"parasol:{chat_id}:{identity}"
-            sent = bool(state(s, f"central_alert:{key}", {}).get("sent"))
+            st_val = state(s, f"central_alert:{key}", {})
             mids = sorted({int(e.mid) for e in items} | {int(pin.mid)})
             parasol_items.append({
                 "chat_id": chat_id, "region": reg, "dealer": dlr,
-                "mids": mids, "key": key, "sent": sent,
+                "mids": mids, "key": key,
+                "sent": bool(st_val.get("sent")),
+                "unforwardable": bool(st_val.get("unforwardable")),
+                "failed_attempts": int(st_val.get("failed_attempts") or 0),
             })
 
     return banner_items, parasol_items, groups
@@ -902,10 +911,11 @@ async def audit_and_heal_forwarding(
         with db.session() as s:
             banner_items, parasol_items, _ = _scan_day_banner_and_parasol_candidates(s, day)
 
-        missed_banners = [b for b in banner_items if not b["sent"]]
-        missed_parasols = [p for p in parasol_items if not p["sent"]]
+        missed_banners = [b for b in banner_items if not b["sent"] and not b.get("unforwardable")]
+        missed_parasols = [p for p in parasol_items if not p["sent"] and not p.get("unforwardable")]
         healed_banners = 0
         healed_parasols = 0
+        failed_items: list[dict[str, Any]] = []
 
         if missed_banners or missed_parasols:
             async with httpx.AsyncClient(timeout=20.0) as http_client:
@@ -915,19 +925,40 @@ async def audit_and_heal_forwarding(
                     ):
                         healed_banners += 1
                         item["sent"] = True
+                    else:
+                        failed_items.append(item)
                 for item in missed_parasols:
                     if await _forward_missed_central_messages(
                         http_client, item["chat_id"], item["mids"], "parasol", item["key"]
                     ):
                         healed_parasols += 1
                         item["sent"] = True
+                    else:
+                        failed_items.append(item)
+
+        # Record failed forward attempts and stop retrying permanently deleted/inaccessible messages after 3 tries
+        if failed_items:
+            now_iso = db.now().isoformat()
+            with db.session() as s:
+                for item in failed_items:
+                    st_key = f"central_alert:{item['key']}"
+                    prev = dict(state(s, st_key, {}) or {})
+                    if prev.get("sent"):
+                        continue
+                    attempts = int(prev.get("failed_attempts") or 0) + 1
+                    prev["failed_attempts"] = attempts
+                    prev["last_failed_at"] = now_iso
+                    if attempts >= 3:
+                        prev["unforwardable"] = True
+                    put(s, st_key, prev)
 
         banners_total = len(banner_items)
         banners_forwarded = sum(1 for b in banner_items if b["sent"])
         parasols_total = len(parasol_items)
         parasols_forwarded = sum(1 for p in parasol_items if p["sent"])
 
-        if emit_incident and (missed_banners or missed_parasols):
+        # Only emit a Restored card when at least 1 missed item was actually healed (prevents 0/N alert spam!)
+        if emit_incident and (healed_banners > 0 or healed_parasols > 0):
             duration_sec = round(max(0.1, time.monotonic() - started_mono), 2)
             sym_en = (
                 f"Detected {len(missed_banners)} missed Banner_Report and "
