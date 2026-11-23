@@ -164,3 +164,47 @@ def test_hermes_escalates_risky_error_without_guessing(monkeypatch):
         assert "ត្រូវការការអនុម័តពី Admin" in sent_messages[0]
     finally:
         db.engine.dispose()
+
+
+def test_hermes_trigger_hosting_redeploy_and_anti_loop_cooldown(monkeypatch):
+    db.connect("sqlite:///:memory:")
+    try:
+        monkeypatch.setenv("RENDER_DEPLOY_HOOK_URL", "https://api.render.com/deploy/srv-test?key=abc")
+        called = []
+
+        class FakeResp:
+            is_success = True
+            status_code = 200
+
+        class FakeClient:
+            def __init__(self, *a, **kw):
+                pass
+            async def __aenter__(self):
+                return self
+            async def __aexit__(self, *a):
+                return False
+            async def post(self, url, **kw):
+                called.append(url)
+                return FakeResp()
+
+        sent_messages = []
+
+        async def fake_send(msg):
+            sent_messages.append(msg)
+            return True
+
+        monkeypatch.setattr(hermes_agent.httpx, "AsyncClient", FakeClient)
+        monkeypatch.setattr(hermes_agent, "send_detect_error_message", fake_send)
+
+        r1 = asyncio.run(hermes_agent.trigger_hosting_redeploy(reason="OOM recovery"))
+        assert r1["triggered"] is True
+        assert len(called) == 1
+        assert any("Triggered Hosting Redeploy" in m for m in sent_messages)
+
+        # Second call within 15 minutes must be blocked by anti-loop cooldown
+        r2 = asyncio.run(hermes_agent.trigger_hosting_redeploy(reason="OOM repeat"))
+        assert r2["triggered"] is False
+        assert r2["cooldown_active"] is True
+        assert len(called) == 1
+    finally:
+        db.engine.dispose()

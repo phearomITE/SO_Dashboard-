@@ -5,7 +5,7 @@ services:
     plan: free
     dockerfilePath: ./Dockerfile
     healthCheckPath: /health
-    autoDeploy: false
+    autoDeploy: true
     envVars:
       - key: DATABASE_URL
         sync: false
@@ -52,4 +52,8 @@ services:
       - key: TELETHON_API_HASH
         sync: false
       - key: TELETHON_STRING_SESSION
+        sync: false
+      - key: RENDER_DEPLOY_HOOK_URL
+        sync: false
+      - key: GEMINI_API_KEY
         sync: false

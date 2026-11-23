@@ -41,12 +41,14 @@ log = logging.getLogger(__name__)
 _HERMES_LOCK: asyncio.Lock | None = None
 _RECENT_ALERT_TS: dict[str, float] = {}
 ALERT_COOLDOWN_SECONDS = 180.0
+DEPLOY_COOLDOWN_SECONDS = 900.0
 
 SAFE_FIX_ACTIONS = {
     "retry_forwarding_audit",
     "reset_db_pool",
     "enforce_holiday_pause",
     "refresh_warehouse_safe",
+    "trigger_render_deploy",
     "run_telethon_gap_recovery",
     "clear_stale_locks",
     "log_and_monitor",
@@ -82,6 +84,16 @@ _BUILT_IN_RULES: list[dict[str, Any]] = [
         "next_km": "បើកមុខងារ Auto-skip ថ្ងៃបុណ្យជាតិដោយស្វ័យប្រវត្តិ (ON) ដើម្បីបញ្ឈប់ការផ្ញើសារ Miss Report នៅថ្ងៃឈប់សម្រាក។",
         "res_en": "Enabled Cambodia Public Holiday Auto-Skip (ON); Miss Report alerts paused for holiday while 24/7 tracking & forwarding stay active.",
         "res_km": "បានបើក Auto-skip ថ្ងៃបុណ្យជាតិ (ON) រួចរាល់; ការផ្ញើសារ Miss Report ត្រូវបានផ្អាក តែការតាមដាន 24/7 និង Forward របាយការណ៍នៅដំណើរការធម្មតា។",
+    },
+    {
+        "match": ("out of memory", "memoryerror", "killed", "worker crash", "fatal", "broken pipe"),
+        "fix_action": "trigger_render_deploy",
+        "cause_en": "Critical process/memory failure detected on cloud hosting instance.",
+        "cause_km": "រកឃើញបញ្ហា Memory ឬដំណើរការ Server គាំងធ្ងន់ធ្ងរនៅលើ Render Hosting។",
+        "next_en": "Trigger clean Render hosting redeploy via Deploy Hook (with 15-min anti-loop guard).",
+        "next_km": "ដំណើរការ Redeploy លើ Render Hosting ឡើងវិញដោយស្វ័យប្រវត្តិ (មានការការពារមិនឱ្យ Loop)។",
+        "res_en": "Triggered fresh Render hosting redeploy and notified Detect Error topic.",
+        "res_km": "បានបញ្ជាឱ្យ Render Hosting ធ្វើការ Redeploy ឡើងវិញដោយជោគជ័យ។",
     },
     {
         "match": ("warehouse", "silver_visit", "etl"),
@@ -410,8 +422,80 @@ def format_escalated_card(
     )
 
 
+async def trigger_hosting_redeploy(reason: str = "", *, force: bool = False) -> dict[str, Any]:
+    """Trigger a clean Render hosting redeploy via RENDER_DEPLOY_HOOK_URL with a 15-min anti-loop cooldown."""
+    ensure_hermes_tables()
+    hook_url = os.getenv("RENDER_DEPLOY_HOOK_URL", "").strip()
+    if not hook_url:
+        return {
+            "triggered": False,
+            "configured": False,
+            "reason": "RENDER_DEPLOY_HOOK_URL is not configured in Render Environment Variables.",
+        }
+
+    now_dt = db.now()
+    if not force:
+        with db.session() as s:
+            prev = state(s, "hermes_last_redeploy_v1", {})
+            last_iso = str(prev.get("at") or "").strip()
+            if last_iso:
+                try:
+                    elapsed = (now_dt - datetime.fromisoformat(last_iso)).total_seconds()
+                    if 0 <= elapsed < DEPLOY_COOLDOWN_SECONDS:
+                        wait_left = int(DEPLOY_COOLDOWN_SECONDS - elapsed)
+                        return {
+                            "triggered": False,
+                            "configured": True,
+                            "cooldown_active": True,
+                            "reason": f"Anti-loop cooldown active ({wait_left}s remaining).",
+                        }
+                except ValueError:
+                    pass
+
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            resp = await client.post(hook_url)
+            ok = resp.is_success
+            status_code = resp.status_code
+    except Exception as exc:
+        return {"triggered": False, "configured": True, "reason": f"Deploy hook error: {exc}"}
+
+    if ok:
+        with db.session() as s:
+            put(s, "hermes_last_redeploy_v1", {"at": now_dt.isoformat(), "reason": reason[:200]})
+        await send_detect_error_message(
+            f"🚀 Hermes AI Triggered Hosting Redeploy\n"
+            f"🚀 Hermes AI បានបញ្ជាឱ្យ Deploy Hosting ឡើងវិញ\n\n"
+            f"Time / ម៉ោង: {now_dt:%H:%M ICT}\n"
+            f"Reason / មូលហេតុ: {reason or 'Autonomous self-healing recovery'}\n"
+            f"Status / ស្ថានភាព: HTTP {status_code} (Render Deploy Started)"
+        )
+        return {"triggered": True, "configured": True, "status_code": status_code, "at": now_dt.isoformat()}
+    return {"triggered": False, "configured": True, "status_code": status_code, "reason": f"HTTP {status_code}"}
+
+
 async def _execute_safe_fix(fix_action: str, target_day: date | None = None) -> tuple[bool, str, str]:
     """Execute one whitelisted safe remediation action and verify it."""
+    if fix_action == "trigger_render_deploy":
+        res = await trigger_hosting_redeploy(reason="Hermes critical error auto-recovery", force=False)
+        if res.get("triggered"):
+            return (
+                True,
+                f"Triggered Render hosting redeploy (HTTP {res.get('status_code')}).",
+                f"បានបញ្ជាឱ្យ Render Hosting ធ្វើការ Redeploy ឡើងវិញជោគជ័យ (HTTP {res.get('status_code')})។",
+            )
+        if res.get("cooldown_active"):
+            return (
+                True,
+                f"Redeploy skipped cleanly: {res.get('reason')}",
+                f"រំលងការ Redeploy បណ្តោះអាសន្នដើម្បីការពារ Loop: {res.get('reason')}",
+            )
+        return (
+            False,
+            f"Render deploy hook not triggered: {res.get('reason')}",
+            f"មិនអាចបញ្ជា Redeploy លើ Render បានទេ: {res.get('reason')}",
+        )
+
     if fix_action == "enforce_holiday_pause":
         try:
             from app.bot_control import (
@@ -1128,6 +1212,7 @@ def get_hermes_status(s) -> dict[str, Any]:
     topic_cfg = state(s, "central_topic:detect_error", {})
     return {
         "active": True,
+        "redeploy_hook_configured": bool(os.getenv("RENDER_DEPLOY_HOOK_URL", "").strip()),
         "detect_error_topic_id": int(topic_cfg.get("topic_id") or central_topic_id(s, "detect_error") or 0),
         "today": today.isoformat(),
         "banner_total": today_summary["banner_total"],

@@ -1265,3 +1265,9 @@ async def hermes_send_summary(body: HermesDayBody | None = None, _admin: str = D
     from app.hermes_agent import send_daily_summary_to_detect_error
     day = date.fromisoformat(body.day) if (body and body.day) else None
     return await send_daily_summary_to_detect_error(target_day=day)
+
+
+@router.post("/admin/hermes/redeploy")
+async def hermes_trigger_redeploy(_admin: str = Depends(current_admin)):
+    from app.hermes_agent import trigger_hosting_redeploy
+    return await trigger_hosting_redeploy(reason="Manual admin trigger from Dashboard Setting", force=True)
