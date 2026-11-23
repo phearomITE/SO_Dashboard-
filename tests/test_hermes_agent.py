@@ -252,3 +252,91 @@ def test_hermes_1min_autofix_pipeline_branches(tmp_path, monkeypatch):
     assert len(deploy_calls) == 1
     saved = pipe._load_memory()
     assert saved["playbooks"][res_pass["signature"]]["success_count"] == 1
+
+
+def test_hermes_database_storage_monitor_and_autopurge(monkeypatch):
+    db.connect("sqlite:///:memory:")
+    try:
+        from datetime import timedelta
+        from app.db import ReportImage, WarehouseRun
+
+        now_dt = db.now()
+        with db.session() as s:
+            old_img = ReportImage(
+                filename="old_img.jpg",
+                chat_id=123,
+                message_id=456,
+                content_type="image/jpeg",
+                data=b"old_data_bytes" * 100,
+                size_bytes=1400,
+                created_at=now_dt - timedelta(days=10),
+            )
+            fresh_img = ReportImage(
+                filename="fresh_img.jpg",
+                chat_id=123,
+                message_id=457,
+                content_type="image/jpeg",
+                data=b"fresh_data_bytes" * 100,
+                size_bytes=1600,
+                created_at=now_dt - timedelta(days=2),
+            )
+            old_run = WarehouseRun(
+                started_at=now_dt - timedelta(days=20),
+                status="succeeded",
+                inserted=10,
+                updated=5,
+            )
+            fresh_run = WarehouseRun(
+                started_at=now_dt - timedelta(days=2),
+                status="succeeded",
+                inserted=10,
+                updated=5,
+            )
+            s.add_all([old_img, fresh_img, old_run, fresh_run])
+            s.commit()
+
+            stats = hermes_agent.get_database_storage_stats(s)
+            assert stats["quota_mb"] == 500.0
+            assert "total_mb" in stats
+            assert "used_pct" in stats
+
+            purged = hermes_agent.auto_purge_old_database_data(s, keep_image_days=7, keep_etl_days=14)
+            assert purged["report_images"] == 1
+            assert purged["etl_runs"] == 1
+
+            rem_imgs = s.query(ReportImage).all()
+            assert len(rem_imgs) == 1
+            assert rem_imgs[0].filename == "fresh_img.jpg"
+
+            rem_runs = s.query(WarehouseRun).all()
+            assert len(rem_runs) == 1
+
+        sent_messages = []
+
+        async def fake_send(m):
+            sent_messages.append(m)
+            return True
+
+        monkeypatch.setattr(hermes_agent, "send_detect_error_message", fake_send)
+        hermes_agent._RECENT_ALERT_TS.clear()
+
+        fake_storage = {
+            "total_bytes": 475 * 1024 * 1024,
+            "total_mb": 475.0,
+            "quota_bytes": 500 * 1024 * 1024,
+            "quota_mb": 500.0,
+            "used_pct": 95.0,
+            "is_warning": True,
+            "is_critical": True,
+            "largest_tables": [{"table_name": "so_report_images_v1", "bytes": 450 * 1024 * 1024, "mb": 450.0}],
+        }
+        monkeypatch.setattr(hermes_agent, "get_database_storage_stats", lambda s: fake_storage)
+
+        guard_res = asyncio.run(hermes_agent.auto_guard_database_quota(notify_telegram=True))
+        assert guard_res["action"] == "purged"
+        assert guard_res["incident"]["status"] == "recovered"
+        assert guard_res["incident"]["fix_action"] == "purge_database_blobs"
+        assert any("🟢 Hermes AI Restored — database_storage" in m for m in sent_messages)
+    finally:
+        db.engine.dispose()
+

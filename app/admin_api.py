@@ -1271,3 +1271,38 @@ async def hermes_send_summary(body: HermesDayBody | None = None, _admin: str = D
 async def hermes_trigger_redeploy(_admin: str = Depends(current_admin)):
     from app.hermes_agent import trigger_hosting_redeploy
     return await trigger_hosting_redeploy(reason="Manual admin trigger from Dashboard Setting", force=True)
+
+
+class HermesPurgeBody(BaseModel):
+    keep_image_days: int = Field(default=7, ge=1, le=365)
+    keep_etl_days: int = Field(default=14, ge=1, le=365)
+    keep_audit_count: int = Field(default=1000, ge=100, le=50000)
+
+
+@router.get("/admin/hermes/storage")
+def hermes_storage_stats(_admin: str = Depends(current_admin)):
+    from app.hermes_agent import get_database_storage_stats
+    with db.Session() as session:
+        return get_database_storage_stats(session)
+
+
+@router.post("/admin/hermes/purge")
+def hermes_purge_storage(body: HermesPurgeBody | None = None, _admin: str = Depends(current_admin)):
+    from app.hermes_agent import auto_purge_old_database_data, get_database_storage_stats
+    req = body or HermesPurgeBody()
+    with db.Session() as session:
+        before = get_database_storage_stats(session)
+        purged = auto_purge_old_database_data(
+            session,
+            keep_image_days=req.keep_image_days,
+            keep_etl_days=req.keep_etl_days,
+            keep_audit_count=req.keep_audit_count,
+        )
+        after = get_database_storage_stats(session)
+    return {
+        "ok": True,
+        "purged": purged,
+        "before": before,
+        "after": after,
+        "freed_mb": max(0.0, round(before["total_mb"] - after["total_mb"], 2)),
+    }

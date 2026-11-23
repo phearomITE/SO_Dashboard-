@@ -49,6 +49,7 @@ SAFE_FIX_ACTIONS = {
     "enforce_holiday_pause",
     "refresh_warehouse_safe",
     "trigger_render_deploy",
+    "purge_database_blobs",
     "run_telethon_gap_recovery",
     "clear_stale_locks",
     "log_and_monitor",
@@ -75,6 +76,16 @@ SAFE_FALLBACK_LADDER = ("reset_db_pool", "retry_forwarding_audit")
 
 # Built-in bilingual (EN + KM) diagnosis rules for fast deterministic self-healing
 _BUILT_IN_RULES: list[dict[str, Any]] = [
+    {
+        "match": ("database_storage", "database size", "disk quota", "storage full", "database full", "database_quota", "purge_database"),
+        "fix_action": "purge_database_blobs",
+        "cause_en": "Supabase PostgreSQL database size approached or exceeded the 500 MB storage quota limit.",
+        "cause_km": "ទំហំផ្ទុកទិន្នន័យ Database Supabase ជិតពេញ ឬលើសដែនកំណត់ 500 MB។",
+        "next_en": "Safely purge binary report images older than 7 days, old ETL runs, and prune audit logs.",
+        "next_km": "សម្អាតរូបភាពរបាយការណ៍ចាស់ៗ (>7 ថ្ងៃ), ប្រវត្តិ ETL ចាស់ៗ និងសម្រួលកំណត់ត្រា Audit ដោយសុវត្ថិភាព។",
+        "res_en": "Safely purged old binary images & historical logs; database storage reduced below safe threshold.",
+        "res_km": "បានសម្អាតរូបភាពចាស់ៗ និងកំណត់ត្រាចាស់ៗដោយសុវត្ថិភាព; ទំហំផ្ទុក Database ថយចុះក្រោមដែនកំណត់សុវត្ថិភាព។",
+    },
     {
         "match": ("holiday", "khmer_holidays_pause", "auto-skip"),
         "fix_action": "enforce_holiday_pause",
@@ -183,6 +194,8 @@ def compute_signature(component: str, error_type: str, message: str) -> str:
 
 
 def _is_risky_error(component: str, error_type: str, message: str) -> bool:
+    if component == "database_storage":
+        return False
     haystack = f"{component} {error_type} {message}".lower()
     return any(tok in haystack for tok in RISKY_ESCALATION_KEYWORDS)
 
@@ -563,6 +576,21 @@ async def _execute_safe_fix(fix_action: str, target_day: date | None = None) -> 
             f"ផ្ទៀងផ្ទាត់រួចរាល់: Banner_Report {res['banners_forwarded']}/{res['banners_total']} និង "
             f"Parasol {res['parasols_forwarded']}/{res['parasols_total']} បានបញ្ជូនគ្រប់ 100% (ជួសជុលថ្មី {res['healed_banners']} Banner, {res['healed_parasols']} Parasol)។",
         )
+
+    if fix_action == "purge_database_blobs":
+        try:
+            with db.session() as s:
+                before = get_database_storage_stats(s)
+                purged = auto_purge_old_database_data(s)
+                after = get_database_storage_stats(s)
+            diff_mb = max(0.0, round(before["total_mb"] - after["total_mb"], 2))
+            return (
+                True,
+                f"Purged {purged.get('report_images', 0)} old images (>7d), {purged.get('etl_runs', 0)} old ETL runs; freed ~{diff_mb} MB (now {after['total_mb']} MB / 500 MB, {after['used_pct']}%).",
+                f"បានសម្អាតរូបភាពចាស់ៗ {purged.get('report_images', 0)} សន្លឹក (>7 ថ្ងៃ), កំណត់ត្រា ETL {purged.get('etl_runs', 0)}; ចំណេញទំហំ ~{diff_mb} MB (នៅសល់ {after['total_mb']} MB / 500 MB, {after['used_pct']}%)។",
+            )
+        except Exception as exc:
+            return False, f"Database purge failed: {exc}", f"ការសម្អាត Database បរាជ័យ: {exc}"
 
     if fix_action == "run_telethon_gap_recovery":
         try:
@@ -1021,8 +1049,181 @@ async def auto_guard_holiday_pause(target_day: date | None = None, *, notify_tel
     return {"holiday": holiday_name or "", "healed": False}
 
 
+def get_database_storage_stats(s) -> dict[str, Any]:
+    """Return database size in bytes, MB, percentage of 500 MB Supabase quota, and largest tables."""
+    total_bytes = 0
+    quota_bytes = 500 * 1024 * 1024  # 500 MB Supabase free tier
+    tables: list[dict[str, Any]] = []
+    engine = db.engine
+    dialect_name = engine.dialect.name if engine else ""
+
+    if dialect_name == "postgresql":
+        try:
+            total_bytes = int(s.execute(text("SELECT pg_database_size(current_database())")).scalar() or 0)
+            rows = s.execute(text("""
+                SELECT
+                    relname AS table_name,
+                    pg_total_relation_size(relid) AS total_bytes
+                FROM pg_catalog.pg_statio_user_tables
+                ORDER BY pg_total_relation_size(relid) DESC
+                LIMIT 10
+            """)).mappings().all()
+            for r in rows:
+                t_bytes = int(r["total_bytes"] or 0)
+                tables.append({
+                    "table_name": str(r["table_name"]),
+                    "bytes": t_bytes,
+                    "mb": round(t_bytes / (1024 * 1024), 2),
+                })
+        except Exception as exc:
+            log.warning("Postgres storage stats query failed: %s", exc)
+    elif dialect_name == "sqlite":
+        try:
+            page_count = int(s.execute(text("PRAGMA page_count")).scalar() or 0)
+            page_size = int(s.execute(text("PRAGMA page_size")).scalar() or 4096)
+            total_bytes = page_count * page_size
+            for tbl in ("so_report_images_v1", "so_events_v1", "etl_run_v1", "dq_issue_v1", "dashboard_audit_v1"):
+                try:
+                    cnt = int(s.execute(text(f"SELECT count(*) FROM {tbl}")).scalar() or 0)
+                    tables.append({"table_name": tbl, "bytes": cnt * 1024, "mb": round((cnt * 1024) / (1024 * 1024), 2)})
+                except Exception:
+                    pass
+        except Exception as exc:
+            log.warning("SQLite storage stats query failed: %s", exc)
+
+    total_mb = round(total_bytes / (1024 * 1024), 2)
+    quota_mb = round(quota_bytes / (1024 * 1024), 2)
+    pct = round((total_bytes / quota_bytes) * 100, 1) if quota_bytes > 0 else 0.0
+
+    return {
+        "total_bytes": total_bytes,
+        "total_mb": total_mb,
+        "quota_bytes": quota_bytes,
+        "quota_mb": quota_mb,
+        "used_pct": pct,
+        "is_warning": total_bytes >= 450 * 1024 * 1024,  # 450 MB / 90%
+        "is_critical": total_bytes >= 475 * 1024 * 1024,  # 475 MB / 95%
+        "largest_tables": tables,
+    }
+
+
+def auto_purge_old_database_data(
+    s,
+    *,
+    keep_image_days: int = 7,
+    keep_etl_days: int = 14,
+    keep_dq_days: int = 30,
+    keep_audit_count: int = 1000,
+) -> dict[str, Any]:
+    """Safely purge bulky old binary blobs and stale logs to protect Supabase 500 MB quota.
+
+    - ReportImage (>7 days): Binary images consume ~90% of Supabase disk quota. Keeps 7 days for live dashboard inspection.
+    - WarehouseRun (>14 days): Old sync execution logs.
+    - QualityIssue (>30 days): Old data quality flags.
+    - Reconciliation (>30 days): Old reconciliation audit records.
+    - DashboardAudit: Keeps latest 1,000 records.
+    Core tables (Roster, Groups, Controllers, SilverVisit, Plans, Leaves) are NEVER touched.
+    """
+    now_dt = db.now()
+    purged: dict[str, int] = {
+        "report_images": 0,
+        "etl_runs": 0,
+        "quality_issues": 0,
+        "reconciliations": 0,
+        "audit_logs": 0,
+    }
+
+    # 1. Purge bulky ReportImage (> 7 days)
+    img_cutoff = now_dt - timedelta(days=max(1, keep_image_days))
+    try:
+        del_imgs = s.query(db.ReportImage).filter(db.ReportImage.created_at < img_cutoff).delete(synchronize_session=False)
+        purged["report_images"] = int(del_imgs or 0)
+    except Exception as exc:
+        log.warning("Purge ReportImage failed: %s", exc)
+
+    # 2. Purge old WarehouseRun (> 14 days)
+    etl_cutoff = now_dt - timedelta(days=max(1, keep_etl_days))
+    try:
+        del_etl = s.query(db.WarehouseRun).filter(db.WarehouseRun.started_at < etl_cutoff).delete(synchronize_session=False)
+        purged["etl_runs"] = int(del_etl or 0)
+    except Exception as exc:
+        log.warning("Purge WarehouseRun failed: %s", exc)
+
+    # 3. Purge old QualityIssue (> 30 days)
+    dq_cutoff = now_dt - timedelta(days=max(1, keep_dq_days))
+    try:
+        del_dq = s.query(db.QualityIssue).filter(db.QualityIssue.detected_at < dq_cutoff).delete(synchronize_session=False)
+        purged["quality_issues"] = int(del_dq or 0)
+    except Exception as exc:
+        log.warning("Purge QualityIssue failed: %s", exc)
+
+    # 4. Purge old Reconciliation (> 30 days)
+    try:
+        del_rec = s.query(db.Reconciliation).filter(db.Reconciliation.checked_at < dq_cutoff).delete(synchronize_session=False)
+        purged["reconciliations"] = int(del_rec or 0)
+    except Exception as exc:
+        log.warning("Purge Reconciliation failed: %s", exc)
+
+    # 5. Prune dashboard_audit_v1 to latest 1,000 entries
+    try:
+        max_id = s.execute(text("SELECT MAX(id) FROM dashboard_audit_v1")).scalar()
+        if max_id and int(max_id) > keep_audit_count:
+            cutoff_id = int(max_id) - keep_audit_count
+            res = s.execute(text("DELETE FROM dashboard_audit_v1 WHERE id < :cutoff_id"), {"cutoff_id": cutoff_id})
+            purged["audit_logs"] = int(res.rowcount if hasattr(res, "rowcount") and res.rowcount is not None else 0)
+    except Exception as exc:
+        log.debug("Prune dashboard_audit_v1 skipped: %s", exc)
+
+    s.commit()
+    return purged
+
+
+async def auto_guard_database_quota(target_day: date | None = None, *, notify_telegram: bool = True) -> dict[str, Any]:
+    """Every-1-minute guard: checks database storage quota against Supabase 500 MB limit.
+    If storage >= 450 MB (90%), auto-purges old blobs and triggers Hermes incident with before/after stats.
+    """
+    ensure_hermes_tables()
+    with db.session() as s:
+        before_stats = get_database_storage_stats(s)
+
+    used_mb = before_stats["total_mb"]
+    used_pct = before_stats["used_pct"]
+    is_warn = before_stats["is_warning"]
+
+    if not is_warn:
+        return {"action": "none", "stats": before_stats, "purged": {}}
+
+    # Perform safe auto-purge
+    with db.session() as s:
+        purged = auto_purge_old_database_data(s)
+        after_stats = get_database_storage_stats(s)
+
+    inc_msg = (
+        f"Database storage reached {used_mb:.1f} MB / 500 MB ({used_pct:.1f}%). "
+        f"Auto-purged: {purged.get('report_images', 0)} images, {purged.get('etl_runs', 0)} ETL runs, "
+        f"{purged.get('audit_logs', 0)} audit logs. Storage after: {after_stats['total_mb']:.1f} MB ({after_stats['used_pct']:.1f}%)."
+    )
+    inc_res = await handle_incident(
+        "database_storage",
+        "DatabaseQuotaWarning",
+        inc_msg,
+        severity="warning",
+        symptoms_en=f"Database storage at {used_mb:.1f} MB / 500 MB ({used_pct:.1f}% quota used).",
+        symptoms_km=f"ទំហំផ្ទុក Database Supabase ឡើងដល់ {used_mb:.1f} MB / 500 MB ({used_pct:.1f}%)។",
+        notify_telegram=notify_telegram,
+        target_day=target_day,
+    )
+    return {
+        "action": "purged",
+        "before": before_stats,
+        "after": after_stats,
+        "purged": purged,
+        "incident": inc_res,
+    }
+
+
 async def autonomous_minute_audit(target_day: date | None = None, *, notify_if_clean: bool = False) -> dict[str, Any]:
-    """Every-1-minute autonomous AIOps check: DB health + Holiday Guard + 100% Banner/Parasol forwarding."""
+    """Every-1-minute autonomous AIOps check: DB health + Holiday Guard + Quota Monitor + 100% Banner/Parasol forwarding."""
     ensure_hermes_tables()
     day = target_day or db.now().date()
 
@@ -1038,13 +1239,17 @@ async def autonomous_minute_audit(target_day: date | None = None, *, notify_if_c
     # 2. Holiday Auto-Skip guard (prevents Miss Report alerts on Cambodia Public Holidays)
     holiday_res = await auto_guard_holiday_pause(target_day=day, notify_telegram=True)
 
-    # 3. 100% zero-miss Banner_Report & Parasol forwarding audit & auto-heal
+    # 3. Database Storage & Disk Quota Guard (Supabase 500 MB quota protection)
+    quota_res = await auto_guard_database_quota(target_day=day, notify_telegram=True)
+
+    # 4. 100% zero-miss Banner_Report & Parasol forwarding audit & auto-heal
     fwd_res = await audit_and_heal_forwarding(target_day=day, notify_if_clean=notify_if_clean, emit_incident=True)
 
     return {
         "date": day.isoformat(),
         "db_ok": db_ok,
         "holiday_guard": holiday_res,
+        "storage_guard": quota_res,
         **fwd_res,
     }
 
@@ -1222,6 +1427,7 @@ def get_hermes_status(s) -> dict[str, Any]:
         "incidents_today": today_summary["incidents_today"],
         "auto_fixed_today": today_summary["auto_fixed_today"],
         "learned_playbooks_count": len(playbooks),
+        "storage": get_database_storage_stats(s),
         "playbooks": playbooks,
         "recent_incidents": recent_incidents,
     }

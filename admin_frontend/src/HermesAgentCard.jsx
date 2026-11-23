@@ -68,6 +68,30 @@ export default function HermesAgentCard({ api }) {
     }
   }
 
+  async function purgeOldData() {
+    if (busy) return;
+    setBusy("purge");
+    setErr("");
+    setNotice("");
+    try {
+      const res = await api("/api/v1/admin/hermes/purge", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ keep_image_days: 7, keep_etl_days: 14 }),
+      });
+      setNotice(
+        `Database Storage Purged: Freed ~${res.freed_mb} MB! ` +
+        `(Images purged: ${res.purged?.report_images || 0}, ETL runs: ${res.purged?.etl_runs || 0}, Audit logs: ${res.purged?.audit_logs || 0}). ` +
+        `Current size: ${res.after?.total_mb || 0} MB / 500 MB (${res.after?.used_pct || 0}%).`
+      );
+      await load();
+    } catch (e) {
+      setErr(e.message || "Purge failed.");
+    } finally {
+      setBusy("");
+    }
+  }
+
   const incidents = st?.recent_incidents || [];
 
   return (
@@ -123,6 +147,14 @@ export default function HermesAgentCard({ api }) {
               {st.learned_playbooks_count}
             </div>
           </div>
+          <div style={{ padding: "10px 12px", borderRadius: 10, background: st?.storage?.is_critical ? "#fef2f2" : st?.storage?.is_warning ? "#fffbeb" : "#f8fafc", border: `1px solid ${st?.storage?.is_critical ? "#fca5a5" : st?.storage?.is_warning ? "#fcd34d" : "#e2e8f0"}` }}>
+            <div style={{ fontSize: 11, fontWeight: 700, color: st?.storage?.is_critical ? "#b91c1c" : st?.storage?.is_warning ? "#b45309" : "#64748b", textTransform: "uppercase" }}>
+              DB Storage ({st?.storage?.used_pct ?? 0}%)
+            </div>
+            <div style={{ fontSize: 18, fontWeight: 800, color: st?.storage?.is_critical ? "#b91c1c" : st?.storage?.is_warning ? "#b45309" : "#0f172a", marginTop: 2 }}>
+              {st?.storage?.total_mb ?? 0} / 500 MB
+            </div>
+          </div>
         </div>
       )}
 
@@ -132,6 +164,9 @@ export default function HermesAgentCard({ api }) {
         </button>
         <button type="button" className="secondary compact" disabled={Boolean(busy)} onClick={sendSummary}>
           {busy === "summary" ? "Sending…" : "Send Daily Summary → Detect Error"}
+        </button>
+        <button type="button" className="secondary compact" disabled={Boolean(busy)} onClick={purgeOldData}>
+          {busy === "purge" ? "Purging Blobs…" : "Purge Safe Old Blobs (>7d)"}
         </button>
         <span style={{ fontSize: 12, color: "#64748b", marginLeft: "auto" }}>
           Register topic in Group_SO_Controll: <code>/register_alert_topic | Detect Error</code>
