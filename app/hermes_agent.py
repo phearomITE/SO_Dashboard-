@@ -63,6 +63,16 @@ _BUILT_IN_RULES: list[dict[str, Any]] = [
         "res_km": "បាន Forward របាយការណ៍ Banner_Report / Parasol ដែលបាត់ទាំងអស់ទៅ Topic ក្នុង Group_SO_Controll រួចរាល់។",
     },
     {
+        "match": ("uniqueviolation", "integrityerror", "duplicate key"),
+        "fix_action": "retry_forwarding_audit",
+        "cause_en": "Concurrent message race tried to insert a duplicate group/event row (already exists in PostgreSQL).",
+        "cause_km": "មានសារចូលដំណាលគ្នាធ្វើឱ្យប្រព័ន្ធព្យាយាមបញ្ចូលទិន្នន័យក្រុម/សារស្ទួនក្នុង Database (ទិន្នន័យមានរួចហើយ)។",
+        "next_en": "Rollback duplicate transaction safely, reuse existing DB row, and verify Banner/Parasol delivery.",
+        "next_km": "បោះបង់ការបញ្ចូលស្ទួនដោយសុវត្ថិភាព ប្រើទិន្នន័យដែលមានស្រាប់ក្នុង Database និងផ្ទៀងផ្ទាត់ការបញ្ជូនរបាយការណ៍។",
+        "res_en": "Duplicate insert race safely ignored; existing record confirmed active and forwarding verified 100%.",
+        "res_km": "បានរំលងការបញ្ចូលស្ទួនដោយសុវត្ថិភាព ទិន្នន័យមានស្រាប់ដំណើរការធម្មតា និងផ្ទៀងផ្ទាត់ការបញ្ជូនគ្រប់ 100%។",
+    },
+    {
         "match": ("timeout", "operationalerror", "connection", "pool", "supabase", "postgres"),
         "fix_action": "reset_db_pool",
         "cause_en": "PostgreSQL / Supabase connection pool timed out or dropped.",
