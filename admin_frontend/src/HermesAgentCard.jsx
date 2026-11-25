@@ -74,15 +74,16 @@ export default function HermesAgentCard({ api }) {
     setErr("");
     setNotice("");
     try {
-      const res = await api("/api/v1/admin/hermes/purge", {
+      const res = await api("/api/v1/admin/hermes/clean-all", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ keep_image_days: 2, keep_etl_days: 14 }),
+        body: JSON.stringify({ keep_image_days: 1, keep_etl_days: 14 }),
       });
       setNotice(
-        `Database Storage Purged + VACUUM: Freed ~${res.freed_mb} MB! ` +
-        `(Images purged: ${res.purged?.report_images || 0}, ETL runs: ${res.purged?.etl_runs || 0}, Audit logs: ${res.purged?.audit_logs || 0}). ` +
-        `Current size: ${res.after?.total_mb || 0} MB / 500 MB (${res.after?.used_pct || 0}%).`
+        `DB & RAM Cleaned! Freed ~${res.freed_db_mb} MB DB ` +
+        `(Images purged: ${res.purged?.report_images || 0}, Compressed: ${res.purged?.compressed_images || 0}, DQ cleaned: ${res.purged?.quality_issues || 0}) ` +
+        `& RAM ${res.ram?.before_ram_mb || 0} → ${res.ram?.after_ram_mb || 0} MB. ` +
+        `DB now: ${res.after_db?.total_mb || 0} MB / 500 MB (${res.after_db?.used_pct || 0}%).`
       );
       await load();
     } catch (e) {
@@ -126,7 +127,7 @@ export default function HermesAgentCard({ api }) {
         <div>
           <h3>Hermes AI Self-Healing &amp; Second-Brain Memory</h3>
           <p>
-            Auto-detects &amp; self-heals errors, runs 1-min autonomous audits (Banner/Parasol 100% delivery, DB health &amp; Holiday Auto-Skip guard), remembers verified fixes in PostgreSQL, and sends Bilingual Khmer + English alerts &amp; 23:15 ICT Region/Dealer summaries to <b>Detect Error</b> topic.
+            Auto-detects &amp; self-heals errors using <b>Semantic Vector Memory (≥80%)</b> &amp; <b>Multi-Step Sub-Task Planner (3/3 Proof)</b>, runs 1-min autonomous audits (Banner/Parasol 100% delivery, DB photo compression/VACUUM, Linux RAM relief &amp; Holiday Auto-Skip guard), and sends Bilingual Khmer + English alerts to <b>Detect Error</b> topic.
           </p>
         </div>
         <span className="sa-status-pill active">
@@ -200,7 +201,7 @@ export default function HermesAgentCard({ api }) {
           {busy === "summary" ? "Sending…" : "Send Daily Summary → Detect Error"}
         </button>
         <button type="button" className="secondary compact" disabled={Boolean(busy)} onClick={purgeOldData}>
-          {busy === "purge" ? "Purging + VACUUM…" : "Purge Old Blobs (>2d) + VACUUM"}
+          {busy === "purge" ? "Cleaning DB + RAM…" : "Clean DB + Compress Photos + Free RAM"}
         </button>
         {(st?.storage?.unused_tables?.length || 0) > 0 && (
           <button type="button" className="secondary compact" disabled={Boolean(busy)} onClick={dropUnusedTables} style={{ color: "#b91c1c", borderColor: "#fca5a5" }}>

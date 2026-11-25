@@ -104,7 +104,7 @@ def schedule_warehouse_refresh(application,trigger):
     create_task=getattr(application,'create_task',None)
     if WAREHOUSE_ENABLED and callable(create_task):
         create_task(auto_refresh_warehouse(application,trigger))
-ALL_COMMANDS={x:x for x in ['start','myid','chatid','export','export_so_list','remove','restore','al','al_summary','al_morning','al_afternoon','add','change','change_dealer_from','pin','status','alert_now','reset_today','register_topic','register_alert_topic','alert_topics','setup_group','sync_so_list','update_list_so','update_plan','update_location','update_location_master','update_dealer_master','warehouse_refresh','warehouse_status','summary_by_so','export_raw_data','currect_plan','set_dealer_location','dealer_location','add_dealer_location','update_dealer_location','change_alert_interval','change_alert_interval_minutes_15','change_alert_interval_minutes_20','change_alert_interval_minutes_30','alert_interval','questions','stop_bot','start_bot','bot_status','break_bot_1h','break_bot_2h','group_not_morning','group_not_morning_talk','stop_ask','start_ask','ask_status','hermes_summary','hermes_status','db_size','db_purge','db_drop_unused','server_status']}
+ALL_COMMANDS={x:x for x in ['start','myid','chatid','export','export_so_list','remove','restore','al','al_summary','al_morning','al_afternoon','add','change','change_dealer_from','pin','status','alert_now','reset_today','register_topic','register_alert_topic','alert_topics','setup_group','sync_so_list','update_list_so','update_plan','update_location','update_location_master','update_dealer_master','warehouse_refresh','warehouse_status','summary_by_so','export_raw_data','currect_plan','set_dealer_location','dealer_location','add_dealer_location','update_dealer_location','change_alert_interval','change_alert_interval_minutes_15','change_alert_interval_minutes_20','change_alert_interval_minutes_30','alert_interval','questions','stop_bot','start_bot','bot_status','break_bot_1h','break_bot_2h','group_not_morning','group_not_morning_talk','stop_ask','start_ask','ask_status','hermes_summary','hermes_status','db_size','db_purge','db_drop_unused','server_status','clean_all','clean_ram']}
 HELP='''SO Alert Bot
 /myid • /chatid • /status • /pin
 /setup_group | R1-CA2 | TEST_USER_ID1,TEST_USER_ID2
@@ -177,6 +177,8 @@ Compact form: /change_dealer_from_TELEGRAM_ID | Real Name | R1 | CA2 | _to_deale
 /hermes_summary [YYYY-MM-DD] (send bilingual summary to Detect Error)
 /db_size (show Supabase storage, CPU, RAM, Disk, top tables & unused tables)
 /server_status (show live server CPU, RAM, Disk, Network & DB stats)
+/clean_all [days] (one-shot clean DB blobs + compress photos + VACUUM + release RAM)
+/clean_ram (release unused Python & Linux glibc server RAM immediately)
 /db_purge [days] (safely purge old images & VACUUM FULL to free Supabase MB)
 /db_drop_unused (safely remove unused database tables not used by dashboard)
 Global admins manage setup, controller access, plan, roster, and resets.
@@ -479,7 +481,7 @@ async def command(update,context):
                 value=state(s,f'central_topic:{category}',{})
                 lines.append(f'{label}: {value.get("topic_id","Not registered")}')
             await msg.reply_text('\n'.join(lines));return
-        if cmd in ('hermes_summary','hermes_status','db_size','db_purge','db_drop_unused','server_status'):
+        if cmd in ('hermes_summary','hermes_status','db_size','db_purge','db_drop_unused','server_status','clean_all','clean_ram'):
             admin(uid)
             from app.hermes_agent import (
                 auto_purge_old_database_data,
@@ -487,8 +489,18 @@ async def command(update,context):
                 get_database_storage_stats,
                 get_hermes_status,
                 get_system_resource_stats,
+                release_server_ram,
                 send_daily_summary_to_detect_error,
             )
+            if cmd=='clean_ram':
+                ram_r=release_server_ram()
+                await msg.reply_text(
+                    '🧹 <b>Server RAM Cleaned / សម្អាត RAM រួចរាល់</b>\n\n'
+                    f'RAM Before: <b>{ram_r["before_ram_mb"]} MB ({ram_r["before_ram_pct"]}%)</b>\n'
+                    f'RAM After: <b>{ram_r["after_ram_mb"]} MB ({ram_r["after_ram_pct"]}%)</b>\n'
+                    f'GC Objects Freed: <b>{ram_r["collected_objects"]}</b> · malloc_trim: <b>{ram_r["malloc_trimmed"]}</b>',
+                    parse_mode='HTML',
+                );return
             if cmd in ('db_size','server_status'):
                 import html as _html
                 st_db=get_database_storage_stats(s)
@@ -544,20 +556,25 @@ async def command(update,context):
                     f'Active Tables Remaining: <b>{res_drop["remaining_tables_count"]}</b>',
                     parse_mode='HTML',
                 );return
-            if cmd=='db_purge':
-                keep_days=int(args[0]) if (args and str(args[0]).isdigit() and 1<=int(args[0])<=30) else 2
+            if cmd in ('db_purge','clean_all'):
+                keep_days=int(args[0]) if (args and str(args[0]).isdigit() and 0<=int(args[0])<=30) else 1
                 before=get_database_storage_stats(s)
-                purged=auto_purge_old_database_data(s,keep_image_days=keep_days,keep_etl_days=14,keep_dq_days=30,keep_audit_count=1000,vacuum=True)
+                purged=auto_purge_old_database_data(
+                    s,keep_image_days=keep_days,keep_etl_days=14,keep_dq_days=3,
+                    keep_audit_count=1000,compress_oversize=True,vacuum=True,
+                )
                 after=get_database_storage_stats(s)
+                ram_r=release_server_ram()
                 freed=max(0.0,round(before['total_mb']-after['total_mb'],2))
                 await msg.reply_text(
-                    '🧹 Database Safe Purge + VACUUM Completed / សម្អាត Database រួចរាល់\n\n'
-                    f'Before: {before["total_mb"]} MB ({before["used_pct"]}%)\n'
-                    f'After: {after["total_mb"]} MB ({after["used_pct"]}%)\n'
-                    f'Freed: ~{freed} MB\n\n'
-                    f'• Report Images (>{keep_days}d): {purged.get("report_images",0)}\n'
+                    '🧹 Database + RAM Clean & VACUUM Completed / សម្អាត Database & RAM រួចរាល់\n\n'
+                    f'DB Before: {before["total_mb"]} MB ({before["used_pct"]}%)\n'
+                    f'DB After: {after["total_mb"]} MB ({after["used_pct"]}%) — Freed ~{freed} MB\n'
+                    f'RAM: {ram_r["before_ram_mb"]} MB → {ram_r["after_ram_mb"]} MB ({ram_r["after_ram_pct"]}%)\n\n'
+                    f'• Report Images Purged (>{keep_days}d): {purged.get("report_images",0)}\n'
+                    f'• Photos Compressed In-Place: {purged.get("compressed_images",0)} (~{round(purged.get("compressed_saved_kb",0)/1024,2)} MB saved)\n'
+                    f'• Quality Issues Cleaned (>3d): {purged.get("quality_issues",0)}\n'
                     f'• ETL Runs (>14d): {purged.get("etl_runs",0)}\n'
-                    f'• Quality Issues (>30d): {purged.get("quality_issues",0)}\n'
                     f'• Reconciliations (>30d): {purged.get("reconciliations",0)}\n'
                     f'• Audit Logs (kept latest 1,000): {purged.get("audit_logs",0)}'
                 );return

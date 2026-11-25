@@ -434,4 +434,83 @@ def test_hermes_unforwardable_messages_do_not_spam_restored_card(monkeypatch):
         db.engine.dispose()
 
 
+def test_hermes_semantic_memory_matches_reworded_incident(monkeypatch):
+    db.connect("sqlite:///:memory:")
+    try:
+        sent_messages = []
+
+        async def fake_send(m):
+            sent_messages.append(m)
+            return True
+
+        monkeypatch.setattr(hermes_agent, "send_detect_error_message", fake_send)
+        hermes_agent._RECENT_ALERT_TS.clear()
+
+        # 1st incident: learns playbook
+        first = asyncio.run(
+            hermes_agent.handle_incident(
+                "database",
+                "OperationalError",
+                "PostgreSQL connection pool timed out connecting to Supabase server",
+            )
+        )
+        assert first["status"] == "recovered"
+        assert first["used_learned_playbook"] is False
+
+        # 2nd incident: DIFFERENT signature (different wording), but >= 80% semantically similar!
+        hermes_agent._RECENT_ALERT_TS.clear()
+        second = asyncio.run(
+            hermes_agent.handle_incident(
+                "database",
+                "OperationalError",
+                "PostgreSQL connection pool timed out connecting to Supabase host 5432",
+            )
+        )
+        assert first["signature"] != second["signature"]
+        assert second["status"] == "recovered"
+        assert second["used_learned_playbook"] is True
+        assert second["match_type"] == "semantic_vector"
+        assert second["similarity"] >= 0.80
+    finally:
+        db.engine.dispose()
+
+
+def test_hermes_multistep_subtask_planner_and_clean_all(monkeypatch):
+    db.connect("sqlite:///:memory:")
+    try:
+        executed_actions = []
+        orig_exec = hermes_agent._execute_safe_fix
+
+        async def spy_exec(fix_action, target_day=None):
+            executed_actions.append(fix_action)
+            if fix_action == "refresh_warehouse_safe":
+                return True, "Warehouse OK", "Warehouse OK"
+            return await orig_exec(fix_action, target_day=target_day)
+
+        monkeypatch.setattr(hermes_agent, "_execute_safe_fix", spy_exec)
+        monkeypatch.setattr(hermes_agent, "send_detect_error_message", AsyncMock(return_value=True))
+        hermes_agent._RECENT_ALERT_TS.clear()
+
+        res = asyncio.run(
+            hermes_agent.handle_incident(
+                "system_health",
+                "HealthDegraded",
+                "System health degraded: DB pool & warehouse & forwarding check required",
+            )
+        )
+        assert res["status"] == "recovered"
+        assert res["plan_steps"] == ["reset_db_pool", "refresh_warehouse_safe", "retry_forwarding_audit"]
+        assert executed_actions[:3] == ["reset_db_pool", "refresh_warehouse_safe", "retry_forwarding_audit"]
+        assert res["health_checks_passed"] >= 2
+        assert "health checks passed" in res["verification"]
+
+        # Verify clean_all_db_and_ram runs cleanly
+        clean_res = hermes_agent.clean_all_db_and_ram(keep_image_days=1)
+        assert clean_res["ok"] is True
+        assert "ram" in clean_res
+    finally:
+        db.engine.dispose()
+
+
+
 

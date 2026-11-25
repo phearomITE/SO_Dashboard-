@@ -308,9 +308,32 @@ def new_engine(url=None):
         pool_options={'pool_size':pool_size,'max_overflow':max_overflow,'pool_timeout':30,'pool_recycle':900}
     return create_engine(target,pool_pre_ping=True,connect_args=options,**pool_options)
 
+def compress_report_image_bytes(content:bytes,content_type:str='image/jpeg',max_dim:int=960,quality:int=60)->tuple[bytes,str]:
+    """Compress bulky report photos (~320 KB -> ~45 KB) with Pillow so Supabase 500 MB quota stays clean."""
+    if not content or len(content)<=55000:
+        return content,content_type
+    try:
+        import io
+        from PIL import Image
+        with Image.open(io.BytesIO(content)) as img:
+            if img.mode not in ('RGB','L'):
+                img=img.convert('RGB')
+            elif img.mode=='L':
+                img=img.convert('RGB')
+            img.thumbnail((max_dim,max_dim))
+            buf=io.BytesIO()
+            img.save(buf,format='JPEG',quality=quality,optimize=True)
+            out=buf.getvalue()
+            if out and len(out)<len(content):
+                return out,'image/jpeg'
+    except Exception:
+        pass
+    return content,content_type
+
 def save_report_image(s,filename,chat_id,message_id,content,content_type='image/jpeg'):
-    """Persist downloaded report image bytes in PostgreSQL for durable cloud serving."""
+    """Persist downloaded report image bytes in PostgreSQL (auto-compressed) for durable cloud serving."""
     if not content:return
+    content,content_type=compress_report_image_bytes(content,content_type)
     existing=s.get(ReportImage,filename)
     if existing:
         existing.chat_id=chat_id;existing.message_id=message_id

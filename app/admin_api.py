@@ -1274,7 +1274,7 @@ async def hermes_trigger_redeploy(_admin: str = Depends(current_admin)):
 
 
 class HermesPurgeBody(BaseModel):
-    keep_image_days: int = Field(default=2, ge=1, le=365)
+    keep_image_days: int = Field(default=1, ge=0, le=365)
     keep_etl_days: int = Field(default=14, ge=1, le=365)
     keep_audit_count: int = Field(default=1000, ge=100, le=50000)
 
@@ -1291,7 +1291,7 @@ def hermes_storage_stats(_admin: str = Depends(current_admin)):
 
 @router.post("/admin/hermes/purge")
 def hermes_purge_storage(body: HermesPurgeBody | None = None, _admin: str = Depends(current_admin)):
-    from app.hermes_agent import auto_purge_old_database_data, get_database_storage_stats
+    from app.hermes_agent import auto_purge_old_database_data, get_database_storage_stats, release_server_ram
     req = body or HermesPurgeBody()
     with db.Session() as session:
         before = get_database_storage_stats(session)
@@ -1300,16 +1300,26 @@ def hermes_purge_storage(body: HermesPurgeBody | None = None, _admin: str = Depe
             keep_image_days=req.keep_image_days,
             keep_etl_days=req.keep_etl_days,
             keep_audit_count=req.keep_audit_count,
+            compress_oversize=True,
             vacuum=True,
         )
         after = get_database_storage_stats(session)
+    ram = release_server_ram()
     return {
         "ok": True,
         "purged": purged,
         "before": before,
         "after": after,
         "freed_mb": max(0.0, round(before["total_mb"] - after["total_mb"], 2)),
+        "ram": ram,
     }
+
+
+@router.post("/admin/hermes/clean-all")
+def hermes_clean_all(body: HermesPurgeBody | None = None, _admin: str = Depends(current_admin)):
+    from app.hermes_agent import clean_all_db_and_ram
+    req = body or HermesPurgeBody()
+    return clean_all_db_and_ram(keep_image_days=req.keep_image_days)
 
 
 @router.post("/admin/hermes/drop-unused-tables")

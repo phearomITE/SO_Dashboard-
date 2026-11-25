@@ -50,6 +50,7 @@ SAFE_FIX_ACTIONS = {
     "refresh_warehouse_safe",
     "trigger_render_deploy",
     "purge_database_blobs",
+    "release_server_ram",
     "run_telethon_gap_recovery",
     "clear_stale_locks",
     "log_and_monitor",
@@ -81,10 +82,20 @@ _BUILT_IN_RULES: list[dict[str, Any]] = [
         "fix_action": "purge_database_blobs",
         "cause_en": "Supabase PostgreSQL database size approached or exceeded the 500 MB storage quota limit.",
         "cause_km": "ទំហំផ្ទុកទិន្នន័យ Database Supabase ជិតពេញ ឬលើសដែនកំណត់ 500 MB។",
-        "next_en": "Safely purge binary report images older than 7 days, old ETL runs, and prune audit logs.",
-        "next_km": "សម្អាតរូបភាពរបាយការណ៍ចាស់ៗ (>7 ថ្ងៃ), ប្រវត្តិ ETL ចាស់ៗ និងសម្រួលកំណត់ត្រា Audit ដោយសុវត្ថិភាព។",
-        "res_en": "Safely purged old binary images & historical logs; database storage reduced below safe threshold.",
-        "res_km": "បានសម្អាតរូបភាពចាស់ៗ និងកំណត់ត្រាចាស់ៗដោយសុវត្ថិភាព; ទំហំផ្ទុក Database ថយចុះក្រោមដែនកំណត់សុវត្ថិភាព។",
+        "next_en": "Execute sub-tasks: (1) compress & purge old image/DQ blobs + VACUUM FULL, (2) release server RAM, (3) prove 3/3 health checks.",
+        "next_km": "ដំណើរការតាមជំហាន: (1) បង្រួម និងសម្អាតរូបភាព/កំណត់ត្រាចាស់ៗ + VACUUM FULL, (2) សម្អាត RAM, (3) ផ្ទៀងផ្ទាត់ 3/3 ជំហាន។",
+        "res_en": "Compressed & purged old binary images/logs and released RAM; database storage reduced below safe threshold.",
+        "res_km": "បានបង្រួម និងសម្អាតរូបភាព/កំណត់ត្រាចាស់ៗ និងសម្អាត RAM ដោយសុវត្ថិភាព; ទំហំ Database ថយចុះក្រោមដែនកំណត់។",
+    },
+    {
+        "match": ("server_resource", "ram high", "memory high", "high memory", "ram_warning", "release_server_ram"),
+        "fix_action": "release_server_ram",
+        "cause_en": "Render container RAM / resource utilization climbed above safe operating threshold.",
+        "cause_km": "ការប្រើប្រាស់ RAM / ធនធាន Server លើ Render ឡើងខ្ពស់ជិតដល់ដែនកំណត់។",
+        "next_en": "Execute sub-tasks: (1) Python GC + Linux malloc_trim(0) heap release, (2) reset idle DB pool, (3) prove 3/3 health checks.",
+        "next_km": "ដំណើរការតាមជំហាន: (1) សម្អាត Python GC + Linux malloc_trim, (2) សម្អាត DB pool, (3) ផ្ទៀងផ្ទាត់សុខភាពប្រព័ន្ធ 3/3។",
+        "res_en": "Released unused Python & glibc heap memory, refreshed DB pool, and verified system resources healthy.",
+        "res_km": "បានរំដោះ Memory (Python GC + glibc heap) និងសម្អាត DB pool ឱ្យដំណើរការស្រាលឡើងវិញ។",
     },
     {
         "match": ("holiday", "khmer_holidays_pause", "auto-skip"),
@@ -176,12 +187,33 @@ def _get_lock() -> asyncio.Lock:
     return _HERMES_LOCK
 
 
+_PG_EXTENSIONS_CHECKED: set[int] = set()
+
+
 def ensure_hermes_tables() -> None:
     if db.engine is None:
         return
     try:
         HermesIncident.__table__.create(db.engine, checkfirst=True)
         HermesPlaybook.__table__.create(db.engine, checkfirst=True)
+        eng_id = id(db.engine)
+        if db.engine.dialect.name == "postgresql" and eng_id not in _PG_EXTENSIONS_CHECKED:
+            _PG_EXTENSIONS_CHECKED.add(eng_id)
+            try:
+                with db.engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+                    conn.execute(text("CREATE EXTENSION IF NOT EXISTS pg_trgm"))
+                    conn.execute(
+                        text(
+                            "CREATE INDEX IF NOT EXISTS ix_hermes_pb_pattern_trgm "
+                            "ON hermes_playbook_v1 USING gin (pattern gin_trgm_ops)"
+                        )
+                    )
+                    try:
+                        conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
+                    except Exception:
+                        pass
+            except Exception as exc:
+                log.debug("Optional PostgreSQL semantic extension setup skipped: %s", exc)
     except Exception:
         pass
 
@@ -193,15 +225,196 @@ def compute_signature(component: str, error_type: str, message: str) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]
 
 
+_SEMANTIC_STOPWORDS = {
+    "the", "and", "for", "with", "from", "into", "onto", "was", "were", "are", "has", "have",
+    "had", "this", "that", "while", "during", "after", "before", "port", "host", "line", "file",
+}
+
+
+def _normalize_semantic_text(raw: str) -> str:
+    txt = str(raw or "").lower()
+    txt = re.sub(r"0x[0-9a-f]+", " ", txt)
+    txt = re.sub(r"\b\d+(?:\.\d+)?\b", "<n>", txt)
+    txt = re.sub(r"[^a-z0-9_<>]+", " ", txt)
+    return re.sub(r"\s+", " ", txt).strip()
+
+
+def _semantic_vector(text_str: str) -> dict[str, float]:
+    """Build sparse TF feature vector over domain tokens + bigrams + character 3-grams for semantic matching."""
+    norm = _normalize_semantic_text(text_str)
+    if not norm:
+        return {}
+    words = [w for w in norm.split() if len(w) >= 2 and w not in _SEMANTIC_STOPWORDS and w != "<n>"]
+    feats: dict[str, float] = {}
+    for w in words:
+        feats[f"w:{w}"] = feats.get(f"w:{w}", 0.0) + 2.2
+        if len(w) >= 4:
+            # Stem-prefix & character 3-grams capture morphological variants (timeout/timedout, connection/connected)
+            feats[f"p:{w[:4]}"] = feats.get(f"p:{w[:4]}", 0.0) + 1.2
+            padded = f" {w} "
+            for i in range(len(padded) - 2):
+                tri = padded[i : i + 3]
+                feats[f"c:{tri}"] = feats.get(f"c:{tri}", 0.0) + 0.35
+    for i in range(len(words) - 1):
+        bg = f"b:{words[i]}_{words[i + 1]}"
+        feats[bg] = feats.get(bg, 0.0) + 1.5
+    return feats
+
+
+def compute_semantic_similarity(comp_a: str, text_a: str, comp_b: str, text_b: str) -> float:
+    """Compute semantic similarity [0.0..1.0] between two incident descriptions."""
+    import math
+
+    va = _semantic_vector(f"{comp_a} {text_a}")
+    vb = _semantic_vector(f"{comp_b} {text_b}")
+    if not va or not vb:
+        return 0.0
+    dot = sum(val * vb.get(k, 0.0) for k, val in va.items())
+    na = math.sqrt(sum(v * v for v in va.values()))
+    nb = math.sqrt(sum(v * v for v in vb.values()))
+    if na <= 0.0 or nb <= 0.0:
+        return 0.0
+    cos = dot / (na * nb)
+    same_comp = str(comp_a or "").strip().lower() == str(comp_b or "").strip().lower()
+    score = cos if same_comp else (cos * 0.90)
+    return round(min(1.0, max(0.0, score)), 4)
+
+
+def _valid_playbook_steps(fix_action_str: str) -> list[str]:
+    steps = [s.strip() for s in str(fix_action_str or "").split(",") if s.strip()]
+    return [s for s in steps if s in SAFE_FIX_ACTIONS]
+
+
+def find_similar_playbook(
+    s,
+    component: str,
+    error_type: str,
+    message: str,
+    *,
+    min_similarity: float = 0.80,
+) -> dict[str, Any] | None:
+    """Second-Brain Lookup: Exact signature fast-path + Semantic Vector / pg_trgm similarity (>= 80%)."""
+    sig = compute_signature(component, error_type, message)
+    exact = s.get(HermesPlaybook, sig)
+    if exact and _valid_playbook_steps(exact.fix_action) and int(exact.success_count or 0) > 0:
+        steps = _valid_playbook_steps(exact.fix_action)
+        return {
+            "signature": exact.signature,
+            "fix_action": steps[0],
+            "plan_steps": steps,
+            "cause_en": exact.root_cause_en or "",
+            "cause_km": exact.root_cause_km or "",
+            "success_count": int(exact.success_count or 0),
+            "similarity": 1.0,
+            "match_type": "exact",
+        }
+
+    query_pattern = f"{error_type}: {str(message or '')[:220]}"
+    pg_trgm_scores: dict[str, float] = {}
+    if db.engine is not None and db.engine.dialect.name == "postgresql":
+        try:
+            rows = s.execute(
+                text(
+                    "SELECT signature, similarity(pattern, :q) AS sim "
+                    "FROM hermes_playbook_v1 WHERE success_count > 0 "
+                    "ORDER BY sim DESC LIMIT 25"
+                ),
+                {"q": query_pattern[:255]},
+            ).mappings().all()
+            for r in rows:
+                pg_trgm_scores[str(r["signature"])] = float(r["sim"] or 0.0)
+        except Exception:
+            pass
+
+    best: dict[str, Any] | None = None
+    best_score = 0.0
+    candidates = list(
+        s.scalars(
+            select(HermesPlaybook)
+            .where(HermesPlaybook.success_count > 0)
+            .order_by(desc(HermesPlaybook.success_count), desc(HermesPlaybook.updated_at))
+            .limit(100)
+        )
+    )
+    for pb in candidates:
+        steps = _valid_playbook_steps(pb.fix_action)
+        if not steps:
+            continue
+        vec_sim = compute_semantic_similarity(component, query_pattern, pb.component or "", pb.pattern or "")
+        trgm_sim = pg_trgm_scores.get(pb.signature, 0.0)
+        sim = max(vec_sim, trgm_sim)
+        if sim >= min_similarity and sim > best_score:
+            best_score = sim
+            best = {
+                "signature": pb.signature,
+                "fix_action": steps[0],
+                "plan_steps": steps,
+                "cause_en": pb.root_cause_en or "",
+                "cause_km": pb.root_cause_km or "",
+                "success_count": int(pb.success_count or 0),
+                "similarity": round(sim, 3),
+                "match_type": "semantic_vector",
+            }
+    return best
+
+
+def plan_incident_subtasks(
+    component: str,
+    error_type: str,
+    message: str,
+    primary_action: str,
+    *,
+    learned_steps: list[str] | None = None,
+    llm_steps: list[str] | None = None,
+) -> list[str]:
+    """Priority 3 Sub-Task Planner: decompose an incident into an ordered multi-step remediation workflow."""
+    if primary_action == "escalate_risky":
+        return ["escalate_risky"]
+    if learned_steps:
+        valid = [st for st in learned_steps if st in SAFE_FIX_ACTIONS]
+        if valid:
+            return valid[:4]
+    if llm_steps:
+        valid = [st for st in llm_steps if st in SAFE_FIX_ACTIONS]
+        if valid:
+            return valid[:4]
+
+    hay = f"{component} {error_type} {message}".lower()
+    comp = str(component or "").strip().lower()
+
+    # Degraded overall health -> multi-step recovery chain
+    if comp in ("health", "system_health", "degraded") or ("degraded" in hay and "health" in hay):
+        return ["reset_db_pool", "refresh_warehouse_safe", "retry_forwarding_audit"]
+
+    if primary_action == "purge_database_blobs":
+        return ["purge_database_blobs", "release_server_ram"]
+
+    if primary_action == "release_server_ram":
+        return ["release_server_ram", "reset_db_pool"]
+
+    if primary_action == "refresh_warehouse_safe":
+        return ["reset_db_pool", "refresh_warehouse_safe"]
+
+    if primary_action == "reset_db_pool" and any(k in hay for k in ("warehouse", "etl", "forward")):
+        steps = ["reset_db_pool"]
+        if "warehouse" in hay or "etl" in hay:
+            steps.append("refresh_warehouse_safe")
+        if "forward" in hay:
+            steps.append("retry_forwarding_audit")
+        return steps
+
+    return [primary_action if primary_action in SAFE_FIX_ACTIONS else "retry_forwarding_audit"]
+
+
 def _is_risky_error(component: str, error_type: str, message: str) -> bool:
-    if component == "database_storage":
+    if component in ("database_storage", "server_resource"):
         return False
     haystack = f"{component} {error_type} {message}".lower()
     return any(tok in haystack for tok in RISKY_ESCALATION_KEYWORDS)
 
 
-async def _llm_diagnose_unknown(component: str, error_type: str, message: str) -> dict[str, str] | None:
-    """Optional Step-1 LLM root-cause diagnosis for brand-new unknown errors.
+async def _llm_diagnose_unknown(component: str, error_type: str, message: str) -> dict[str, Any] | None:
+    """Optional Step-1 LLM root-cause diagnosis & sub-task planner for brand-new unknown errors.
 
     Activates automatically if GEMINI_API_KEY or OPENAI_API_KEY is configured in environment;
     strictly constrained to whitelisted SAFE_FIX_ACTIONS or 'escalate_risky'.
@@ -215,9 +428,9 @@ async def _llm_diagnose_unknown(component: str, error_type: str, message: str) -
     prompt = (
         "You are Hermes AIOps self-healing agent for a Telegram + PostgreSQL + FastAPI sales bot. "
         f"Component: {component}\nError: {error_type}: {str(message or '')[:400]}\n"
-        f"Choose ONE action from [{allowed}]. Use 'escalate_risky' if fixing requires deleting data, "
-        "changing credentials/security, or spending money. Reply in strict JSON with keys: "
-        '{"fix_action":"...","cause_en":"...","cause_km":"..."}'
+        f"Choose ordered plan_steps (1 to 3 actions) from [{allowed}]. Use 'escalate_risky' if fixing requires "
+        "dropping core tables, changing credentials/security, or spending money. Reply in strict JSON: "
+        '{"fix_action":"...","plan_steps":["..."],"cause_en":"...","cause_km":"..."}'
     )
     import json as _json
 
@@ -253,11 +466,18 @@ async def _llm_diagnose_unknown(component: str, error_type: str, message: str) -
             if not match:
                 return None
             parsed = _json.loads(match.group(0))
-            action = str(parsed.get("fix_action") or "").strip()
+            raw_steps = parsed.get("plan_steps")
+            plan_steps = (
+                [str(x).strip() for x in raw_steps if str(x).strip() in SAFE_FIX_ACTIONS]
+                if isinstance(raw_steps, list)
+                else []
+            )
+            action = str(parsed.get("fix_action") or (plan_steps[0] if plan_steps else "")).strip()
             if action not in SAFE_FIX_ACTIONS and action != "escalate_risky":
                 return None
             return {
                 "fix_action": action,
+                "plan_steps": plan_steps or ([action] if action in SAFE_FIX_ACTIONS else []),
                 "cause_en": str(parsed.get("cause_en") or "").strip(),
                 "cause_km": str(parsed.get("cause_km") or "").strip(),
             }
@@ -586,11 +806,24 @@ async def _execute_safe_fix(fix_action: str, target_day: date | None = None) -> 
             diff_mb = max(0.0, round(before["total_mb"] - after["total_mb"], 2))
             return (
                 True,
-                f"Purged {purged.get('report_images', 0)} old images (>7d), {purged.get('etl_runs', 0)} old ETL runs; freed ~{diff_mb} MB (now {after['total_mb']} MB / 500 MB, {after['used_pct']}%).",
-                f"បានសម្អាតរូបភាពចាស់ៗ {purged.get('report_images', 0)} សន្លឹក (>7 ថ្ងៃ), កំណត់ត្រា ETL {purged.get('etl_runs', 0)}; ចំណេញទំហំ ~{diff_mb} MB (នៅសល់ {after['total_mb']} MB / 500 MB, {after['used_pct']}%)។",
+                f"Purged {purged.get('report_images', 0)} old images, compressed {purged.get('compressed_images', 0)} photos, cleaned {purged.get('quality_issues', 0)} DQ rows; freed ~{diff_mb} MB (now {after['total_mb']} MB / 500 MB, {after['used_pct']}%).",
+                f"បានសម្អាតរូបភាពចាស់ៗ {purged.get('report_images', 0)}, បង្រួមរូបភាព {purged.get('compressed_images', 0)}, សម្អាត DQ {purged.get('quality_issues', 0)}; ចំណេញ ~{diff_mb} MB (នៅសល់ {after['total_mb']} MB / 500 MB)។",
             )
         except Exception as exc:
             return False, f"Database purge failed: {exc}", f"ការសម្អាត Database បរាជ័យ: {exc}"
+
+    if fix_action == "release_server_ram":
+        try:
+            ram_res = release_server_ram()
+            return (
+                True,
+                f"Released server RAM (GC {ram_res['collected_objects']} objs, malloc_trim={ram_res['malloc_trimmed']}): "
+                f"{ram_res['before_ram_mb']} MB -> {ram_res['after_ram_mb']} MB ({ram_res['after_ram_pct']}%).",
+                f"បានសម្អាត RAM Server (GC {ram_res['collected_objects']} objs): "
+                f"{ram_res['before_ram_mb']} MB -> {ram_res['after_ram_mb']} MB ({ram_res['after_ram_pct']}%)។",
+            )
+        except Exception as exc:
+            return False, f"RAM release failed: {exc}", f"ការសម្អាត RAM បរាជ័យ: {exc}"
 
     if fix_action == "run_telethon_gap_recovery":
         try:
@@ -619,6 +852,76 @@ async def _execute_safe_fix(fix_action: str, target_day: date | None = None) -> 
     )
 
 
+def prove_system_health() -> tuple[bool, int, str, str]:
+    """Check-every-step 3/3 verification probe: (1) DB SELECT 1, (2) Storage < critical, (3) RAM < 95%."""
+    db_probe = False
+    storage_probe = True
+    try:
+        with db.session() as s:
+            db_probe = s.execute(text("SELECT 1")).scalar() == 1
+            st_db = get_database_storage_stats(s)
+            storage_probe = not bool(st_db.get("is_critical"))
+    except Exception:
+        db_probe = False
+        storage_probe = False
+
+    res = get_system_resource_stats()
+    ram_probe = float(res.get("ram_pct") or 0.0) < 95.0
+    passed = int(db_probe) + int(storage_probe) + int(ram_probe)
+    ok = db_probe and passed >= 2
+    return (
+        ok,
+        passed,
+        f"{passed}/3 health checks passed (DB={'OK' if db_probe else 'FAIL'}, Storage={'OK' if storage_probe else 'HIGH'}, RAM={res.get('ram_pct', 0)}%).",
+        f"ផ្ទៀងផ្ទាត់សុខភាពប្រព័ន្ធ {passed}/3 ជោគជ័យ (DB={'OK' if db_probe else 'FAIL'}, Storage={'OK' if storage_probe else 'HIGH'}, RAM={res.get('ram_pct', 0)}%)។",
+    )
+
+
+async def _execute_subtask_plan(
+    plan_steps: list[str],
+    *,
+    target_day: date | None = None,
+) -> tuple[bool, list[str], int, str, str]:
+    """Execute ordered sub-tasks (Step 1..N) + 3/3 verification proof, stopping or falling back if a step fails."""
+    executed: list[str] = []
+    ver_parts_en: list[str] = []
+    ver_parts_km: list[str] = []
+    all_ok = True
+
+    for idx, step in enumerate(plan_steps, start=1):
+        step_ok, s_en, s_km = await _execute_safe_fix(step, target_day=target_day)
+        if step_ok:
+            executed.append(step)
+            ver_parts_en.append(f"[Step {idx}/{len(plan_steps)} {step}] {s_en}")
+            ver_parts_km.append(f"[ជំហាន {idx}/{len(plan_steps)} {step}] {s_km}")
+        else:
+            # Attempt safe fallback ladder before aborting workflow
+            recovered_by_fb = False
+            for fb in SAFE_FALLBACK_LADDER:
+                if fb in plan_steps or fb in executed:
+                    continue
+                fb_ok, fb_en, fb_km = await _execute_safe_fix(fb, target_day=target_day)
+                if fb_ok:
+                    executed.append(fb)
+                    ver_parts_en.append(f"[Fallback {fb}] {fb_en}")
+                    ver_parts_km.append(f"[ជំនួស {fb}] {fb_km}")
+                    recovered_by_fb = True
+                    break
+            if not recovered_by_fb:
+                all_ok = False
+                ver_parts_en.append(f"[Step {idx} FAILED {step}] {s_en}")
+                ver_parts_km.append(f"[ជំហានទី {idx} បរាជ័យ {step}] {s_km}")
+                break
+
+    if not all_ok:
+        return False, executed or plan_steps[:1], 0, " | ".join(ver_parts_en), " | ".join(ver_parts_km)
+
+    proof_ok, passed_cnt, proof_en, proof_km = prove_system_health()
+    ver_parts_en.append(proof_en)
+    ver_parts_km.append(proof_km)
+    return proof_ok, executed, passed_cnt, " | ".join(ver_parts_en), " | ".join(ver_parts_km)
+
+
 async def handle_incident(
     component: str,
     error_type: str,
@@ -630,7 +933,7 @@ async def handle_incident(
     notify_telegram: bool = True,
     target_day: date | None = None,
 ) -> dict[str, Any]:
-    """Run the full 5-step Hermes self-healing loop + Second-Brain memory update."""
+    """Run the full Hermes self-healing loop: Semantic Memory (>=80%) + Sub-Task Planner + 3/3 Proof."""
     ensure_hermes_tables()
     started_mono = time.monotonic()
     detected_at = db.now()
@@ -640,17 +943,9 @@ async def handle_incident(
     last_sent = _RECENT_ALERT_TS.get(sig, 0.0)
     should_notify = notify_telegram and (time.monotonic() - last_sent >= ALERT_COOLDOWN_SECONDS)
 
-    # Step 1 & 2: Second-Brain Playbook Lookup (Fast Path)
-    learned_pb = None
+    # Step 1: Second-Brain Playbook Lookup (Exact Hash OR >=80% Semantic Vector / pg_trgm Match)
     with db.session() as s:
-        pb = s.get(HermesPlaybook, sig)
-        if pb and pb.fix_action in SAFE_FIX_ACTIONS:
-            learned_pb = {
-                "fix_action": pb.fix_action,
-                "cause_en": pb.root_cause_en or "",
-                "cause_km": pb.root_cause_km or "",
-                "success_count": int(pb.success_count or 0),
-            }
+        learned_pb = find_similar_playbook(s, component, error_type, message, min_similarity=0.80)
 
     rule = _classify_error(component, error_type, message)
     used_learned = learned_pb is not None
@@ -663,13 +958,24 @@ async def handle_incident(
 
     if risky:
         fix_action = "escalate_risky"
+        plan_steps = ["escalate_risky"]
     elif used_learned:
         fix_action = learned_pb["fix_action"]
+        plan_steps = plan_incident_subtasks(
+            component, error_type, message, fix_action,
+            learned_steps=learned_pb.get("plan_steps"),
+        )
     elif llm_diag and llm_diag.get("fix_action") in SAFE_FIX_ACTIONS:
         fix_action = llm_diag["fix_action"]
+        plan_steps = plan_incident_subtasks(
+            component, error_type, message, fix_action,
+            llm_steps=llm_diag.get("plan_steps"),
+        )
     else:
         fix_action = rule["fix_action"]
+        plan_steps = plan_incident_subtasks(component, error_type, message, fix_action)
 
+    plan_label = " -> ".join(plan_steps)
     cause_en = (
         (learned_pb["cause_en"] if used_learned and learned_pb["cause_en"] else None)
         or (llm_diag["cause_en"] if llm_diag and llm_diag.get("cause_en") else None)
@@ -682,24 +988,18 @@ async def handle_incident(
     )
     sym_en = symptoms_en or f"{error_type}: {str(message or '')[:220]}"
     sym_km = symptoms_km or f"ប្រព័ន្ធរកឃើញកំហុស {error_type} នៅក្នុងផ្នែក {component}។"
-    inv_en = (
-        f"Matched Second-Brain playbook ({learned_pb['success_count']} prior fixes); executing {fix_action}."
-        if used_learned
-        else (
-            f"Risky/sensitive error detected in {component}; pausing automated changes for human approval."
-            if risky
-            else f"Isolated fault in {component}; selected safe remediation action: {fix_action}."
-        )
-    )
-    inv_km = (
-        f"រកឃើញក្នុងការចងចាំ AI (ធ្លាប់ដោះស្រាយ {learned_pb['success_count']} ដង); កំពុងដំណើរការ {fix_action} ភ្លាមៗ។"
-        if used_learned
-        else (
-            f"រកឃើញបញ្ហាដែលប៉ះពាល់សុវត្ថិភាព/សិទ្ធិប្រើប្រាស់ក្នុង {component}; ផ្អាកដើម្បីសុំការអនុម័តពី Admin។"
-            if risky
-            else f"បានញែករកមូលហេតុក្នុងផ្នែក {component}; ជ្រើសរើសវិធានការជួសជុល: {fix_action}។"
-        )
-    )
+
+    if used_learned:
+        sim_pct = int(round(float(learned_pb.get("similarity", 1.0)) * 100))
+        m_tag = "exact" if learned_pb.get("match_type") == "exact" else f"semantic {sim_pct}%"
+        inv_en = f"Matched Second-Brain ({m_tag}, {learned_pb['success_count']}x solved); running sub-tasks: {plan_label}."
+        inv_km = f"រកឃើញក្នុងការចងចាំ AI ({m_tag}, ធ្លាប់ដោះស្រាយ {learned_pb['success_count']} ដង); កំពុងដំណើរការ: {plan_label}។"
+    elif risky:
+        inv_en = f"Risky/sensitive error detected in {component}; pausing automated changes for human approval."
+        inv_km = f"រកឃើញបញ្ហាដែលប៉ះពាល់សុវត្ថិភាព/សិទ្ធិប្រើប្រាស់ក្នុង {component}; ផ្អាកដើម្បីសុំការអនុម័តពី Admin។"
+    else:
+        inv_en = f"Isolated fault in {component}; planned {len(plan_steps)} sub-task(s): {plan_label}."
+        inv_km = f"បានញែករកមូលហេតុក្នុង {component}; រៀបចំផែនការ {len(plan_steps)} ជំហាន: {plan_label}។"
 
     if should_notify and not risky:
         _RECENT_ALERT_TS[sig] = time.monotonic()
@@ -710,28 +1010,24 @@ async def handle_incident(
         )
         await send_detect_error_message(detected_text)
 
-    # Step 2 & 3: Test safe fixes first (with fallback ladder for unknown errors); escalate risky/unrecovered
+    # Step 2, 3 & 4: Execute Multi-Step Sub-Task Plan + 3/3 Health Verification Proof
+    health_passed = 0
+    executed_steps = plan_steps
     if risky:
         ok = False
         ver_en = "Paused without guessing: risky/destructive or credential-related error requires human approval."
         ver_km = "បានផ្អាកដោយមិនស្មាន: បញ្ហាពាក់ព័ន្ធសុវត្ថិភាព/សិទ្ធិ ឬការលុបទិន្នន័យ ត្រូវការការអនុម័តពី Admin។"
     else:
-        ok, ver_en, ver_km = await _execute_safe_fix(fix_action, target_day=target_day)
-        if not ok:
-            # Try low-risk fallback ladder so brand-new errors can still self-heal safely
-            for fallback_action in SAFE_FALLBACK_LADDER:
-                if fallback_action == fix_action:
-                    continue
-                fb_ok, fb_ver_en, fb_ver_km = await _execute_safe_fix(fallback_action, target_day=target_day)
-                if fb_ok:
-                    ok = True
-                    fix_action = fallback_action
-                    ver_en = fb_ver_en
-                    ver_km = fb_ver_km
-                    break
+        ok, executed_steps, health_passed, ver_en, ver_km = await _execute_subtask_plan(
+            plan_steps, target_day=target_day
+        )
+        if executed_steps:
+            fix_action = executed_steps[0]
+
     recovered_at = db.now()
     duration_sec = round(max(0.1, time.monotonic() - started_mono), 2)
     status = "recovered" if ok else "escalated"
+    stored_plan_str = ",".join(executed_steps)[:80] if ok and executed_steps else fix_action[:80]
 
     # Step 5: Record into Second-Brain Memory (hermes_incident_memory_v1 + hermes_playbook_v1)
     success_total = 1
@@ -743,7 +1039,7 @@ async def handle_incident(
             symptoms=sym_en[:2000],
             investigation=inv_en[:2000],
             root_cause=cause_en[:2000],
-            fix_action=fix_action[:80],
+            fix_action=stored_plan_str,
             status=status,
             verification=ver_en[:2000],
             duration_seconds=duration_sec,
@@ -751,6 +1047,15 @@ async def handle_incident(
             created_at=detected_at,
             recovered_at=recovered_at if ok else None,
         ))
+        # If matched via semantic similarity on a different signature, also credit the source playbook
+        if ok and used_learned and learned_pb and learned_pb.get("signature") != sig:
+            src_pb = s.get(HermesPlaybook, learned_pb["signature"])
+            if src_pb is not None:
+                prev_src = int(src_pb.success_count or 0)
+                src_pb.success_count = prev_src + 1
+                src_pb.last_used_at = recovered_at
+                src_pb.updated_at = recovered_at
+
         pb = s.get(HermesPlaybook, sig)
         if pb is None:
             pb = HermesPlaybook(
@@ -759,7 +1064,7 @@ async def handle_incident(
                 pattern=f"{error_type}: {str(message or '')[:180]}"[:255],
                 root_cause_en=cause_en[:2000],
                 root_cause_km=cause_km[:2000],
-                fix_action=fix_action[:80],
+                fix_action=stored_plan_str,
                 success_count=1 if ok else 0,
                 fail_count=0 if ok else 1,
                 avg_fix_seconds=duration_sec,
@@ -767,7 +1072,9 @@ async def handle_incident(
                 updated_at=recovered_at,
             )
             s.add(pb)
-            success_total = pb.success_count
+            success_total = int(pb.success_count or 1)
+            if ok and used_learned and learned_pb:
+                success_total = max(success_total, int(learned_pb.get("success_count", 0)) + 1)
         else:
             if ok:
                 prev_n = int(pb.success_count or 0)
@@ -775,7 +1082,7 @@ async def handle_incident(
                 pb.avg_fix_seconds = round(((float(pb.avg_fix_seconds or 0.0) * prev_n) + duration_sec) / pb.success_count, 2)
             else:
                 pb.fail_count = int(pb.fail_count or 0) + 1
-            pb.fix_action = fix_action[:80]
+            pb.fix_action = stored_plan_str
             pb.last_used_at = recovered_at
             pb.updated_at = recovered_at
             success_total = int(pb.success_count or 1)
@@ -800,7 +1107,11 @@ async def handle_incident(
         "component": component,
         "status": status,
         "fix_action": fix_action,
+        "plan_steps": executed_steps,
+        "health_checks_passed": health_passed,
         "used_learned_playbook": used_learned,
+        "similarity": float(learned_pb.get("similarity", 1.0)) if used_learned and learned_pb else 0.0,
+        "match_type": str(learned_pb.get("match_type", "exact")) if used_learned and learned_pb else "new",
         "duration_seconds": duration_sec,
         "verification": ver_en,
     }
@@ -1306,15 +1617,77 @@ def get_database_storage_stats(s) -> dict[str, Any]:
         "connections_active": connections_active,
         "connections_max": connections_max,
         "connections_pct": conn_pct,
-        "is_warning": total_bytes >= 450 * 1024 * 1024,  # 450 MB / 90%
-        "is_critical": total_bytes >= 475 * 1024 * 1024,  # 475 MB / 95%
+        "is_warning": total_bytes >= 380 * 1024 * 1024,  # 380 MB / 76% proactive auto-clean
+        "is_critical": total_bytes >= 460 * 1024 * 1024,  # 460 MB / 92% critical
         "largest_tables": tables,
         "unused_tables": unused_tables,
         "unused_tables_detail": unused_tables_detail,
     }
 
 
-def _vacuum_reclaim_postgres(table_names: tuple[str, ...] = ("so_report_images_v1",)) -> bool:
+def release_server_ram() -> dict[str, Any]:
+    """Run Python GC + dispose idle DB connections + Linux glibc malloc_trim(0) to return freed heap pages to OS."""
+    import gc
+
+    before = get_system_resource_stats()
+    collected = int(gc.collect() or 0)
+    if db.engine is not None and db.engine.dialect.name != "sqlite":
+        try:
+            db.engine.dispose()
+        except Exception:
+            pass
+    trimmed = False
+    if os.name != "nt":
+        try:
+            import ctypes
+
+            libc = ctypes.CDLL("libc.so.6")
+            if hasattr(libc, "malloc_trim"):
+                trimmed = bool(libc.malloc_trim(0))
+        except Exception:
+            trimmed = False
+    after = get_system_resource_stats()
+    return {
+        "collected_objects": collected,
+        "malloc_trimmed": trimmed,
+        "before_ram_mb": before["ram_used_mb"],
+        "after_ram_mb": after["ram_used_mb"],
+        "before_ram_pct": before["ram_pct"],
+        "after_ram_pct": after["ram_pct"],
+        "freed_ram_mb": max(0.0, round(before["ram_used_mb"] - after["ram_used_mb"], 1)),
+    }
+
+
+def compress_existing_report_images(s, *, max_rows: int = 500, min_bytes: int = 60000) -> tuple[int, int]:
+    """Compress bulky uncompressed photos already stored in so_report_images_v1 (~320 KB -> ~45 KB)."""
+    compressed = 0
+    saved_bytes = 0
+    try:
+        rows = list(
+            s.scalars(
+                select(db.ReportImage)
+                .where(db.ReportImage.size_bytes > min_bytes)
+                .order_by(desc(db.ReportImage.size_bytes))
+                .limit(max_rows)
+            )
+        )
+        for row in rows:
+            raw_bytes = bytes(row.data or b"")
+            if len(raw_bytes) <= min_bytes:
+                continue
+            new_bytes, new_ct = db.compress_report_image_bytes(raw_bytes, row.content_type or "image/jpeg")
+            if len(new_bytes) < len(raw_bytes):
+                saved_bytes += len(raw_bytes) - len(new_bytes)
+                row.data = new_bytes
+                row.content_type = new_ct
+                row.size_bytes = len(new_bytes)
+                compressed += 1
+    except Exception as exc:
+        log.warning("Compress existing ReportImage skipped: %s", exc)
+    return compressed, saved_bytes
+
+
+def _vacuum_reclaim_postgres(table_names: tuple[str, ...] = ("so_report_images_v1", "dq_issue_v1")) -> bool:
     """Run VACUUM FULL on PostgreSQL tables in AUTOCOMMIT mode so Supabase physically reclaims deleted disk space."""
     engine = db.engine
     if engine is None or engine.dialect.name != "postgresql":
@@ -1375,36 +1748,46 @@ def auto_purge_old_database_data(
     *,
     keep_image_days: int = 2,
     keep_etl_days: int = 14,
-    keep_dq_days: int = 30,
+    keep_dq_days: int = 3,
+    keep_dq_max_rows: int = 2000,
     keep_audit_count: int = 1000,
+    compress_oversize: bool = True,
     vacuum: bool = True,
 ) -> dict[str, Any]:
-    """Safely purge bulky old binary blobs and stale logs to protect Supabase 500 MB quota.
+    """Safely purge & compress bulky blobs and stale logs to protect Supabase 500 MB quota.
 
-    - ReportImage (>keep_image_days): Binary images consume ~90% of Supabase disk quota.
+    - ReportImage (>keep_image_days): Purges older blobs + compresses remaining photos (~320 KB -> ~45 KB).
     - WarehouseRun (>14 days): Old sync execution logs.
-    - QualityIssue (>30 days): Old data quality flags.
+    - QualityIssue (>3 days or >2,000 rows): Cleans bulky DQ log accumulation.
     - Reconciliation (>30 days): Old reconciliation audit records.
     - DashboardAudit: Keeps latest 1,000 records.
-    - Runs VACUUM FULL on so_report_images_v1 in PostgreSQL so Supabase immediately reclaims disk space.
+    - Runs VACUUM FULL on so_report_images_v1 & dq_issue_v1 in PostgreSQL so Supabase immediately reclaims disk space.
     Core tables (Roster, Groups, Controllers, SilverVisit, Plans, Leaves) are NEVER touched.
     """
     now_dt = db.now()
     purged: dict[str, int] = {
         "report_images": 0,
+        "compressed_images": 0,
+        "compressed_saved_kb": 0,
         "etl_runs": 0,
         "quality_issues": 0,
         "reconciliations": 0,
         "audit_logs": 0,
     }
 
-    # 1. Purge bulky ReportImage (> keep_image_days)
-    img_cutoff = now_dt - timedelta(days=max(1, keep_image_days))
+    # 1. Purge bulky ReportImage (> keep_image_days; 0 means > 6 hours)
+    img_cutoff = (now_dt - timedelta(hours=6)) if keep_image_days <= 0 else (now_dt - timedelta(days=keep_image_days))
     try:
         del_imgs = s.query(db.ReportImage).filter(db.ReportImage.created_at < img_cutoff).delete(synchronize_session=False)
         purged["report_images"] = int(del_imgs or 0)
     except Exception as exc:
         log.warning("Purge ReportImage failed: %s", exc)
+
+    # 1b. Compress remaining oversize photos in-place (~320 KB -> ~45 KB)
+    if compress_oversize:
+        comp_cnt, saved_b = compress_existing_report_images(s, max_rows=500, min_bytes=60000)
+        purged["compressed_images"] = comp_cnt
+        purged["compressed_saved_kb"] = int(round(saved_b / 1024))
 
     # 2. Purge old WarehouseRun (> 14 days)
     etl_cutoff = now_dt - timedelta(days=max(1, keep_etl_days))
@@ -1414,17 +1797,23 @@ def auto_purge_old_database_data(
     except Exception as exc:
         log.warning("Purge WarehouseRun failed: %s", exc)
 
-    # 3. Purge old QualityIssue (> 30 days)
+    # 3. Purge old QualityIssue (> 3 days AND cap at latest 2,000 rows)
     dq_cutoff = now_dt - timedelta(days=max(1, keep_dq_days))
     try:
         del_dq = s.query(db.QualityIssue).filter(db.QualityIssue.detected_at < dq_cutoff).delete(synchronize_session=False)
         purged["quality_issues"] = int(del_dq or 0)
+        max_dq_id = s.execute(text("SELECT MAX(id) FROM dq_issue_v1")).scalar()
+        if max_dq_id and int(max_dq_id) > keep_dq_max_rows:
+            dq_id_cut = int(max_dq_id) - keep_dq_max_rows
+            extra_dq = s.execute(text("DELETE FROM dq_issue_v1 WHERE id < :cut"), {"cut": dq_id_cut})
+            purged["quality_issues"] += int(extra_dq.rowcount if hasattr(extra_dq, "rowcount") and extra_dq.rowcount is not None else 0)
     except Exception as exc:
         log.warning("Purge QualityIssue failed: %s", exc)
 
     # 4. Purge old Reconciliation (> 30 days)
+    rec_cutoff = now_dt - timedelta(days=30)
     try:
-        del_rec = s.query(db.Reconciliation).filter(db.Reconciliation.checked_at < dq_cutoff).delete(synchronize_session=False)
+        del_rec = s.query(db.Reconciliation).filter(db.Reconciliation.checked_at < rec_cutoff).delete(synchronize_session=False)
         purged["reconciliations"] = int(del_rec or 0)
     except Exception as exc:
         log.warning("Purge Reconciliation failed: %s", exc)
@@ -1443,14 +1832,31 @@ def auto_purge_old_database_data(
 
     # 6. Reclaim physical disk space in PostgreSQL immediately
     if vacuum:
-        _vacuum_reclaim_postgres(("so_report_images_v1",))
+        _vacuum_reclaim_postgres(("so_report_images_v1", "dq_issue_v1"))
 
     return purged
 
 
+def clean_all_db_and_ram(*, keep_image_days: int = 2) -> dict[str, Any]:
+    """One-shot safe cleanup: purge old DB blobs + compress photos + VACUUM FULL + release server RAM."""
+    with db.session() as s:
+        before_db = get_database_storage_stats(s)
+        purged = auto_purge_old_database_data(s, keep_image_days=keep_image_days, compress_oversize=True, vacuum=True)
+        after_db = get_database_storage_stats(s)
+    ram_res = release_server_ram()
+    return {
+        "ok": True,
+        "purged": purged,
+        "before_db": before_db,
+        "after_db": after_db,
+        "freed_db_mb": max(0.0, round(before_db["total_mb"] - after_db["total_mb"], 2)),
+        "ram": ram_res,
+    }
+
+
 async def auto_guard_database_quota(target_day: date | None = None, *, notify_telegram: bool = True) -> dict[str, Any]:
     """Every-1-minute guard: checks database storage quota against Supabase 500 MB limit.
-    If storage >= 450 MB (90%), auto-purges old blobs + VACUUM FULL and triggers Hermes incident with before/after stats.
+    If storage >= 380 MB (76%), auto-purges/compresses old blobs + VACUUM FULL and triggers Hermes incident.
     """
     ensure_hermes_tables()
     with db.session() as s:
@@ -1463,20 +1869,20 @@ async def auto_guard_database_quota(target_day: date | None = None, *, notify_te
     if not is_warn:
         return {"action": "none", "stats": before_stats, "purged": {}}
 
-    # Perform safe auto-purge (keep latest 2 days; tighten to 1 day if still >= 450 MB)
+    # Perform safe auto-purge + photo compression (keep latest 2 days; tighten to 1 day if still >= 380 MB)
     with db.session() as s:
-        purged = auto_purge_old_database_data(s, keep_image_days=2, vacuum=True)
+        purged = auto_purge_old_database_data(s, keep_image_days=2, compress_oversize=True, vacuum=True)
         after_stats = get_database_storage_stats(s)
         if after_stats["is_warning"]:
-            extra = auto_purge_old_database_data(s, keep_image_days=1, vacuum=True)
+            extra = auto_purge_old_database_data(s, keep_image_days=1, compress_oversize=True, vacuum=True)
             for k, v in extra.items():
                 purged[k] = purged.get(k, 0) + int(v or 0)
             after_stats = get_database_storage_stats(s)
 
     inc_msg = (
         f"Database storage reached {used_mb:.1f} MB / 500 MB ({used_pct:.1f}%). "
-        f"Auto-purged: {purged.get('report_images', 0)} images, {purged.get('etl_runs', 0)} ETL runs, "
-        f"{purged.get('audit_logs', 0)} audit logs. Storage after: {after_stats['total_mb']:.1f} MB ({after_stats['used_pct']:.1f}%)."
+        f"Auto-purged: {purged.get('report_images', 0)} images, compressed {purged.get('compressed_images', 0)} photos, "
+        f"cleaned {purged.get('quality_issues', 0)} DQ rows. Storage after: {after_stats['total_mb']:.1f} MB ({after_stats['used_pct']:.1f}%)."
     )
     inc_res = await handle_incident(
         "database_storage",
@@ -1499,10 +1905,8 @@ async def auto_guard_database_quota(target_day: date | None = None, *, notify_te
 
 async def auto_guard_system_resources(target_day: date | None = None, *, notify_telegram: bool = True) -> dict[str, Any]:
     """Every-1-minute guard: checks Server CPU, RAM, Disk, and DB Connections.
-    Alerts Detect Error topic in bilingual EN+KM whenever any resource hits >= 85%, and runs safe GC/pool cleanup.
+    Automatically runs GC + glibc malloc_trim(0) when RAM >= 80%, and alerts Detect Error if >= 85%.
     """
-    import gc
-
     res = get_system_resource_stats()
     with db.session() as s:
         st_db = get_database_storage_stats(s)
@@ -1514,11 +1918,20 @@ async def auto_guard_system_resources(target_day: date | None = None, *, notify_
     if res["cpu_warning"]:
         alerts_en.append(f"CPU high: {res['cpu_pct']}% ({res['cpu_cores']} cores)")
         alerts_km.append(f"CPU ខ្ពស់: {res['cpu_pct']}%")
-    if res["ram_warning"]:
-        gc.collect()
-        actions_taken.append("gc.collect()")
-        alerts_en.append(f"RAM high: {res['ram_used_mb']} / {res['ram_total_mb']} MB ({res['ram_pct']}%)")
-        alerts_km.append(f"RAM ជិតពេញ: {res['ram_used_mb']} / {res['ram_total_mb']} MB ({res['ram_pct']}%)")
+
+    if res["ram_pct"] >= 80.0 or res["ram_warning"]:
+        ram_rel = release_server_ram()
+        actions_taken.append(f"release_server_ram({ram_rel['before_ram_mb']}->{ram_rel['after_ram_mb']}MB)")
+        if res["ram_warning"]:
+            alerts_en.append(
+                f"RAM high: {ram_rel['before_ram_mb']} -> {ram_rel['after_ram_mb']} / {res['ram_total_mb']} MB ({ram_rel['after_ram_pct']}%)"
+            )
+            alerts_km.append(
+                f"RAM ជិតពេញ: {ram_rel['before_ram_mb']} -> {ram_rel['after_ram_mb']} / {res['ram_total_mb']} MB ({ram_rel['after_ram_pct']}%)"
+            )
+            res["ram_used_mb"] = ram_rel["after_ram_mb"]
+            res["ram_pct"] = ram_rel["after_ram_pct"]
+
     if res["disk_warning"]:
         alerts_en.append(f"Disk high: {res['disk_used_gb']} / {res['disk_total_gb']} GB ({res['disk_pct']}%)")
         alerts_km.append(f"Disk ជិតពេញ: {res['disk_used_gb']} / {res['disk_total_gb']} GB ({res['disk_pct']}%)")
@@ -1756,6 +2169,8 @@ def get_hermes_status(s) -> dict[str, Any]:
     topic_cfg = state(s, "central_topic:detect_error", {})
     return {
         "active": True,
+        "semantic_memory_enabled": True,
+        "subtask_planner_enabled": True,
         "redeploy_hook_configured": bool(os.getenv("RENDER_DEPLOY_HOOK_URL", "").strip()),
         "detect_error_topic_id": int(topic_cfg.get("topic_id") or central_topic_id(s, "detect_error") or 0),
         "today": today.isoformat(),
