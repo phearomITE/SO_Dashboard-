@@ -561,6 +561,45 @@ def test_hermes_prompt_injection_and_llm_budget_cap_and_trace_id(monkeypatch):
         db.engine.dispose()
 
 
+def test_hermes_security_shield_and_e2e_canary():
+    from app.hermes.canary import run_e2e_canary
+    from app.hermes.security import SHIELD, detect_attack_payload
+
+    db.connect("sqlite:///:memory:")
+    try:
+        # 1. SQLi / XSS / Path-Traversal detection
+        assert detect_attack_payload("/api/v1/admin/roster", "q=1 UNION SELECT * FROM users") == "SQL_INJECTION"
+        assert detect_attack_payload("/api/v1/admin/roster", "q=<script>alert(1)</script>") == "XSS_PAYLOAD"
+        assert detect_attack_payload("/../../etc/passwd", "") == "PATH_TRAVERSAL"
+        assert detect_attack_payload("/api/v1/admin/hermes/status", "day=2026-11-25") is None
+
+        # 2. Brute-force IP auto-ban after 8 failed auth hits
+        SHIELD.reset()
+        ip = "198.51.100.25"
+        for i in range(7):
+            banned, cnt = SHIELD.record_auth_failure(ip, now_m=1000.0 + i)
+            assert banned is False
+            assert cnt == i + 1
+        banned, cnt = SHIELD.record_auth_failure(ip, now_m=1010.0)
+        assert banned is True
+        assert cnt == 8
+        is_blk, wait_sec, reason = SHIELD.is_blocked(ip, now_m=1015.0)
+        assert is_blk is True
+        assert wait_sec > 1700
+        assert "brute_force_auth" in reason
+        SHIELD.reset()
+
+        # 3. Synthetic E2E Canary probe passes 3/3
+        canary = run_e2e_canary()
+        assert canary["ok"] is True
+        assert canary["passed"] == 3
+        assert canary["total"] == 3
+        assert canary["db_latency_ms"] >= 0.0
+    finally:
+        db.engine.dispose()
+
+
+
 
 
 

@@ -31,6 +31,16 @@ from app.hermes.planner import (
     decide_autonomy_tier,
     plan_incident_subtasks,
 )
+from app.hermes.canary import (
+    get_last_canary_result,
+    run_canary_if_due,
+    run_e2e_canary,
+)
+from app.hermes.security import (
+    SHIELD,
+    SecurityShieldMiddleware,
+    detect_attack_payload,
+)
 from app.hermes.tools import (
     TOOL_REGISTRY,
     ToolSpec,

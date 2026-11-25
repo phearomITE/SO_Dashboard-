@@ -1808,7 +1808,12 @@ async def autonomous_minute_audit(target_day: date | None = None, *, notify_if_c
     # 4. Server Resource Guard (CPU, RAM, Disk, DB Connections >= 85% alert)
     resource_res = await auto_guard_system_resources(target_day=day, notify_telegram=True)
 
-    # 5. 100% zero-miss Banner_Report & Parasol forwarding audit & auto-heal
+    # 5. Synthetic E2E Canary Probe (every 5 minutes, auto-heals if core probes fail)
+    from app.hermes.canary import run_canary_if_due
+
+    canary_res = await run_canary_if_due(target_day=day)
+
+    # 6. 100% zero-miss Banner_Report & Parasol forwarding audit & auto-heal
     fwd_res = await audit_and_heal_forwarding(target_day=day, notify_if_clean=notify_if_clean, emit_incident=True)
 
     return {
@@ -1817,6 +1822,7 @@ async def autonomous_minute_audit(target_day: date | None = None, *, notify_if_c
         "holiday_guard": holiday_res,
         "storage_guard": quota_res,
         "resource_guard": resource_res,
+        "canary": canary_res,
         **fwd_res,
     }
 
@@ -1982,10 +1988,15 @@ def get_hermes_status(s) -> dict[str, Any]:
         for pb in s.scalars(select(HermesPlaybook).order_by(desc(HermesPlaybook.success_count), desc(HermesPlaybook.updated_at)).limit(20))
     ]
     topic_cfg = state(s, "central_topic:detect_error", {})
+    from app.hermes.canary import get_last_canary_result
+    from app.hermes.security import SHIELD
+
     return {
         "active": True,
         "semantic_memory_enabled": True,
         "subtask_planner_enabled": True,
+        "security": SHIELD.snapshot(),
+        "canary": get_last_canary_result(),
         "redeploy_hook_configured": bool(os.getenv("RENDER_DEPLOY_HOOK_URL", "").strip()),
         "detect_error_topic_id": int(topic_cfg.get("topic_id") or central_topic_id(s, "detect_error") or 0),
         "today": today.isoformat(),

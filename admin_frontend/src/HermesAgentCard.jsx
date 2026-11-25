@@ -190,6 +190,14 @@ export default function HermesAgentCard({ api }) {
               {st?.resources?.cpu_pct ?? 0}% · {st?.resources?.ram_pct ?? 0}%
             </div>
           </div>
+          <div style={{ padding: "10px 12px", borderRadius: 10, background: st?.canary?.ok === false ? "#fef2f2" : "#f8fafc", border: `1px solid ${st?.canary?.ok === false ? "#fca5a5" : "#e2e8f0"}` }}>
+            <div style={{ fontSize: 11, fontWeight: 700, color: "#64748b", textTransform: "uppercase" }}>
+              Shield · E2E Canary
+            </div>
+            <div style={{ fontSize: 15, fontWeight: 800, color: st?.canary?.ok === false ? "#b91c1c" : "#15803d", marginTop: 4 }}>
+              🛡️ {st?.security?.active_blocked_ips ?? 0} ban · {st?.canary?.passed ?? 3}/{st?.canary?.total ?? 3} ({st?.canary?.db_latency_ms ?? 0}ms)
+            </div>
+          </div>
         </div>
       )}
 
