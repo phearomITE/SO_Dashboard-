@@ -51,13 +51,13 @@ def test_export_live_gp_reports_populates_checkins_without_scraping(tmp_path):
         try:
             gp = wb["Report GP"]
             assert gp["B10"].value == "R1"
-            assert gp["D10"].value == 2  # Total All SO (1 SO + 1 SS)
+            assert gp["D10"].value == "=E10+F10"  # Total All SO formula (SO + SS)
             assert gp["E10"].value == 1  # SO
             assert gp["F10"].value == 1  # SS
-            assert gp["G10"].value == 1  # AL = Total All SO (2) - Active (1) = 1
+            assert gp["G10"].value == "=MAX(0,D10-H10)"  # AL = Total All SO - Active
             assert gp["H10"].value == 1  # Active (only 1 checked-in actor, not full roster 2)
             assert gp["D18"].value == "=SUM(D10:D17)"
-            assert gp["G18"].value == "=MAX(0,D18-H18)"
+            assert gp["G18"].value == "=SUM(G10:G17)"
             assert gp["H18"].value == "=SUM(H10:H17)"
             assert gp["I10"].value == 2  # Districts
             assert gp["J10"].value == 2  # Communes
@@ -73,14 +73,14 @@ def test_export_live_gp_reports_populates_checkins_without_scraping(tmp_path):
 
             dlr = wb["Report with Dealer"]
             ca1_row = next(r for r in range(10, 75) if dlr.cell(r, 3).value == "CA1")
-            assert dlr.cell(ca1_row, 4).value == 2  # Total All SO
-            assert dlr.cell(ca1_row, 7).value == 1  # AL = Total All SO - Active
+            assert dlr.cell(ca1_row, 4).value == f"=E{ca1_row}+F{ca1_row}"  # Total All SO formula
+            assert dlr.cell(ca1_row, 7).value == f"=MAX(0,D{ca1_row}-H{ca1_row})"  # AL formula
             assert dlr.cell(ca1_row, 8).value == 1  # Active checked-in actor
             assert dlr.cell(ca1_row, 11).value == 2
             assert dlr.cell(ca1_row, 12).value == f"=IFERROR(K{ca1_row}/H{ca1_row},0)"
             assert dlr.cell(ca1_row, 12).number_format == "0"
             assert dlr["D75"].value == "=SUM(D10:D74)"
-            assert dlr["G75"].value == "=MAX(0,D75-H75)"
+            assert dlr["G75"].value == "=SUM(G10:G74)"
             assert dlr["H75"].value == "=SUM(H10:H74)"
             assert dlr["L75"].value == "=SUM(L10:L74)"
             assert dlr["L75"].number_format == "0"

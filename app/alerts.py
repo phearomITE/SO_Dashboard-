@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from telegram.error import RetryAfter
 from app import db
 from app.config import CENTRAL_ALERT_CHAT_ID,CENTRAL_ALERT_TOPIC_ID,CENTRAL_ALERT_TOPIC_IDS
 from app.db import state,put
@@ -41,7 +42,19 @@ async def send_central_alert(application,key,text,parse_mode=None,category=None,
     if parse_mode:kwargs['parse_mode']=parse_mode
     if topic_id:kwargs['message_thread_id']=topic_id
     try:
-        message=await application.bot.send_message(chat_id,text,**kwargs)
+        message=None
+        for attempt in range(3):
+            try:
+                message=await application.bot.send_message(chat_id,text,**kwargs)
+                break
+            except RetryAfter as exc:
+                if attempt>=2:
+                    raise
+                wait=min(float(getattr(exc,'retry_after',3.0) or 3.0)+0.5,35.0)
+                log.warning('Central alert RetryAfter %.1fs chat=%s key=%s',wait,chat_id,key)
+                await asyncio.sleep(wait)
+        if message is None:
+            return None
         with db.session() as s:
             put(s,unique,{'sent':True,'at':db.now().isoformat(),'message_id':message.message_id,
                           'chat_id':chat_id,'category':category or 'default','topic_id':topic_id or 0})

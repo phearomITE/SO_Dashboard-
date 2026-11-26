@@ -176,13 +176,16 @@ async def check_window(app,gid,start,end):
 _ORIGINAL_CHECK_WINDOW=check_window
 
 async def _mirror_central_alerts(app,payloads):
-    """Mirror delivered missing alerts to Group_SO_Controll without blocking dealer groups."""
-    for key,text in payloads:
-        try:
-            await send_central_alert(app,key,text,parse_mode='HTML',category='missing_report')
-            await asyncio.sleep(0.15)
-        except Exception:
-            log.exception('Background central alert mirror failed key=%s',key)
+    """Mirror delivered missing alerts to Group_SO_Controll serially with safe supergroup pacing
+    (~20 msgs/min) so Telegram never drops messages with 429 RetryAfter."""
+    lock=app.bot_data.setdefault('central_missing_lock',asyncio.Lock())
+    async with lock:
+        for key,text in payloads:
+            try:
+                await send_central_alert(app,key,text,parse_mode='HTML',category='missing_report')
+                await asyncio.sleep(3.1)
+            except Exception:
+                log.exception('Background central alert mirror failed key=%s',key)
 
 async def _check_window_batch(app,pending_gids,start,end):
     """Evaluate all pending groups for one reporting window in a single batched DB pass
