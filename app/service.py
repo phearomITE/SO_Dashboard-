@@ -16,6 +16,7 @@ from app.question_settings import question_enabled
 
 log=logging.getLogger(__name__)
 SEND_CONCURRENCY=8
+BOUNDARY_GRACE=timedelta(seconds=60)
 QUESTIONS=[
  'បងមិចយូរទម្លាក់Report ម៉េស?មានបញ្ហាអ្វី?សូមផ្ដល់ចម្លើយផង🙏',
  'បងមានបញ្ហាអ្វីបានមិនទាន់ទម្លាក់Report?សូមបងឆ្លើយប្រាប់មូលហេតុផង🙏',
@@ -128,17 +129,19 @@ async def check_window(app,gid,start,end):
         g=s.get(Group,gid)
         if not g or not enabled(g):return
         day_start=start.replace(hour=0,minute=0,second=0,microsecond=0)
-        es=list(s.scalars(select(Event).where(Event.chat==gid,Event.at>=day_start,Event.at<end)))
+        grace_end=end+BOUNDARY_GRACE
+        es=list(s.scalars(select(Event).where(Event.chat==gid,Event.at>=day_start,Event.at<=grace_end)))
         visits=link_visits(es)
         # A completed outlet for this deadline requires both pieces of evidence
-        # inside the same half-open reporting window. A direct reply must not
-        # pull an old GPS pin into a later window.
+        # inside this reporting window (with a 60s boundary grace for pairs that
+        # straddle :00/:30). A direct reply must never pull an old GPS pin from
+        # an earlier window (< start) into this window.
         submitted={
             v['event'].uid
             for v in visits
             if v['pin']
-            and start <= v['event'].at < end
-            and start <= v['pin'].at < end
+            and start <= v['event'].at <= grace_end
+            and start <= v['pin'].at <= grace_end
         }
         state_map=_load_states_by_prefix(s,'roster_override:',f'excluded:{gid}:',f'leave:{gid}:')
         leave_pairs={(gid,uid) for uid in s.scalars(select(Leave.uid).where(Leave.chat==gid,Leave.start<end,Leave.end>start))}
@@ -187,6 +190,7 @@ async def _check_window_batch(app,pending_gids,start,end):
     if not pending_gids:
         return
     day_start=start.replace(hour=0,minute=0,second=0,microsecond=0)
+    grace_end=end+BOUNDARY_GRACE
 
     def _prepare_batch():
         with db.session() as s:
@@ -202,7 +206,7 @@ async def _check_window_batch(app,pending_gids,start,end):
                 Leave.chat.in_(active_gids),Leave.start<end,Leave.end>start
             )).all())
             events_by_chat={}
-            for ev in s.scalars(select(Event).where(Event.chat.in_(active_gids),Event.at>=day_start,Event.at<end)):
+            for ev in s.scalars(select(Event).where(Event.chat.in_(active_gids),Event.at>=day_start,Event.at<=grace_end)):
                 events_by_chat.setdefault(ev.chat,[]).append(ev)
             missing_rows=list(s.scalars(select(Missing).where(
                 Missing.chat.in_(active_gids),Missing.start>=day_start,Missing.start<=start
@@ -218,7 +222,7 @@ async def _check_window_batch(app,pending_gids,start,end):
                 for c in s.scalars(select(Controller).where(Controller.code.in_(codes))):
                     ctrls_by_code.setdefault(c.code,[]).append(c)
 
-            to_send=[]
+            staged=[]
             for gid in pending_gids:
                 g=groups.get(gid)
                 if not g:
@@ -228,8 +232,8 @@ async def _check_window_batch(app,pending_gids,start,end):
                     v['event'].uid
                     for v in visits
                     if v['pin']
-                    and start <= v['event'].at < end
-                    and start <= v['pin'].at < end
+                    and start <= v['event'].at <= grace_end
+                    and start <= v['pin'].at <= grace_end
                 }
                 group_missing=[]
                 for r in members(s,g,_roster=roster_rows,_states=state_map):
@@ -246,16 +250,15 @@ async def _check_window_batch(app,pending_gids,start,end):
                 if not group_missing:
                     put(s,f'checked:{gid}:{start.isoformat()}',{'done':True})
                     continue
-                s.flush()
                 entries=[(m.uid,m.person,count_by_chat_uid.get((gid,m.uid),1)) for m in group_missing]
                 ctrl_txt=_format_controllers(ctrls_by_code.get(g.code,[]))
                 text=_build_missing_text(g,start,end,entries,ctrl_txt)
-                to_send.append({
-                    'gid':gid,
-                    'topic':g.topic,
-                    'missing_ids':[m.id for m in group_missing],
-                    'text':text,
-                })
+                staged.append((gid,g.topic,group_missing,text))
+            s.flush()
+            to_send=[
+                {'gid':gid,'topic':topic,'missing_ids':[m.id for m in gms],'text':text}
+                for gid,topic,gms,text in staged
+            ]
             s.commit()
             return to_send
 
@@ -296,7 +299,15 @@ async def _check_window_batch(app,pending_gids,start,end):
                 put(s,f'checked:{gid}:{start.isoformat()}',{'done':True})
             s.commit()
 
-    await _run_db(_record_delivered)
+    for attempt in range(3):
+        try:
+            await _run_db(_record_delivered)
+            break
+        except Exception:
+            if attempt==2:
+                log.exception('Failed to persist delivered missing alert IDs after retries')
+            else:
+                await asyncio.sleep(1.0)
 
     central_payloads=[(f'missing:{gid}:{start.isoformat()}',text) for gid,_,_,_,text in delivered]
     if hasattr(app,'create_task'):

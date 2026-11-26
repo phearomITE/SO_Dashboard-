@@ -67,7 +67,8 @@ async def auto_refresh_warehouse(application,trigger):
     is_bg=trig in _BACKGROUND_WAREHOUSE_TRIGGERS or trig.startswith('activity:')
     if is_bg:
         last_done=float(bot_data.get('warehouse_last_done',0.0) or 0.0)
-        if time.monotonic()-last_done<15.0:
+        bg_cooldown=90.0 if (os.getenv('RENDER') or os.getenv('DATABASE_URL')) else 15.0
+        if time.monotonic()-last_done<bg_cooldown:
             return bot_data.get('warehouse_last_result')
         if int(bot_data.get('warehouse_bg_waiting',0) or 0)>=1:
             return bot_data.get('warehouse_last_result')
@@ -1639,8 +1640,8 @@ async def post_init(app):
     app.job_queue.run_repeating(tick,interval=10,first=10,job_kwargs={'max_instances':1,'coalesce':True,'misfire_grace_time':60})
     app.job_queue.run_repeating(
         hermes_forwarding_audit_job,
-        interval=60,
-        first=30,
+        interval=90,
+        first=45,
         name='hermes_autonomous_audit_1m',
         job_kwargs={'max_instances': 1, 'coalesce': True, 'misfire_grace_time': 45},
     )

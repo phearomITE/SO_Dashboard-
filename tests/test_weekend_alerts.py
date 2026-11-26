@@ -187,3 +187,45 @@ def test_batch_tick_delivers_missing_alerts_across_groups_without_duplicates(mon
         assert len(sent_chats) == 1
     finally:
         db.engine.dispose()
+
+
+def test_boundary_grace_prevents_false_alert_when_report_straddles_window_end(monkeypatch):
+    db.connect("sqlite:///:memory:")
+    try:
+        day = 18  # Wednesday
+        now_at = datetime(2026, 11, day, 11, 0, 10)
+        with db.session() as session:
+            session.add(db.Group(id=-201, title="R5-KTH2 Execution Excellent", code="R5-KTH2", active=1))
+            session.add(db.Roster(employee="E10", uid=2001, name="Bunchhen SO", region="R5", dealer="KTH2", position="SO", active=1))
+            session.add(db.Roster(employee="E11", uid=2002, name="Missing SO", region="R5", dealer="KTH2", position="SO", active=1))
+            # Bunchhen sent photo at 10:59:55 and GPS pin at 11:00:04 (straddling 11:00 boundary)
+            session.add(db.Event(chat=-201, mid=10, uid=2001, at=datetime(2026, 11, day, 10, 59, 55), kind="photo", data={}))
+            session.add(db.Event(chat=-201, mid=11, uid=2001, at=datetime(2026, 11, day, 11, 0, 4), kind="pin", data={"lat": 12.65, "lon": 104.91}))
+            db.put(session, "alert_interval_minutes", {
+                "minutes": 30, "changed_at": datetime(2026, 11, day, 10, 25).isoformat(),
+            })
+
+        monkeypatch.setattr(service, "enabled", lambda group: True)
+        monkeypatch.setattr(db, "now", lambda: now_at)
+        monkeypatch.setattr(bot_control, "now", lambda: now_at)
+        monkeypatch.setattr(service, "send_central_alert", AsyncMock())
+
+        sent_texts = []
+
+        async def fake_send_message(chat_id, text, **kwargs):
+            sent_texts.append(text)
+            return SimpleNamespace(message_id=700)
+
+        app = SimpleNamespace(
+            running=True,
+            updater=SimpleNamespace(running=True),
+            bot=SimpleNamespace(send_message=AsyncMock(side_effect=fake_send_message)),
+            bot_data={"started": datetime(2026, 11, day, 10, 25)},
+        )
+
+        asyncio.run(service.tick(SimpleNamespace(application=app)))
+        assert len(sent_texts) == 1
+        assert "Bunchhen SO" not in sent_texts[0]
+        assert "Missing SO" in sent_texts[0]
+    finally:
+        db.engine.dispose()
