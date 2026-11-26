@@ -707,6 +707,35 @@ def snapshot(day: date | None = Query(default=None),
           AND l.start<(:win_end + interval '1 day') AND l."end">:win_start
         ORDER BY r.region,r.dealer,r.name,r.employee,l.recorded_at DESC,l.id DESC
     """, {"win_start": win_start, "win_end": win_end})
+    from app.performance_analytics import is_auto_al_active
+    if is_auto_al_active(win_end) and win_end.weekday() < 5:
+        checked_emps = {str(c.get("employee_id") or "").strip() for c in checkins if c.get("employee_id")}
+        checked_uids = {str(c.get("telegram_id") or "").strip() for c in checkins if c.get("telegram_id")}
+        existing_leave_emps = {str(lv.get("employee_id") or "").strip() for lv in leaves if lv.get("employee_id")}
+        existing_leave_uids = {str(lv.get("telegram_id") or "").strip() for lv in leaves if lv.get("telegram_id")}
+        win_start_iso = f"{win_start.isoformat()}T00:00:00"
+        win_end_iso = f"{(win_end + timedelta(days=1)).isoformat()}T00:00:00"
+        for rr in roster:
+            emp_id = str(rr.get("employee_id") or "").strip()
+            uid_s = str(rr.get("telegram_id") or "").strip()
+            if (emp_id and emp_id in checked_emps) or (uid_s and uid_s in checked_uids):
+                continue
+            if (emp_id and emp_id in existing_leave_emps) or (uid_s and uid_s in existing_leave_uids):
+                continue
+            leaves.append({
+                "employee_id": emp_id,
+                "telegram_id": rr.get("telegram_id"),
+                "real_name": rr.get("real_name") or "",
+                "region": rr.get("region") or "",
+                "dealer": rr.get("dealer") or "",
+                "position": rr.get("position") or "SO",
+                "source": "Auto AL (16:00 ICT)",
+                "leave_start": win_start_iso,
+                "leave_end": win_end_iso,
+            })
+            if emp_id: existing_leave_emps.add(emp_id)
+            if uid_s: existing_leave_uids.add(uid_s)
+        ops["al_count"] = max(int(ops.get("al_count") or 0), len({str(lv.get("employee_id") or lv.get("telegram_id") or "") for lv in leaves if (lv.get("employee_id") or lv.get("telegram_id"))}))
     missing_rows = _query_rows("""SELECT DISTINCT ON (m.uid)
                m.uid AS telegram_id,
                coalesce(r.employee,nullif(m.person->>'employee',''),'') AS employee_id,

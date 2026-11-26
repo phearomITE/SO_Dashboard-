@@ -631,14 +631,17 @@ def _write_gp_workbook_for_day(conn: Session, target_day: date, template_path: P
             for mkey, _, _ in REPORT_METRICS:
                 dlr_metrics[(dlr, mkey, ot)] += float(v[mkey])
 
+    from app.performance_analytics import is_auto_al_active
+    auto_al = is_auto_al_active(win_end)
     dlr_active: dict[str, int] = {}
     dlr_total_all_so: dict[str, int] = {}
     for dlr in CANONICAL_DEALER_TO_REGION:
         outlets = dlr_visits[dlr]
         dlr_total_all_so[dlr] = dlr_so[dlr] + dlr_ss[dlr]
         dlr_active[dlr] = len(dlr_actors[dlr]) or (1 if outlets > 0 else 0)
-        # Business rule: SO/SS not Active = AL (Total All SO - Active)
-        dlr_al[dlr] = max(0, dlr_total_all_so[dlr] - dlr_active[dlr])
+        # Business rule: at/after 16:00 PM ICT (or past dates), SO/SS not Active = AL
+        if auto_al:
+            dlr_al[dlr] = max(0, dlr_total_all_so[dlr] - dlr_active[dlr])
 
     reg_total_all_so: dict[str, int] = defaultdict(int)
     reg_so_rollup: dict[str, int] = defaultdict(int)
@@ -653,6 +656,7 @@ def _write_gp_workbook_for_day(conn: Session, target_day: date, template_path: P
     for dlr, reg in CANONICAL_DEALER_TO_REGION.items():
         reg_so_rollup[reg] += dlr_so[dlr]
         reg_ss_rollup[reg] += dlr_ss[dlr]
+        reg_al_rollup[reg] += dlr_al[dlr]
         reg_active[reg] += dlr_active[dlr]
         reg_district_cnt[reg] += len(dlr_districts[dlr])
         reg_commune_cnt[reg] += len(dlr_communes[dlr])
@@ -662,7 +666,8 @@ def _write_gp_workbook_for_day(conn: Session, target_day: date, template_path: P
                 reg_metrics[(reg, mkey, ot)] += dlr_metrics[(dlr, mkey, ot)]
     for reg in set(CANONICAL_DEALER_TO_REGION.values()):
         reg_total_all_so[reg] = reg_so_rollup[reg] + reg_ss_rollup[reg]
-        reg_al_rollup[reg] = max(0, reg_total_all_so[reg] - reg_active[reg])
+        if auto_al:
+            reg_al_rollup[reg] = max(0, reg_total_all_so[reg] - reg_active[reg])
 
     tot_districts = sum(reg_district_cnt.values())
     tot_communes = sum(reg_commune_cnt.values())
@@ -1127,14 +1132,16 @@ def build_live_gp_structured(start_date: str, end_date: str) -> dict:
     ordered_dealers = sorted(CANONICAL_DEALER_TO_REGION.items(), key=lambda item: (item[1], item[0]))
     dealers_out = []
     dealers_by_region: dict[str, list[dict]] = defaultdict(list)
+    from app.performance_analytics import is_auto_al_active
+    auto_al = is_auto_al_active(end)
     for dlr, reg in ordered_dealers:
         so = dlr_so[dlr]
         ss = dlr_ss[dlr]
         total_all_so = so + ss
         outlets = dlr_visits[dlr]
         active = len(dlr_actors[dlr]) or (1 if outlets > 0 else 0)
-        # Business rule: SO/SS not Active = AL (Total All SO - Active)
-        al = max(0, total_all_so - active)
+        # Business rule: at/after 16:00 PM ICT (or past dates), SO/SS not Active = AL
+        al = max(0, total_all_so - active) if auto_al else dlr_al[dlr]
         avg_int = max(1, int(round(outlets / active))) if (outlets > 0 and active > 0) else 0
         m_vals = {
             f"{mkey}:{ot}": int(dlr_metrics[(dlr, mkey, ot)])
@@ -1172,7 +1179,7 @@ def build_live_gp_structured(start_date: str, end_date: str) -> dict:
         ss = sum(d["ss"] for d in r_dealers)
         total_all_so = so + ss
         active = sum(d["active"] for d in r_dealers)
-        al = max(0, total_all_so - active)
+        al = max(0, total_all_so - active) if auto_al else sum(d["al"] for d in r_dealers)
         districts = sum(d["district"] for d in r_dealers)
         communes = sum(d["commune"] for d in r_dealers)
         outlets = sum(d["outlets"] for d in r_dealers)
@@ -1206,7 +1213,7 @@ def build_live_gp_structured(start_date: str, end_date: str) -> dict:
         })
 
     tot_all_so = tot_so + tot_ss
-    tot_al = max(0, tot_all_so - tot_active)
+    tot_al = max(0, tot_all_so - tot_active) if auto_al else sum(r["al"] for r in regions_out)
     region_avg_sum = sum(int(r.get("avg_outlets") or 0) for r in regions_out)
     dealer_avg_sum = sum(int(d.get("avg_outlets") or 0) for d in dealers_out)
     result = {

@@ -14,6 +14,115 @@ from app.db import Controller, Event, Group, Leave, Missing, Roster, SilverVisit
 from app.english_geo import normalize_checkin_geo
 from app.miss_report import EXCLUDED_CHAT_IDS, _is_test_group, _uid_str, _valid_geo
 
+AUTO_AL_HOUR = 16  # 16:00 PM Cambodia Time (ICT)
+
+
+def is_auto_al_active(target_day: date, now_dt: datetime | None = None) -> bool:
+    """True when non-active SO/SS automatically count as AL:
+    - Any past date (< today), OR
+    - Today at or after 16:00 PM ICT (now.hour >= 16).
+    Before 16:00 PM ICT on today, only explicitly recorded Leave rows count as AL."""
+    cur = now_dt or db.now()
+    today = cur.date()
+    if target_day < today:
+        return True
+    if target_day == today and cur.hour >= AUTO_AL_HOUR:
+        return True
+    return False
+
+
+def auto_record_daily_al(target_day: date | None = None) -> dict[str, Any]:
+    """At 16:00 PM ICT on active working days, persist Auto AL (16:00 ICT) for active SO/SS with 0 check-ins."""
+    from app.bot_control import is_working_day, khmer_holiday_name
+
+    cur_now = db.now()
+    day = target_day or cur_now.date()
+    day_start = datetime.combine(day, datetime.min.time())
+    day_end = day_start + timedelta(days=1)
+
+    with db.session() as s:
+        if not is_working_day(day_start, s=s) or khmer_holiday_name(day_start, s=s):
+            return {"date": day.isoformat(), "skipped": True, "recorded": 0}
+
+        group_by_code: dict[str, int] = {}
+        excluded_chats = set(EXCLUDED_CHAT_IDS)
+        for g in s.scalars(select(Group)).all():
+            if _is_test_group(g.title, g.code):
+                excluded_chats.add(int(g.id))
+            elif g.active and g.code:
+                group_by_code.setdefault(str(g.code).strip().upper(), int(g.id))
+
+        active_uids: set[int] = set()
+        active_emps: set[str] = set()
+        for v in s.execute(
+            select(SilverVisit.chat_id, SilverVisit.employee_id, SilverVisit.telegram_id).where(
+                SilverVisit.report_date == day
+            )
+        ):
+            if int(v.chat_id or 0) in excluded_chats:
+                continue
+            if v.employee_id:
+                active_emps.add(str(v.employee_id).strip())
+            if v.telegram_id:
+                active_uids.add(int(v.telegram_id))
+
+        for ev in s.execute(
+            select(Event.chat, Event.uid, Event.data).where(
+                Event.kind == "pin",
+                Event.at >= day_start,
+                Event.at < day_end,
+            )
+        ):
+            if int(ev.chat or 0) in excluded_chats or not _valid_geo(ev.data):
+                continue
+            if ev.uid:
+                active_uids.add(int(ev.uid))
+            emp = str(((ev.data or {}).get("person") or {}).get("employee") or "").strip()
+            if emp:
+                active_emps.add(emp)
+
+        existing_leaves = s.scalars(
+            select(Leave).where(Leave.start < day_end, Leave.end > day_start)
+        ).all()
+        leave_uids = {int(lv.uid) for lv in existing_leaves if lv.uid}
+        leave_emps = {str(lv.employee or "").strip() for lv in existing_leaves if lv.employee}
+
+        recorded = 0
+        for r in s.scalars(select(Roster).where(Roster.active == 1)).all():
+            pos = str(r.position or "SO").strip().upper()
+            if pos not in ("SO", "SS"):
+                continue
+            emp_id = str(r.employee or "").strip()
+            uid = int(r.uid or 0)
+            if (emp_id and emp_id in active_emps) or (uid and uid in active_uids):
+                continue
+            if (emp_id and emp_id in leave_emps) or (uid and uid in leave_uids):
+                continue
+            reg = str(r.region or "").strip().upper()
+            dlr = str(r.dealer or "").strip().upper()
+            chat_id = group_by_code.get(f"{reg}-{dlr}", 0)
+            s.add(Leave(
+                chat=chat_id,
+                uid=uid,
+                employee=emp_id or str(uid),
+                name=str(r.name or "").strip(),
+                region=reg,
+                dealer=dlr,
+                position=pos,
+                start=day_start,
+                end=day_end,
+                source="Auto AL (16:00 ICT)",
+                recorded_by=0,
+                recorded_at=cur_now,
+            ))
+            if uid:
+                leave_uids.add(uid)
+            if emp_id:
+                leave_emps.add(emp_id)
+            recorded += 1
+        s.commit()
+    return {"date": day.isoformat(), "skipped": False, "recorded": recorded}
+
 
 def _resolve_controller_label(region: str, dealer: str, ctrl_by_code: dict[str, list[str]]) -> str:
     names: list[str] = []
@@ -420,6 +529,26 @@ def build_performance_report(engine, start: date, end: date,
             dlr_al_pkeys[(r_up, d_up)].add(pkey)
             cur += timedelta(days=1)
 
+    # Auto AL at/after 16:00 PM ICT (and for past working days): any active roster SO/SS
+    # with 0 check-ins on that working day automatically counts as AL.
+    now_ict = db.now()
+    cur_d = start
+    while cur_d <= end:
+        if cur_d.weekday() < 5 and is_auto_al_active(cur_d, now_ict):
+            day_act = day_active_pkeys.get(cur_d, set())
+            for r in roster_list:
+                pkey = f"emp:{str(r.employee).strip()}"
+                if pkey in day_act or pkey in al_pkeys_by_day[cur_d]:
+                    continue
+                r_up = str(r.region or "").strip().upper() or "—"
+                d_up = str(r.dealer or "").strip().upper() or "—"
+                al_days_set_by_person[pkey].add(cur_d)
+                al_pkeys_by_day[cur_d].add(pkey)
+                al_cube_pkeys[(cur_d.isoformat(), r_up, d_up)].add(pkey)
+                reg_al_pkeys[r_up].add(pkey)
+                dlr_al_pkeys[(r_up, d_up)].add(pkey)
+        cur_d += timedelta(days=1)
+
     # Missing reports
     total_miss = 0
     person_misses: dict[str, int] = defaultdict(int)
@@ -662,6 +791,7 @@ def build_al_report(engine, day: date, start: date | None = None, end: date | No
         recent_pins = conn.scalars(
             select(Event).where(
                 Event.kind.in_(("pin", "form")),
+                Event.at >= win_start_dt - timedelta(days=7),
                 Event.at < win_end_dt,
             ).order_by(Event.at.desc(), Event.mid.desc())
         ).all()
@@ -741,9 +871,18 @@ def build_al_report(engine, day: date, start: date | None = None, end: date | No
         future_leaves = [lv for lv in person_leaves if lv.start >= win_end_dt]
 
         has_checkin = (emp_id in checkin_emps) or (uid_s in checkin_uids)
+        auto_al_now = is_auto_al_active(win_end) and win_end.weekday() < 5
 
         if active_leaves:
             leave_status, leave_type_label, leave_from, leave_to, sources = _classify_leave_span(active_leaves)
+            status_kind = "on_leave"
+            status_label = "On leave"
+        elif auto_al_now and not has_checkin:
+            leave_status = "AL Full Day"
+            leave_type_label = "Auto AL (16:00)"
+            leave_from = win_start.isoformat()
+            leave_to = win_end.isoformat()
+            sources = "Auto AL (16:00 ICT)"
             status_kind = "on_leave"
             status_label = "On leave"
         elif future_leaves:

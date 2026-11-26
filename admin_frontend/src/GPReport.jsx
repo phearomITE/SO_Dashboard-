@@ -456,7 +456,7 @@ export default function GPReport({ api }) {
         <div className="sa-gp-kpi">
           <span className="k-label">ANNUAL LEAVE (AL)</span>
           <strong className="k-val">{fmtInt(summary.al)}</strong>
-          <small>Not active (Total All SO − Active)</small>
+          <small>Auto at 16:00 ICT (Not Active = AL)</small>
         </div>
         <div className="sa-gp-kpi">
           <span className="k-label">VISIT COVERAGE</span>

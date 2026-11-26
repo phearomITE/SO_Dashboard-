@@ -1638,6 +1638,17 @@ async def hermes_daily_summary_job(context):
     except Exception:
         log.exception('Hermes 23:15 daily summary job failed')
 
+async def auto_al_16_00_job(context):
+    """At 16:00 PM ICT on active working days, automatically mark non-active SO/SS as AL across all dashboard pages."""
+    try:
+        from app.performance_analytics import auto_record_daily_al
+        res = await asyncio.to_thread(auto_record_daily_al, db.now().date())
+        log.info('Auto 16:00 AL job completed: %s', res)
+        if res.get('recorded', 0) > 0:
+            schedule_warehouse_refresh(context.application, 'auto_al_16_00')
+    except Exception:
+        log.exception('Auto 16:00 AL job failed')
+
 async def nightly_history_recovery_job(context):
     """Automatically backfill missed pins & reports across all groups every day at 23:00 ICT."""
     try:
@@ -1668,6 +1679,12 @@ async def post_init(app):
         job_kwargs={'max_instances': 1, 'coalesce': True, 'misfire_grace_time': 45},
     )
     from datetime import time as dt_time
+    app.job_queue.run_daily(
+        auto_al_16_00_job,
+        time=dt_time(16, 0, tzinfo=TZ),
+        name='auto_al_16_00',
+        job_kwargs={'max_instances': 1, 'coalesce': True, 'misfire_grace_time': 1800},
+    )
     app.job_queue.run_daily(
         nightly_history_recovery_job,
         time=dt_time(23, 0, tzinfo=TZ),

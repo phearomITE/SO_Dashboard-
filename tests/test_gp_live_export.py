@@ -214,3 +214,42 @@ def test_build_live_gp_structured_exact_sums_and_no_unpinned_double_count():
         assert data["summary"]["al"] == max(0, data["summary"]["total_all_so"] - data["summary"]["active"])
     finally:
         db.engine.dispose()
+
+
+def test_auto_al_cutoff_at_16_00_ict(monkeypatch):
+    from app.gp_live_export import build_live_gp_structured
+    from app.performance_analytics import build_al_report, build_performance_report, is_auto_al_active
+
+    db.connect("sqlite:///:memory:")
+    try:
+        day = date(2026, 11, 26)  # Thursday (weekday)
+        with db.session() as session:
+            session.add(Roster(id=1, employee="E1", uid=101, name="Active SO", region="R1", dealer="CA1", position="SO", active=1, source="excel"))
+            session.add(Roster(id=2, employee="E2", uid=102, name="Inactive SO", region="R1", dealer="CA1", position="SO", active=1, source="excel"))
+            session.add(SilverVisit(
+                visit_id=1, source_event_id=101, chat_id=-1001,
+                employee_id="E1", telegram_id=101, report_date=day,
+                submitted_at=datetime(2026, 11, 26, 9, 15),
+                latitude=11.55, longitude=104.91,
+                region="R1", dealer="CA1", position="SO", group_name="R1-CA1",
+            ))
+            session.commit()
+
+        # Before 16:00 PM ICT (15:59) -> Auto AL is OFF; only recorded Leave counts (0)
+        monkeypatch.setattr(db, "now", lambda: datetime(2026, 11, 26, 15, 59))
+        assert is_auto_al_active(day) is False
+        assert build_live_gp_structured(day.isoformat(), day.isoformat())["summary"]["al"] == 0
+        assert build_al_report(db.engine, day)["al_count"] == 0
+        assert build_performance_report(db.engine, day, day)["totals"]["al_days"] == 0
+
+        # At 16:00 PM ICT (16:00) -> Auto AL is ON; Inactive SO counts as AL across all pages (1)
+        monkeypatch.setattr(db, "now", lambda: datetime(2026, 11, 26, 16, 0))
+        assert is_auto_al_active(day) is True
+        assert build_live_gp_structured(day.isoformat(), day.isoformat())["summary"]["al"] == 1
+        al_rep = build_al_report(db.engine, day)
+        assert al_rep["al_count"] == 1
+        inactive_row = next(x for x in al_rep["items"] if x["employee_id"] == "E2")
+        assert inactive_row["source"] == "Auto AL (16:00 ICT)"
+        assert build_performance_report(db.engine, day, day)["totals"]["al_days"] == 1
+    finally:
+        db.engine.dispose()
