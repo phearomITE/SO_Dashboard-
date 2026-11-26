@@ -76,15 +76,15 @@ def _validate(path):
         if wb.sheetnames!=EXPECTED:raise ValueError('Generated workbook is missing the two required GP sheets.')
         report,dealer=wb['Report GP'],wb['Report with Dealer']
         for sheet in [report,dealer]:
-            for col in (12,16,20,24,28,32,36,40):
+            for col in (13,17,21,25,29,33,37,41):
                 if [sheet.cell(9,col+i).value for i in range(4)]!=['WS','Retail','DS','ON']:
                     raise ValueError('Execution metric outlet-type columns failed validation.')
         codes=[dealer.cell(r,3).value for r in range(10,75)]
         if len(set(codes))!=65 or not all(codes):raise ValueError('Expected 65 unique dealer rows.')
-        if report['K10'].value!='=IFERROR(J10/G10,0)':raise ValueError('Average visit formula failed validation.')
-        if (report['H18'].value,report['I18'].value)!=(dealer['H75'].value,dealer['I75'].value):
+        if report['L10'].value!='=IFERROR(K10/H10,0)':raise ValueError('Average visit formula failed validation.')
+        if (report['I18'].value,report['J18'].value)!=(dealer['I75'].value,dealer['J75'].value):
             raise ValueError('Region/dealer location totals do not reconcile.')
-        return {'sheets':len(wb.sheetnames),'dealers':65,'districts':report['H18'].value,'communes':report['I18'].value,'visits':report['J18'].value}
+        return {'sheets':len(wb.sheetnames),'dealers':65,'districts':report['I18'].value,'communes':report['J18'].value,'visits':report['K18'].value}
     finally:wb.close()
 
 async def _run_local(job,settings):

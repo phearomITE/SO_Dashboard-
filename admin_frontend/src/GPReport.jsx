@@ -106,9 +106,11 @@ export default function GPReport({ api }) {
   }, [allDealers, regionFilter, dealerFilter, q]);
 
   const regionMax = useMemo(() => {
-    const m = { so: 0, ss: 0, al: 0, active: 0, district: 0, commune: 0, outlets: 0, avg_outlets: 0 };
+    const m = { total_all_so: 0, so: 0, ss: 0, al: 0, active: 0, district: 0, commune: 0, outlets: 0, avg_outlets: 0 };
     for (const c of metricCols) m[c.key] = 0;
     for (const r of filteredRegions) {
+      const totSo = r.total_all_so ?? ((r.so || 0) + (r.ss || 0));
+      if (totSo > m.total_all_so) m.total_all_so = totSo;
       for (const k of ["so", "ss", "al", "active", "district", "commune", "outlets", "avg_outlets"]) {
         if ((r[k] || 0) > m[k]) m[k] = r[k] || 0;
       }
@@ -121,9 +123,11 @@ export default function GPReport({ api }) {
   }, [filteredRegions, metricCols]);
 
   const dealerMax = useMemo(() => {
-    const m = { so: 0, ss: 0, al: 0, active: 0, district: 0, commune: 0, outlets: 0, avg_outlets: 0 };
+    const m = { total_all_so: 0, so: 0, ss: 0, al: 0, active: 0, district: 0, commune: 0, outlets: 0, avg_outlets: 0 };
     for (const c of metricCols) m[c.key] = 0;
     for (const r of filteredDealers) {
+      const totSo = r.total_all_so ?? ((r.so || 0) + (r.ss || 0));
+      if (totSo > m.total_all_so) m.total_all_so = totSo;
       for (const k of ["so", "ss", "al", "active", "district", "commune", "outlets", "avg_outlets"]) {
         if ((r[k] || 0) > m[k]) m[k] = r[k] || 0;
       }
@@ -137,12 +141,11 @@ export default function GPReport({ api }) {
 
   const regionTotal = useMemo(() => {
     if (!regionFilter && !q && data?.region_total) return data.region_total;
-    const tot = { region: "Grand Total", so: 0, ss: 0, al: 0, active: 0, district: 0, commune: 0, outlets: 0, avg_outlets: 0, metrics: {} };
+    const tot = { region: "Grand Total", total_all_so: 0, so: 0, ss: 0, al: 0, active: 0, district: 0, commune: 0, outlets: 0, avg_outlets: 0, metrics: {} };
     for (const c of metricCols) tot.metrics[c.key] = 0;
     for (const r of filteredRegions) {
       tot.so += r.so || 0;
       tot.ss += r.ss || 0;
-      tot.al += r.al || 0;
       tot.active += r.active || 0;
       tot.district += r.district || 0;
       tot.commune += r.commune || 0;
@@ -150,16 +153,17 @@ export default function GPReport({ api }) {
       tot.avg_outlets += r.avg_outlets || 0;
       for (const c of metricCols) tot.metrics[c.key] += r.metrics?.[c.key] || 0;
     }
+    tot.total_all_so = tot.so + tot.ss;
+    tot.al = Math.max(0, tot.total_all_so - tot.active);
     return tot;
   }, [data, filteredRegions, regionFilter, q, metricCols]);
 
   const dealerTotal = useMemo(() => {
-    const tot = { region: "Grand Total", dealer: "", so: 0, ss: 0, al: 0, active: 0, district: 0, commune: 0, outlets: 0, avg_outlets: 0, metrics: {} };
+    const tot = { region: "Grand Total", dealer: "", total_all_so: 0, so: 0, ss: 0, al: 0, active: 0, district: 0, commune: 0, outlets: 0, avg_outlets: 0, metrics: {} };
     for (const c of metricCols) tot.metrics[c.key] = 0;
     for (const r of filteredDealers) {
       tot.so += r.so || 0;
       tot.ss += r.ss || 0;
-      tot.al += r.al || 0;
       tot.active += r.active || 0;
       tot.district += r.district || 0;
       tot.commune += r.commune || 0;
@@ -167,6 +171,8 @@ export default function GPReport({ api }) {
       tot.avg_outlets += r.avg_outlets || 0;
       for (const c of metricCols) tot.metrics[c.key] += r.metrics?.[c.key] || 0;
     }
+    tot.total_all_so = tot.so + tot.ss;
+    tot.al = Math.max(0, tot.total_all_so - tot.active);
     return tot;
   }, [filteredDealers, metricCols]);
 
@@ -204,7 +210,7 @@ export default function GPReport({ api }) {
     const headers = [
       "Region",
       ...(isDealer ? ["Dealer"] : []),
-      "SO", "SS", "AL", "Active", "District", "Commune",
+      "Total All SO", "SO", "SS", "AL", "Active", "District", "Commune",
       "# Outlets Visit Based on Report", "Average # of Outlets Visit",
       ...metricCols.map(c => `${c.groupLabel} (${c.ot})`),
     ];
@@ -213,6 +219,7 @@ export default function GPReport({ api }) {
       lines.push([
         r.region,
         ...(isDealer ? [r.dealer] : []),
+        r.total_all_so ?? ((r.so || 0) + (r.ss || 0)),
         r.so, r.ss, r.al, r.active, r.district, r.commune,
         r.outlets, Math.round(r.avg_outlets || 0),
         ...metricCols.map(c => r.metrics?.[c.key] || 0),
@@ -248,20 +255,21 @@ export default function GPReport({ api }) {
               <tr className="sa-gp-head-top">
                 <th rowSpan={3} className="sticky-col col-reg">REGION</th>
                 {withDealer && <th rowSpan={3} className="sticky-col col-dlr">DEALER</th>}
-                <th colSpan={4}>SALES TEAM</th>
+                <th colSpan={5}>SALES TEAM</th>
                 <th colSpan={2}>LOCATION</th>
                 <th rowSpan={3} className="col-tall"># OUTLETS VISIT<br />BASED ON REPORT</th>
                 <th rowSpan={3} className="col-tall">AVERAGE #<br />OF OUTLETS VISIT</th>
                 <th colSpan={metricCols.length}>EXECUTION PURCHASE OUTLET BY SKU</th>
               </tr>
               <tr className="sa-gp-head-mint">
-                <th colSpan={4}>TEAM STATUS</th>
+                <th colSpan={5}>TEAM STATUS</th>
                 <th colSpan={2}>ACTUAL VISIT LOCATION</th>
                 {metricGroups.map(grp => (
                   <th key={grp.key} colSpan={grp.outlet_types.length}>{grp.label.toUpperCase()}</th>
                 ))}
               </tr>
               <tr className="sa-gp-head-sub">
+                <th>TOTAL ALL SO</th>
                 <th>SO</th>
                 <th>SS</th>
                 <th className="al-col">AL</th>
@@ -274,10 +282,13 @@ export default function GPReport({ api }) {
               </tr>
             </thead>
             <tbody>
-              {rows.map((r, i) => (
+              {rows.map((r, i) => {
+                const totAllSo = r.total_all_so ?? ((r.so || 0) + (r.ss || 0));
+                return (
                 <tr key={withDealer ? `${r.region}-${r.dealer}` : r.region || i}>
                   <td className="sticky-col col-reg strong">{r.region}</td>
                   {withDealer && <td className="sticky-col col-dlr strong">{r.dealer}</td>}
+                  <td className="num strong" style={{ backgroundImage: barBg(totAllSo, maxMap.total_all_so) }}>{fmtInt(totAllSo)}</td>
                   <td className="num" style={{ backgroundImage: barBg(r.so, maxMap.so) }}>{fmtInt(r.so)}</td>
                   <td className="num" style={{ backgroundImage: barBg(r.ss, maxMap.ss) }}>{fmtInt(r.ss)}</td>
                   <td className="num al-num" style={{ backgroundImage: barBg(r.al, maxMap.al) }}>{fmtInt(r.al)}</td>
@@ -295,11 +306,13 @@ export default function GPReport({ api }) {
                     );
                   })}
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
             <tfoot>
               <tr className="sa-gp-total-row">
                 <td className="sticky-col col-reg strong" colSpan={withDealer ? 2 : 1}>Grand Total</td>
+                <td className="num">{fmtInt(totalRow.total_all_so ?? ((totalRow.so || 0) + (totalRow.ss || 0)))}</td>
                 <td className="num">{fmtInt(totalRow.so)}</td>
                 <td className="num">{fmtInt(totalRow.ss)}</td>
                 <td className="num al-num">{fmtInt(totalRow.al)}</td>
@@ -443,7 +456,7 @@ export default function GPReport({ api }) {
         <div className="sa-gp-kpi">
           <span className="k-label">ANNUAL LEAVE (AL)</span>
           <strong className="k-val">{fmtInt(summary.al)}</strong>
-          <small>On approved leave</small>
+          <small>Not active (Total All SO − Active)</small>
         </div>
         <div className="sa-gp-kpi">
           <span className="k-label">VISIT COVERAGE</span>

@@ -40,14 +40,14 @@ for _dlr, _reg in sorted(CANONICAL_DEALER_TO_REGION.items(), key=lambda item: (i
 
 OUTLET_TYPES = ("WS", "Retail", "DS", "ON")
 REPORT_METRICS = [
-    ("emergency_outlet", "Emergency Outlet", 12),
-    ("attacking_stock", "Attacking Stock Outlet", 16),
-    ("tour_program_outlet", "Tour Program Outlet", 20),
-    ("key_wholesale", "Key Wholesale", 24),
-    ("water", "Water", 28),
-    ("c_cola", "C-Cola", 32),
-    ("ize_pet_300ml", "Ize PET 300mL", 36),
-    ("ize_pet_1500ml", "Ize PET 1500mL", 40),
+    ("emergency_outlet", "Emergency Outlet", 13),
+    ("attacking_stock", "Attacking Stock Outlet", 17),
+    ("tour_program_outlet", "Tour Program Outlet", 21),
+    ("key_wholesale", "Key Wholesale", 25),
+    ("water", "Water", 29),
+    ("c_cola", "C-Cola", 33),
+    ("ize_pet_300ml", "Ize PET 300mL", 37),
+    ("ize_pet_1500ml", "Ize PET 1500mL", 41),
 ]
 
 THIN_BORDER = Border(
@@ -428,7 +428,7 @@ def _setup_headers(sheet, row1_label: str, is_dealer: bool, day: date) -> None:
 
     # Clear header block B2:AR9 cleanly
     for r in range(2, 10):
-        for c in range(2, 45):
+        for c in range(2, 46):
             cell = sheet.cell(r, c)
             cell.value = None
             cell.fill = PatternFill(fill_type=None)
@@ -441,34 +441,34 @@ def _setup_headers(sheet, row1_label: str, is_dealer: bool, day: date) -> None:
         sheet[coord].font = Font(name="Calibri", size=11, bold=True, color="000000")
 
     _safe_write(sheet, "B5", "Daily Sales Report by Dealer" if is_dealer else "Daily Sales Report")
-    _safe_write(sheet, "AR5", "REMARK")
+    _safe_write(sheet, "AS5", "REMARK")
     _safe_write(sheet, "B6", row1_label)
     if is_dealer:
         _safe_write(sheet, "C6", "DEALER")
     _safe_write(sheet, "D6", "Sales Team")
-    _safe_write(sheet, "H6", "Location")
-    _safe_write(sheet, "H7", "Actual Visit Location")
-    _safe_write(sheet, "J7", "# Outlets Visit\nBased on Report")
-    _safe_write(sheet, "K7", "Average #\nof Outlets Visit")
-    _safe_write(sheet, "L6", "Execution")
-    _safe_write(sheet, "L7", "Purchase outlet By SKU")
+    _safe_write(sheet, "I6", "Location")
+    _safe_write(sheet, "I7", "Actual Visit Location")
+    _safe_write(sheet, "K7", "# Outlets Visit\nBased on Report")
+    _safe_write(sheet, "L7", "Average #\nof Outlets Visit")
+    _safe_write(sheet, "M6", "Execution")
+    _safe_write(sheet, "M7", "Purchase outlet By SKU")
 
     # Apply exact merges matching the approved Daily Sales Report layout
-    sheet.merge_cells("B5:AQ5")
-    sheet.merge_cells("AR5:AR9")
+    sheet.merge_cells("B5:AR5")
+    sheet.merge_cells("AS5:AS9")
     if is_dealer:
         sheet.merge_cells("B6:B9")
         sheet.merge_cells("C6:C9")
     else:
         sheet.merge_cells("B6:C9")
-    sheet.merge_cells("D6:G7")
-    sheet.merge_cells("H6:K6")
-    sheet.merge_cells("H7:I7")
-    sheet.merge_cells("J7:J9")
+    sheet.merge_cells("D6:H7")
+    sheet.merge_cells("I6:L6")
+    sheet.merge_cells("I7:J7")
     sheet.merge_cells("K7:K9")
-    sheet.merge_cells("L6:AQ6")
-    sheet.merge_cells("L7:AQ7")
-    for col_let in ("D", "E", "F", "G", "H", "I"):
+    sheet.merge_cells("L7:L9")
+    sheet.merge_cells("M6:AR6")
+    sheet.merge_cells("M7:AR7")
+    for col_let in ("D", "E", "F", "G", "H", "I", "J"):
         sheet.merge_cells(f"{col_let}8:{col_let}9")
     for _key, _label, start_col in REPORT_METRICS:
         sheet.merge_cells(start_row=8, start_column=start_col, end_row=8, end_column=start_col + 3)
@@ -476,7 +476,7 @@ def _setup_headers(sheet, row1_label: str, is_dealer: bool, day: date) -> None:
     center = Alignment(horizontal="center", vertical="center", wrap_text=True)
 
     # Row 5: Title blue banner + Peach REMARK
-    for col in range(2, 44):
+    for col in range(2, 45):
         c = sheet.cell(5, col)
         c.fill = PatternFill("solid", fgColor="D9E2F3")
         c.border = THIN_BORDER
@@ -484,30 +484,30 @@ def _setup_headers(sheet, row1_label: str, is_dealer: bool, day: date) -> None:
     sheet["B5"].alignment = center
 
     for r in range(5, 10):
-        c = sheet.cell(r, 44)
+        c = sheet.cell(r, 45)
         c.fill = PatternFill("solid", fgColor="FCE4D6")
         c.border = THIN_BORDER
-    sheet["AR5"].font = Font(name="Calibri", size=10, bold=True, color="000000")
-    sheet["AR5"].alignment = center
+    sheet["AS5"].font = Font(name="Calibri", size=10, bold=True, color="000000")
+    sheet["AS5"].alignment = center
 
-    # Gray section headers: H6:K6, L6:AQ6, L7:AQ7
-    for r, c1, c2 in [(6, 8, 11), (6, 12, 43), (7, 12, 43)]:
+    # Gray section headers: I6:L6, M6:AR6, M7:AR7
+    for r, c1, c2 in [(6, 9, 12), (6, 13, 44), (7, 13, 44)]:
         for c in range(c1, c2 + 1):
             sheet.cell(r, c).fill = PatternFill("solid", fgColor="E7E6E6")
 
     for coord, sz, italic in [
         ("B6", 13, False), ("C6", 13, False), ("D6", 13, False),
-        ("H6", 13, False), ("H7", 11, False), ("J7", 10, False), ("K7", 10, False),
-        ("L6", 16, True), ("L7", 14, True),
+        ("I6", 13, False), ("I7", 11, False), ("K7", 10, False), ("L7", 10, False),
+        ("M6", 16, True), ("M7", 14, True),
     ]:
         cell = sheet[coord]
         cell.font = Font(name="Calibri", size=sz, bold=True, italic=italic, color="000000")
         cell.alignment = center
 
-    for col, title in [(4, "SO"), (5, "SS"), (6, "AL"), (7, "Active"), (8, "District"), (9, "Commune")]:
+    for col, title in [(4, "Total All SO"), (5, "SO"), (6, "SS"), (7, "AL"), (8, "Active"), (9, "District"), (10, "Commune")]:
         c = sheet.cell(8, col)
         c.value = title
-        c.font = Font(name="Calibri", size=12, bold=True, color="FF0000" if col == 6 else ("00B050" if col == 7 else "000000"))
+        c.font = Font(name="Calibri", size=11 if col == 4 else 12, bold=True, color="FF0000" if col == 7 else ("00B050" if col == 8 else "000000"))
         c.alignment = center
         c.fill = PatternFill("solid", fgColor="FFFFFF")
 
@@ -531,8 +531,8 @@ def _setup_headers(sheet, row1_label: str, is_dealer: bool, day: date) -> None:
     sheet.row_dimensions[7].height = 34
     sheet.row_dimensions[8].height = 22
     sheet.row_dimensions[9].height = 20
-    widths = {2: 14, 3: 11, 4: 9, 5: 9, 6: 9, 7: 10, 8: 11, 9: 11, 10: 15, 11: 15, 44: 18}
-    for col in range(12, 44):
+    widths = {2: 14, 3: 11, 4: 13, 5: 9, 6: 9, 7: 9, 8: 10, 9: 11, 10: 11, 11: 15, 12: 15, 45: 18}
+    for col in range(13, 45):
         widths[col] = 7.5
     for col_idx, w in widths.items():
         sheet.column_dimensions[get_column_letter(col_idx)].width = w
@@ -554,7 +554,9 @@ def _is_ready_gp_template(wb) -> bool:
     report = wb["Report GP"]
     dealer_ws = wb["Report with Dealer"]
     for sheet in (report, dealer_ws):
-        for col in (12, 16, 20, 24, 28, 32, 36, 40):
+        if str(sheet.cell(8, 4).value or "").strip().lower() != "total all so":
+            return False
+        for col in (13, 17, 21, 25, 29, 33, 37, 41):
             if [str(sheet.cell(9, col + i).value or "").strip() for i in range(4)] != list(OUTLET_TYPES):
                 return False
     dealers = [dealer_ws.cell(r, 3).value for r in range(10, 75)]
@@ -630,10 +632,15 @@ def _write_gp_workbook_for_day(conn: Session, target_day: date, template_path: P
                 dlr_metrics[(dlr, mkey, ot)] += float(v[mkey])
 
     dlr_active: dict[str, int] = {}
+    dlr_total_all_so: dict[str, int] = {}
     for dlr in CANONICAL_DEALER_TO_REGION:
         outlets = dlr_visits[dlr]
+        dlr_total_all_so[dlr] = dlr_so[dlr] + dlr_ss[dlr]
         dlr_active[dlr] = len(dlr_actors[dlr]) or (1 if outlets > 0 else 0)
+        # Business rule: SO/SS not Active = AL (Total All SO - Active)
+        dlr_al[dlr] = max(0, dlr_total_all_so[dlr] - dlr_active[dlr])
 
+    reg_total_all_so: dict[str, int] = defaultdict(int)
     reg_so_rollup: dict[str, int] = defaultdict(int)
     reg_ss_rollup: dict[str, int] = defaultdict(int)
     reg_al_rollup: dict[str, int] = defaultdict(int)
@@ -646,7 +653,6 @@ def _write_gp_workbook_for_day(conn: Session, target_day: date, template_path: P
     for dlr, reg in CANONICAL_DEALER_TO_REGION.items():
         reg_so_rollup[reg] += dlr_so[dlr]
         reg_ss_rollup[reg] += dlr_ss[dlr]
-        reg_al_rollup[reg] += dlr_al[dlr]
         reg_active[reg] += dlr_active[dlr]
         reg_district_cnt[reg] += len(dlr_districts[dlr])
         reg_commune_cnt[reg] += len(dlr_communes[dlr])
@@ -654,6 +660,9 @@ def _write_gp_workbook_for_day(conn: Session, target_day: date, template_path: P
         for mkey, _, _ in REPORT_METRICS:
             for ot in OUTLET_TYPES:
                 reg_metrics[(reg, mkey, ot)] += dlr_metrics[(dlr, mkey, ot)]
+    for reg in set(CANONICAL_DEALER_TO_REGION.values()):
+        reg_total_all_so[reg] = reg_so_rollup[reg] + reg_ss_rollup[reg]
+        reg_al_rollup[reg] = max(0, reg_total_all_so[reg] - reg_active[reg])
 
     tot_districts = sum(reg_district_cnt.values())
     tot_communes = sum(reg_commune_cnt.values())
@@ -695,50 +704,60 @@ def _write_gp_workbook_for_day(conn: Session, target_day: date, template_path: P
         for idx in range(8):
             row_num = 10 + idx
             reg = str(report.cell(row_num, 2).value or f"R{idx + 1}").strip().upper()
-            _safe_write(report, row_num, 4, reg_so_rollup[reg])
-            _safe_write(report, row_num, 5, reg_ss_rollup[reg])
-            _safe_write(report, row_num, 6, reg_al_rollup[reg])
-            _safe_write(report, row_num, 7, reg_active[reg])
-            _safe_write(report, row_num, 8, reg_district_cnt[reg])
-            _safe_write(report, row_num, 9, reg_commune_cnt[reg])
-            _safe_write(report, row_num, 10, reg_visits[reg])
-            _safe_write(report, row_num, 11, f"=IFERROR(J{row_num}/G{row_num},0)")
-            report.cell(row_num, 11).number_format = "0"
+            _safe_write(report, row_num, 4, reg_total_all_so[reg])
+            _safe_write(report, row_num, 5, reg_so_rollup[reg])
+            _safe_write(report, row_num, 6, reg_ss_rollup[reg])
+            _safe_write(report, row_num, 7, reg_al_rollup[reg])
+            _safe_write(report, row_num, 8, reg_active[reg])
+            _safe_write(report, row_num, 9, reg_district_cnt[reg])
+            _safe_write(report, row_num, 10, reg_commune_cnt[reg])
+            _safe_write(report, row_num, 11, reg_visits[reg])
+            _safe_write(report, row_num, 12, f"=IFERROR(K{row_num}/H{row_num},0)")
+            report.cell(row_num, 12).number_format = "0"
             for mkey, _, start_col in REPORT_METRICS:
                 for i, ot in enumerate(OUTLET_TYPES):
                     val = reg_metrics[(reg, mkey, ot)]
                     _safe_write(report, row_num, start_col + i, int(val) if val == int(val) else round(val, 2))
-        _safe_write(report, 18, 7, "=SUM(G10:G17)")
-        _safe_write(report, 18, 8, tot_districts)
-        _safe_write(report, 18, 9, tot_communes)
-        _safe_write(report, 18, 10, "=SUM(J10:J17)")
+        _safe_write(report, 18, 4, "=SUM(D10:D17)")
+        _safe_write(report, 18, 5, "=SUM(E10:E17)")
+        _safe_write(report, 18, 6, "=SUM(F10:F17)")
+        _safe_write(report, 18, 7, "=MAX(0,D18-H18)")
+        _safe_write(report, 18, 8, "=SUM(H10:H17)")
+        _safe_write(report, 18, 9, tot_districts)
+        _safe_write(report, 18, 10, tot_communes)
         _safe_write(report, 18, 11, "=SUM(K10:K17)")
-        report.cell(18, 11).number_format = "0"
+        _safe_write(report, 18, 12, "=SUM(L10:L17)")
+        report.cell(18, 12).number_format = "0"
 
         # Populate Report with Dealer (65 dealers in rows 10..74, Grand Total in row 75)
         for row_num in range(10, 75):
             dlr = normalized_dealer(dealer_ws.cell(row_num, 3).value)
             if dlr in CANONICAL_DEALER_TO_REGION:
                 _safe_write(dealer_ws, row_num, 2, CANONICAL_DEALER_TO_REGION[dlr])
-            _safe_write(dealer_ws, row_num, 4, dlr_so[dlr])
-            _safe_write(dealer_ws, row_num, 5, dlr_ss[dlr])
-            _safe_write(dealer_ws, row_num, 6, dlr_al[dlr])
-            _safe_write(dealer_ws, row_num, 7, dlr_active.get(dlr, 0))
-            _safe_write(dealer_ws, row_num, 8, len(dlr_districts[dlr]))
-            _safe_write(dealer_ws, row_num, 9, len(dlr_communes[dlr]))
-            _safe_write(dealer_ws, row_num, 10, dlr_visits[dlr])
-            _safe_write(dealer_ws, row_num, 11, f"=IFERROR(J{row_num}/G{row_num},0)")
-            dealer_ws.cell(row_num, 11).number_format = "0"
+            _safe_write(dealer_ws, row_num, 4, dlr_total_all_so.get(dlr, 0))
+            _safe_write(dealer_ws, row_num, 5, dlr_so[dlr])
+            _safe_write(dealer_ws, row_num, 6, dlr_ss[dlr])
+            _safe_write(dealer_ws, row_num, 7, dlr_al[dlr])
+            _safe_write(dealer_ws, row_num, 8, dlr_active.get(dlr, 0))
+            _safe_write(dealer_ws, row_num, 9, len(dlr_districts[dlr]))
+            _safe_write(dealer_ws, row_num, 10, len(dlr_communes[dlr]))
+            _safe_write(dealer_ws, row_num, 11, dlr_visits[dlr])
+            _safe_write(dealer_ws, row_num, 12, f"=IFERROR(K{row_num}/H{row_num},0)")
+            dealer_ws.cell(row_num, 12).number_format = "0"
             for mkey, _, start_col in REPORT_METRICS:
                 for i, ot in enumerate(OUTLET_TYPES):
                     val = dlr_metrics[(dlr, mkey, ot)]
                     _safe_write(dealer_ws, row_num, start_col + i, int(val) if val == int(val) else round(val, 2))
-        _safe_write(dealer_ws, 75, 7, "=SUM(G10:G74)")
-        _safe_write(dealer_ws, 75, 8, tot_districts)
-        _safe_write(dealer_ws, 75, 9, tot_communes)
-        _safe_write(dealer_ws, 75, 10, "=SUM(J10:J74)")
+        _safe_write(dealer_ws, 75, 4, "=SUM(D10:D74)")
+        _safe_write(dealer_ws, 75, 5, "=SUM(E10:E74)")
+        _safe_write(dealer_ws, 75, 6, "=SUM(F10:F74)")
+        _safe_write(dealer_ws, 75, 7, "=MAX(0,D75-H75)")
+        _safe_write(dealer_ws, 75, 8, "=SUM(H10:H74)")
+        _safe_write(dealer_ws, 75, 9, tot_districts)
+        _safe_write(dealer_ws, 75, 10, tot_communes)
         _safe_write(dealer_ws, 75, 11, "=SUM(K10:K74)")
-        dealer_ws.cell(75, 11).number_format = "0"
+        _safe_write(dealer_ws, 75, 12, "=SUM(L10:L74)")
+        dealer_ws.cell(75, 12).number_format = "0"
 
         output_path.parent.mkdir(parents=True, exist_ok=True)
         wb.save(output_path)
@@ -758,47 +777,49 @@ def _write_gp_workbook_for_day(conn: Session, target_day: date, template_path: P
         reg = f"R{idx + 1}"
         report.cell(row_num, 2, reg)
         report.merge_cells(start_row=row_num, start_column=2, end_row=row_num, end_column=3)
-        report.cell(row_num, 4, reg_so_rollup[reg])
-        report.cell(row_num, 5, reg_ss_rollup[reg])
-        report.cell(row_num, 6, reg_al_rollup[reg])
-        report.cell(row_num, 7, reg_active[reg])
-        report.cell(row_num, 8, reg_district_cnt[reg])
-        report.cell(row_num, 9, reg_commune_cnt[reg])
-        report.cell(row_num, 10, reg_visits[reg])
-        report.cell(row_num, 11, f"=IFERROR(J{row_num}/G{row_num},0)")
+        report.cell(row_num, 4, reg_total_all_so[reg])
+        report.cell(row_num, 5, reg_so_rollup[reg])
+        report.cell(row_num, 6, reg_ss_rollup[reg])
+        report.cell(row_num, 7, reg_al_rollup[reg])
+        report.cell(row_num, 8, reg_active[reg])
+        report.cell(row_num, 9, reg_district_cnt[reg])
+        report.cell(row_num, 10, reg_commune_cnt[reg])
+        report.cell(row_num, 11, reg_visits[reg])
+        report.cell(row_num, 12, f"=IFERROR(K{row_num}/H{row_num},0)")
         for mkey, _, start_col in REPORT_METRICS:
             for i, ot in enumerate(OUTLET_TYPES):
                 val = reg_metrics[(reg, mkey, ot)]
                 report.cell(row_num, start_col + i, int(val) if val == int(val) else round(val, 2))
-        for col in range(2, 45):
+        for col in range(2, 46):
             cell = report.cell(row_num, col)
             cell.border = THIN_BORDER
             cell.fill = PatternFill("solid", fgColor="FFFFFF")
-            cell.font = Font(name="Calibri", size=10, bold=(col == 2), color="000000")
+            cell.font = Font(name="Calibri", size=10, bold=(col in (2, 4)), color="FF0000" if col == 7 else "000000")
             cell.alignment = center_align
-            if col == 11:
+            if col == 12:
                 cell.number_format = "0"
 
     # Grand total row 18
     report.cell(18, 2, "Grand Total")
     report.merge_cells("B18:C18")
-    for col in range(4, 8):
+    for col in (4, 5, 6, 8):
         col_let = report.cell(10, col).column_letter
         report.cell(18, col, f"=SUM({col_let}10:{col_let}17)")
-    report.cell(18, 8, tot_districts)
-    report.cell(18, 9, tot_communes)
-    report.cell(18, 10, "=SUM(J10:J17)")
+    report.cell(18, 7, "=MAX(0,D18-H18)")
+    report.cell(18, 9, tot_districts)
+    report.cell(18, 10, tot_communes)
     report.cell(18, 11, "=SUM(K10:K17)")
-    for col in range(12, 44):
+    report.cell(18, 12, "=SUM(L10:L17)")
+    for col in range(13, 45):
         col_let = report.cell(10, col).column_letter
         report.cell(18, col, f"=SUM({col_let}10:{col_let}17)")
-    for col in range(2, 45):
+    for col in range(2, 46):
         cell = report.cell(18, col)
         cell.border = THIN_BORDER
-        cell.fill = PatternFill("solid", fgColor="70AD47" if col == 7 else "FFE699")
-        cell.font = Font(name="Calibri", size=10, bold=True, color="FF0000" if col == 6 else "000000")
+        cell.fill = PatternFill("solid", fgColor="70AD47" if col == 8 else "FFE699")
+        cell.font = Font(name="Calibri", size=10, bold=True, color="FF0000" if col == 7 else "000000")
         cell.alignment = center_align
-        if col == 11:
+        if col == 12:
             cell.number_format = "0"
 
     # Create 'Report with Dealer' sheet (65 dealers rows 10..74, total row 75)
@@ -811,47 +832,49 @@ def _write_gp_workbook_for_day(conn: Session, target_day: date, template_path: P
         row_num = 10 + idx
         dealer_ws.cell(row_num, 2, reg)
         dealer_ws.cell(row_num, 3, dlr)
-        dealer_ws.cell(row_num, 4, dlr_so[dlr])
-        dealer_ws.cell(row_num, 5, dlr_ss[dlr])
-        dealer_ws.cell(row_num, 6, dlr_al[dlr])
-        dealer_ws.cell(row_num, 7, dlr_active.get(dlr, 0))
-        dealer_ws.cell(row_num, 8, len(dlr_districts[dlr]))
-        dealer_ws.cell(row_num, 9, len(dlr_communes[dlr]))
-        dealer_ws.cell(row_num, 10, dlr_visits[dlr])
-        dealer_ws.cell(row_num, 11, f"=IFERROR(J{row_num}/G{row_num},0)")
+        dealer_ws.cell(row_num, 4, dlr_total_all_so.get(dlr, 0))
+        dealer_ws.cell(row_num, 5, dlr_so[dlr])
+        dealer_ws.cell(row_num, 6, dlr_ss[dlr])
+        dealer_ws.cell(row_num, 7, dlr_al[dlr])
+        dealer_ws.cell(row_num, 8, dlr_active.get(dlr, 0))
+        dealer_ws.cell(row_num, 9, len(dlr_districts[dlr]))
+        dealer_ws.cell(row_num, 10, len(dlr_communes[dlr]))
+        dealer_ws.cell(row_num, 11, dlr_visits[dlr])
+        dealer_ws.cell(row_num, 12, f"=IFERROR(K{row_num}/H{row_num},0)")
         for mkey, _, start_col in REPORT_METRICS:
             for i, ot in enumerate(OUTLET_TYPES):
                 val = dlr_metrics[(dlr, mkey, ot)]
                 dealer_ws.cell(row_num, start_col + i, int(val) if val == int(val) else round(val, 2))
-        for col in range(2, 45):
+        for col in range(2, 46):
             cell = dealer_ws.cell(row_num, col)
             cell.border = THIN_BORDER
             cell.fill = PatternFill("solid", fgColor="FFFFFF")
-            cell.font = Font(name="Calibri", size=10, bold=(col in (2, 3)), color="000000")
+            cell.font = Font(name="Calibri", size=10, bold=(col in (2, 3, 4)), color="FF0000" if col == 7 else "000000")
             cell.alignment = center_align
-            if col == 11:
+            if col == 12:
                 cell.number_format = "0"
 
     total_row = 75
     dealer_ws.cell(total_row, 2, "Grand Total")
     dealer_ws.merge_cells(f"B{total_row}:C{total_row}")
-    for col in range(4, 8):
+    for col in (4, 5, 6, 8):
         col_let = dealer_ws.cell(10, col).column_letter
         dealer_ws.cell(total_row, col, f"=SUM({col_let}10:{col_let}74)")
-    dealer_ws.cell(total_row, 8, tot_districts)
-    dealer_ws.cell(total_row, 9, tot_communes)
-    dealer_ws.cell(total_row, 10, "=SUM(J10:J74)")
+    dealer_ws.cell(total_row, 7, "=MAX(0,D75-H75)")
+    dealer_ws.cell(total_row, 9, tot_districts)
+    dealer_ws.cell(total_row, 10, tot_communes)
     dealer_ws.cell(total_row, 11, "=SUM(K10:K74)")
-    for col in range(12, 44):
+    dealer_ws.cell(total_row, 12, "=SUM(L10:L74)")
+    for col in range(13, 45):
         col_let = dealer_ws.cell(10, col).column_letter
         dealer_ws.cell(total_row, col, f"=SUM({col_let}10:{col_let}74)")
-    for col in range(2, 45):
+    for col in range(2, 46):
         cell = dealer_ws.cell(total_row, col)
         cell.border = THIN_BORDER
-        cell.fill = PatternFill("solid", fgColor="70AD47" if col == 7 else "FFE699")
-        cell.font = Font(name="Calibri", size=10, bold=True, color="FF0000" if col == 6 else "000000")
+        cell.fill = PatternFill("solid", fgColor="70AD47" if col == 8 else "FFE699")
+        cell.font = Font(name="Calibri", size=10, bold=True, color="FF0000" if col == 7 else "000000")
         cell.alignment = center_align
-        if col == 11:
+        if col == 12:
             cell.number_format = "0"
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -920,55 +943,67 @@ def _write_gp_workbook_from_structured(payload: dict, template_path: Path, outpu
     _safe_write(report, "B3", date_label)
     _safe_write(dealer_ws, "B3", date_label)
 
-    empty_row = {"so": 0, "ss": 0, "al": 0, "active": 0, "district": 0, "commune": 0, "outlets": 0, "metrics": {}}
+    empty_row = {"total_all_so": 0, "so": 0, "ss": 0, "al": 0, "active": 0, "district": 0, "commune": 0, "outlets": 0, "metrics": {}}
     for idx in range(8):
         row_num = 10 + idx
         reg = str(report.cell(row_num, 2).value or f"R{idx + 1}").strip().upper()
         r = reg_map.get(reg, empty_row)
-        _safe_write(report, row_num, 4, int(r["so"]))
-        _safe_write(report, row_num, 5, int(r["ss"]))
-        _safe_write(report, row_num, 6, int(r["al"]))
-        _safe_write(report, row_num, 7, int(r["active"]))
-        _safe_write(report, row_num, 8, int(r["district"]))
-        _safe_write(report, row_num, 9, int(r["commune"]))
-        _safe_write(report, row_num, 10, int(r["outlets"]))
-        _safe_write(report, row_num, 11, f"=IFERROR(J{row_num}/G{row_num},0)")
-        report.cell(row_num, 11).number_format = "0"
+        total_all_so = int(r.get("total_all_so", int(r["so"]) + int(r["ss"])))
+        _safe_write(report, row_num, 4, total_all_so)
+        _safe_write(report, row_num, 5, int(r["so"]))
+        _safe_write(report, row_num, 6, int(r["ss"]))
+        _safe_write(report, row_num, 7, int(r["al"]))
+        _safe_write(report, row_num, 8, int(r["active"]))
+        _safe_write(report, row_num, 9, int(r["district"]))
+        _safe_write(report, row_num, 10, int(r["commune"]))
+        _safe_write(report, row_num, 11, int(r["outlets"]))
+        _safe_write(report, row_num, 12, f"=IFERROR(K{row_num}/H{row_num},0)")
+        report.cell(row_num, 12).number_format = "0"
         m = r.get("metrics") or {}
         for mkey, _, start_col in REPORT_METRICS:
             for i, ot in enumerate(OUTLET_TYPES):
                 _safe_write(report, row_num, start_col + i, int(m.get(f"{mkey}:{ot}") or 0))
-    _safe_write(report, 18, 7, "=SUM(G10:G17)")
-    _safe_write(report, 18, 8, tot_districts)
-    _safe_write(report, 18, 9, tot_communes)
-    _safe_write(report, 18, 10, "=SUM(J10:J17)")
+    _safe_write(report, 18, 4, "=SUM(D10:D17)")
+    _safe_write(report, 18, 5, "=SUM(E10:E17)")
+    _safe_write(report, 18, 6, "=SUM(F10:F17)")
+    _safe_write(report, 18, 7, "=MAX(0,D18-H18)")
+    _safe_write(report, 18, 8, "=SUM(H10:H17)")
+    _safe_write(report, 18, 9, tot_districts)
+    _safe_write(report, 18, 10, tot_communes)
     _safe_write(report, 18, 11, "=SUM(K10:K17)")
-    report.cell(18, 11).number_format = "0"
+    _safe_write(report, 18, 12, "=SUM(L10:L17)")
+    report.cell(18, 12).number_format = "0"
 
     for row_num in range(10, 75):
         dlr = normalized_dealer(dealer_ws.cell(row_num, 3).value)
         if dlr in CANONICAL_DEALER_TO_REGION:
             _safe_write(dealer_ws, row_num, 2, CANONICAL_DEALER_TO_REGION[dlr])
         d = dlr_map.get(dlr, empty_row)
-        _safe_write(dealer_ws, row_num, 4, int(d["so"]))
-        _safe_write(dealer_ws, row_num, 5, int(d["ss"]))
-        _safe_write(dealer_ws, row_num, 6, int(d["al"]))
-        _safe_write(dealer_ws, row_num, 7, int(d["active"]))
-        _safe_write(dealer_ws, row_num, 8, int(d["district"]))
-        _safe_write(dealer_ws, row_num, 9, int(d["commune"]))
-        _safe_write(dealer_ws, row_num, 10, int(d["outlets"]))
-        _safe_write(dealer_ws, row_num, 11, f"=IFERROR(J{row_num}/G{row_num},0)")
-        dealer_ws.cell(row_num, 11).number_format = "0"
+        total_all_so = int(d.get("total_all_so", int(d["so"]) + int(d["ss"])))
+        _safe_write(dealer_ws, row_num, 4, total_all_so)
+        _safe_write(dealer_ws, row_num, 5, int(d["so"]))
+        _safe_write(dealer_ws, row_num, 6, int(d["ss"]))
+        _safe_write(dealer_ws, row_num, 7, int(d["al"]))
+        _safe_write(dealer_ws, row_num, 8, int(d["active"]))
+        _safe_write(dealer_ws, row_num, 9, int(d["district"]))
+        _safe_write(dealer_ws, row_num, 10, int(d["commune"]))
+        _safe_write(dealer_ws, row_num, 11, int(d["outlets"]))
+        _safe_write(dealer_ws, row_num, 12, f"=IFERROR(K{row_num}/H{row_num},0)")
+        dealer_ws.cell(row_num, 12).number_format = "0"
         m = d.get("metrics") or {}
         for mkey, _, start_col in REPORT_METRICS:
             for i, ot in enumerate(OUTLET_TYPES):
                 _safe_write(dealer_ws, row_num, start_col + i, int(m.get(f"{mkey}:{ot}") or 0))
-    _safe_write(dealer_ws, 75, 7, "=SUM(G10:G74)")
-    _safe_write(dealer_ws, 75, 8, tot_districts)
-    _safe_write(dealer_ws, 75, 9, tot_communes)
-    _safe_write(dealer_ws, 75, 10, "=SUM(J10:J74)")
+    _safe_write(dealer_ws, 75, 4, "=SUM(D10:D74)")
+    _safe_write(dealer_ws, 75, 5, "=SUM(E10:E74)")
+    _safe_write(dealer_ws, 75, 6, "=SUM(F10:F74)")
+    _safe_write(dealer_ws, 75, 7, "=MAX(0,D75-H75)")
+    _safe_write(dealer_ws, 75, 8, "=SUM(H10:H74)")
+    _safe_write(dealer_ws, 75, 9, tot_districts)
+    _safe_write(dealer_ws, 75, 10, tot_communes)
     _safe_write(dealer_ws, 75, 11, "=SUM(K10:K74)")
-    dealer_ws.cell(75, 11).number_format = "0"
+    _safe_write(dealer_ws, 75, 12, "=SUM(L10:L74)")
+    dealer_ws.cell(75, 12).number_format = "0"
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     wb.save(output_path)
@@ -1099,9 +1134,11 @@ def build_live_gp_structured(start_date: str, end_date: str) -> dict:
     for dlr, reg in ordered_dealers:
         so = dlr_so[dlr]
         ss = dlr_ss[dlr]
-        al = dlr_al[dlr]
+        total_all_so = so + ss
         outlets = dlr_visits[dlr]
         active = len(dlr_actors[dlr]) or (1 if outlets > 0 else 0)
+        # Business rule: SO/SS not Active = AL (Total All SO - Active)
+        al = max(0, total_all_so - active)
         avg_int = max(1, int(round(outlets / active))) if (outlets > 0 and active > 0) else 0
         m_vals = {
             f"{mkey}:{ot}": int(dlr_metrics[(dlr, mkey, ot)])
@@ -1111,6 +1148,7 @@ def build_live_gp_structured(start_date: str, end_date: str) -> dict:
         row_obj = {
             "region": reg,
             "dealer": dlr,
+            "total_all_so": total_all_so,
             "so": so,
             "ss": ss,
             "al": al,
@@ -1129,15 +1167,16 @@ def build_live_gp_structured(start_date: str, end_date: str) -> dict:
     # 2) Both tables' Grand Total rows equal the exact vertical sum of every column
     # 3) Both tables' Grand Total rows are 100% identical
     regions_out = []
-    tot_so = tot_ss = tot_al = tot_active = tot_districts = tot_communes = tot_outlets = tot_sku = 0
+    tot_so = tot_ss = tot_active = tot_districts = tot_communes = tot_outlets = tot_sku = 0
     tot_metrics: dict[str, int] = defaultdict(int)
     for idx in range(1, 9):
         reg = f"R{idx}"
         r_dealers = dealers_by_region.get(reg, [])
         so = sum(d["so"] for d in r_dealers)
         ss = sum(d["ss"] for d in r_dealers)
-        al = sum(d["al"] for d in r_dealers)
+        total_all_so = so + ss
         active = sum(d["active"] for d in r_dealers)
+        al = max(0, total_all_so - active)
         districts = sum(d["district"] for d in r_dealers)
         communes = sum(d["commune"] for d in r_dealers)
         outlets = sum(d["outlets"] for d in r_dealers)
@@ -1152,13 +1191,13 @@ def build_live_gp_structured(start_date: str, end_date: str) -> dict:
                 tot_sku += val
         tot_so += so
         tot_ss += ss
-        tot_al += al
         tot_active += active
         tot_districts += districts
         tot_communes += communes
         tot_outlets += outlets
         regions_out.append({
             "region": reg,
+            "total_all_so": total_all_so,
             "so": so,
             "ss": ss,
             "al": al,
@@ -1170,6 +1209,8 @@ def build_live_gp_structured(start_date: str, end_date: str) -> dict:
             "metrics": m_vals,
         })
 
+    tot_all_so = tot_so + tot_ss
+    tot_al = max(0, tot_all_so - tot_active)
     region_avg_sum = sum(int(r.get("avg_outlets") or 0) for r in regions_out)
     dealer_avg_sum = sum(int(d.get("avg_outlets") or 0) for d in dealers_out)
     result = {
@@ -1178,7 +1219,8 @@ def build_live_gp_structured(start_date: str, end_date: str) -> dict:
         "dealer_count": len(ordered_dealers),
         "metric_groups": metric_groups,
         "summary": {
-            "sales_team": tot_so + tot_ss,
+            "sales_team": tot_all_so,
+            "total_all_so": tot_all_so,
             "so": tot_so,
             "ss": tot_ss,
             "al": tot_al,
@@ -1193,6 +1235,7 @@ def build_live_gp_structured(start_date: str, end_date: str) -> dict:
         "regions": regions_out,
         "region_total": {
             "region": "Grand Total",
+            "total_all_so": tot_all_so,
             "so": tot_so,
             "ss": tot_ss,
             "al": tot_al,
@@ -1206,6 +1249,7 @@ def build_live_gp_structured(start_date: str, end_date: str) -> dict:
         "dealer_total": {
             "region": "Grand Total",
             "dealer": "",
+            "total_all_so": tot_all_so,
             "so": tot_so,
             "ss": tot_ss,
             "al": tot_al,

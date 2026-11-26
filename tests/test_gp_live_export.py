@@ -51,31 +51,39 @@ def test_export_live_gp_reports_populates_checkins_without_scraping(tmp_path):
         try:
             gp = wb["Report GP"]
             assert gp["B10"].value == "R1"
-            assert gp["D10"].value == 1  # SO
-            assert gp["E10"].value == 1  # SS
-            assert gp["G10"].value == 1  # Active (only 1 checked-in actor, not full roster 2)
-            assert gp["G18"].value == "=SUM(G10:G17)"
-            assert gp["H10"].value == 2  # Districts
-            assert gp["I10"].value == 2  # Communes
-            assert gp["J10"].value == 2  # Check-ins (never blank!)
-            assert gp["K10"].value == "=IFERROR(J10/G10,0)"
-            assert gp["K10"].number_format == "0"
-            assert gp["K18"].value == "=SUM(K10:K17)"
-            assert gp["K18"].number_format == "0"
-            assert gp["L10"].value == 1  # Emergency Outlet WS
-            assert gp["Q10"].value == 1  # Attacking Stock Retail
-            assert gp["AB10"].value == 1 # Water WS (1 purchasing outlet)
-            assert gp["AC10"].value == 1 # Water Retail (1 purchasing outlet)
+            assert gp["D10"].value == 2  # Total All SO (1 SO + 1 SS)
+            assert gp["E10"].value == 1  # SO
+            assert gp["F10"].value == 1  # SS
+            assert gp["G10"].value == 1  # AL = Total All SO (2) - Active (1) = 1
+            assert gp["H10"].value == 1  # Active (only 1 checked-in actor, not full roster 2)
+            assert gp["D18"].value == "=SUM(D10:D17)"
+            assert gp["G18"].value == "=MAX(0,D18-H18)"
+            assert gp["H18"].value == "=SUM(H10:H17)"
+            assert gp["I10"].value == 2  # Districts
+            assert gp["J10"].value == 2  # Communes
+            assert gp["K10"].value == 2  # Check-ins (never blank!)
+            assert gp["L10"].value == "=IFERROR(K10/H10,0)"
+            assert gp["L10"].number_format == "0"
+            assert gp["L18"].value == "=SUM(L10:L17)"
+            assert gp["L18"].number_format == "0"
+            assert gp["M10"].value == 1  # Emergency Outlet WS
+            assert gp["R10"].value == 1  # Attacking Stock Retail
+            assert gp["AC10"].value == 1 # Water WS (1 purchasing outlet)
+            assert gp["AD10"].value == 1 # Water Retail (1 purchasing outlet)
 
             dlr = wb["Report with Dealer"]
             ca1_row = next(r for r in range(10, 75) if dlr.cell(r, 3).value == "CA1")
-            assert dlr.cell(ca1_row, 7).value == 1  # Active checked-in actor
-            assert dlr.cell(ca1_row, 10).value == 2
-            assert dlr.cell(ca1_row, 11).value == f"=IFERROR(J{ca1_row}/G{ca1_row},0)"
-            assert dlr.cell(ca1_row, 11).number_format == "0"
-            assert dlr["G75"].value == "=SUM(G10:G74)"
-            assert dlr["K75"].value == "=SUM(K10:K74)"
-            assert dlr["K75"].number_format == "0"
+            assert dlr.cell(ca1_row, 4).value == 2  # Total All SO
+            assert dlr.cell(ca1_row, 7).value == 1  # AL = Total All SO - Active
+            assert dlr.cell(ca1_row, 8).value == 1  # Active checked-in actor
+            assert dlr.cell(ca1_row, 11).value == 2
+            assert dlr.cell(ca1_row, 12).value == f"=IFERROR(K{ca1_row}/H{ca1_row},0)"
+            assert dlr.cell(ca1_row, 12).number_format == "0"
+            assert dlr["D75"].value == "=SUM(D10:D74)"
+            assert dlr["G75"].value == "=MAX(0,D75-H75)"
+            assert dlr["H75"].value == "=SUM(H10:H74)"
+            assert dlr["L75"].value == "=SUM(L10:L74)"
+            assert dlr["L75"].number_format == "0"
             ppt3_row = next(r for r in range(10, 75) if dlr.cell(r, 3).value == "PPT3")
             assert dlr.cell(ppt3_row, 2).value == "R4"
         finally:
@@ -115,9 +123,9 @@ def test_gp_ignores_leaked_labels_and_preserves_merged_template_headers(tmp_path
         try:
             gp = wb["Report GP"]
             merges = {str(r) for r in gp.merged_cells.ranges}
-            for expected in ("B5:AQ5", "AR5:AR9", "B6:C9", "D6:G7", "H6:K6", "J7:J9", "K7:K9", "L6:AQ6", "L7:AQ7", "L8:O8"):
+            for expected in ("B5:AR5", "AS5:AS9", "B6:C9", "D6:H7", "I6:L6", "K7:K9", "L7:L9", "M6:AR6", "M7:AR7", "M8:P8"):
                 assert expected in merges, f"Missing merge {expected}"
-            assert gp["K10"].number_format == "0"
+            assert gp["L10"].number_format == "0"
         finally:
             wb.close()
     finally:
@@ -195,13 +203,14 @@ def test_build_live_gp_structured_exact_sums_and_no_unpinned_double_count():
         # Every Region row must equal the exact sum of its Dealer rows
         for reg_row in data["regions"]:
             r_dealers = [d for d in data["dealers"] if d["region"] == reg_row["region"]]
-            for col in ("so", "ss", "al", "active", "district", "commune", "outlets"):
+            for col in ("total_all_so", "so", "ss", "al", "active", "district", "commune", "outlets"):
                 assert reg_row[col] == sum(d[col] for d in r_dealers), f"Mismatch in {reg_row['region']}.{col}"
 
         # Both Grand Totals must equal the exact vertical sum of every column AND match each other 100%
-        for col in ("so", "ss", "al", "active", "district", "commune", "outlets"):
+        for col in ("total_all_so", "so", "ss", "al", "active", "district", "commune", "outlets"):
             assert data["region_total"][col] == sum(r[col] for r in data["regions"])
             assert data["dealer_total"][col] == sum(d[col] for d in data["dealers"])
             assert data["region_total"][col] == data["dealer_total"][col]
+        assert data["summary"]["al"] == max(0, data["summary"]["total_all_so"] - data["summary"]["active"])
     finally:
         db.engine.dispose()
