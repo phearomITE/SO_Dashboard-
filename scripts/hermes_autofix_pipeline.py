@@ -21,8 +21,10 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parents[1]
+load_dotenv(ROOT / ".env", override=False)
 LOCKFILE = ROOT / "data" / "hermes_autofix.lock"
 MEMORY_FILE = ROOT / "data" / "hermes_pipeline_memory.json"
 MAX_RETRIES = 3
@@ -91,7 +93,7 @@ def _run_cmd(args: list[str], cwd: Path = ROOT, timeout: int = 120) -> tuple[int
 def audit_health(health_url: str = "") -> dict[str, Any]:
     """Audit live hosting health endpoint + local syntax/test health."""
     issues: list[dict[str, str]] = []
-    url = health_url or os.getenv("HERMES_HEALTH_URL", "https://so-dashboard-nl69.onrender.com/health").strip()
+    url = health_url or os.getenv("HERMES_HEALTH_URL", "https://so-dashboard-1uwp.onrender.com/health").strip()
     if url:
         try:
             resp = httpx.get(url, timeout=15.0)
