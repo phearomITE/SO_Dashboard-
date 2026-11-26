@@ -367,12 +367,13 @@ function renderEmployeesList(data){
   if(!cur.latestAt||at>cur.latestAt){cur.latestAt=at;cur.latestTime=String(v.pin_time||'').slice(0,5)}
   byEmp.set(key,cur);
  }
- const list=[...byEmp.values()].sort((a,b)=>(b.latestAt||'').localeCompare(a.latestAt||'')||(b.stops-a.stops)||String(a.real_name).localeCompare(String(b.real_name)));
- const headHtml=`<div class="sa-emp-list-head"><div><div class="sa-emp-list-title"><span class="sa-emp-icon" aria-hidden="true">👥</span><span>Employees</span></div><div class="sa-emp-list-sub">${data.length.toLocaleString()} check-ins · latest activity first</div></div><span class="sa-emp-count-badge">${list.length}</span></div>`;
+ const list=[...byEmp.values()].sort((a,b)=>(b.stops-a.stops)||(b.latestAt||'').localeCompare(a.latestAt||'')||String(a.real_name).localeCompare(String(b.real_name)));
+ const headHtml=`<div class="sa-emp-list-head"><div><div class="sa-emp-list-title"><span class="sa-emp-icon" aria-hidden="true">👥</span><span>Employees</span></div><div class="sa-emp-list-sub">${data.length.toLocaleString()} check-ins · highest check-ins first</div></div><span class="sa-emp-count-badge">${list.length}</span></div>`;
  const itemsHtml=list.length?`<div class="sa-emp-list">${list.map(e=>{
   const initials=String(e.real_name||'?').trim().split(/\s+/).map(x=>x[0]||'').join('').slice(0,2).toUpperCase()||'?';
   const avatar=e.telegram_id?`<img src="/api/v1/dashboard/telegram-avatar/${encodeURIComponent(e.telegram_id)}" alt="" loading="lazy" onerror="this.remove()">`:'';
-  return `<button type="button" class="sa-emp-item" data-emp-select="${esc(e.key)}"><div class="sa-emp-avatar">${esc(initials)}${avatar}</div><div class="sa-emp-copy"><b>${esc(e.real_name)}</b><small>${esc(e.region)} · ${esc(e.dealer)} · ${e.stops} Check In</small></div><div class="sa-emp-right"><span>${esc(e.latestTime||'—')}</span><b>›</b></div></button>`;
+  const stopColor=e.stops<18?'#dc2626':'#008445';
+  return `<button type="button" class="sa-emp-item" data-emp-select="${esc(e.key)}"><div class="sa-emp-avatar">${esc(initials)}${avatar}</div><div class="sa-emp-copy"><b>${esc(e.real_name)}</b><small>${esc(e.region)} · ${esc(e.dealer)} · <span style="color:${stopColor};font-weight:700">${e.stops} Check In</span></small></div><div class="sa-emp-right"><span>${esc(e.latestTime||'—')}</span><b>›</b></div></button>`;
  }).join('')}</div>`:'<div class="empty" style="padding:24px 12px;">No SO check-ins yet for the selected date &amp; filters.</div>';
  wrap.innerHTML=headHtml+itemsHtml;
 }
