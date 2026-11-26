@@ -277,9 +277,12 @@ async def _check_window_batch(app,pending_gids,start,end):
                         _send_with_retry(
                             lambda:app.bot.send_message(gid,item['text'],parse_mode='HTML',message_thread_id=item['topic'])
                         ),
-                        timeout=15.0,
+                        timeout=25.0,
                     )
                     return (gid,item['missing_ids'],msg.message_id,db.now(),item['text'])
+                except (asyncio.TimeoutError,TimeoutError):
+                    log.warning('Missing alert delivery timed out chat=%s',gid)
+                    return None
                 except Exception:
                     log.exception('Missing alert delivery failed chat=%s',gid)
                     return None

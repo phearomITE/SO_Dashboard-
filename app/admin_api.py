@@ -419,7 +419,7 @@ def performance(request: Request, start: date, end: date, region: str | None = N
         return cached
     from app.performance_analytics import build_performance_report
     payload = build_performance_report(db.engine, start, end, region=region, dealer=dealer)
-    _cache_set(request, cache_key, payload, 20)
+    _cache_set(request, cache_key, payload, 120)
     return payload
 
 

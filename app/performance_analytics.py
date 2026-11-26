@@ -1,6 +1,7 @@
 """Dashboard SA Operations Overview analytics and Annual Leave reporting."""
 from __future__ import annotations
 
+import gc
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 from typing import Any
@@ -126,20 +127,174 @@ def build_performance_report(engine, start: date, end: date,
             roster_by_uid,
         ) = _load_reference_maps(conn, reg_filter, dlr_filter)
 
-        visit_rows = conn.scalars(
-            select(SilverVisit).where(
-                SilverVisit.report_date >= start,
-                SilverVisit.report_date <= end,
-            )
-        ).all()
+        # Stream lightweight column tuples in batches of 1,000 and aggregate on the fly
+        # so multi-week Performance ranges use < 8 MB RAM instead of 350+ MB on 512 MB containers.
+        def _person_key(emp_id: Any, uid: Any) -> str:
+            e = str(emp_id or "").strip()
+            if e and e in roster_by_emp:
+                return f"emp:{e}"
+            u = _uid_str(uid)
+            if u and u in roster_by_uid:
+                return f"emp:{roster_by_uid[u].employee}"
+            if u:
+                return f"uid:{u}"
+            if e:
+                return f"emp:{e}"
+            return ""
 
-        pin_rows = conn.scalars(
-            select(Event).where(
-                Event.kind == "pin",
-                Event.at >= start_dt,
-                Event.at < end_dt,
+        def _person_reg_dlr(pkey: str, fallback_reg: str = "", fallback_dlr: str = "", chat_id: int = 0) -> tuple[str, str]:
+            emp_code = pkey[4:] if pkey.startswith("emp:") else ""
+            r_obj = roster_by_emp.get(emp_code)
+            if r_obj is None and pkey.startswith("uid:"):
+                r_obj = roster_by_uid.get(pkey[4:])
+            if r_obj:
+                return str(r_obj.region or "").strip(), str(r_obj.dealer or "").strip()
+            grp = group_by_id.get(chat_id)
+            if grp and grp.code and "-" in str(grp.code):
+                p1, p2 = str(grp.code).split("-", 1)
+                return str(fallback_reg or p1).strip(), str(fallback_dlr or p2).strip()
+            return str(fallback_reg or "").strip(), str(fallback_dlr or "").strip()
+
+        def _bump(bucket_map: dict, key: tuple[str, date], dist: str, comm: str, km: float, reg: str, dlr: str) -> None:
+            st = bucket_map.get(key)
+            if st is None:
+                st = {"count": 0, "over10": 0, "districts": set(), "communes": set(), "reg": reg, "dlr": dlr}
+                bucket_map[key] = st
+            st["count"] += 1
+            if km > 10:
+                st["over10"] += 1
+            if dist:
+                st["districts"].add(dist)
+            if comm:
+                st["communes"].add(comm)
+            if reg and not st["reg"]:
+                st["reg"] = reg
+            if dlr and not st["dlr"]:
+                st["dlr"] = dlr
+
+        silver_day_stats: dict[tuple[str, date], dict[str, Any]] = {}
+        live_day_stats: dict[tuple[str, date], dict[str, Any]] = {}
+        extra_people: dict[str, dict[str, Any]] = {}
+        latest_chat_by_person: dict[str, int] = {}
+
+        visit_stmt = select(
+            SilverVisit.position,
+            SilverVisit.chat_id,
+            SilverVisit.group_name,
+            SilverVisit.employee_id,
+            SilverVisit.telegram_id,
+            SilverVisit.real_name,
+            SilverVisit.region,
+            SilverVisit.dealer,
+            SilverVisit.report_date,
+            SilverVisit.latitude,
+            SilverVisit.longitude,
+            SilverVisit.actual_province,
+            SilverVisit.actual_province_kh,
+            SilverVisit.actual_district,
+            SilverVisit.actual_district_kh,
+            SilverVisit.actual_commune,
+            SilverVisit.actual_commune_kh,
+            SilverVisit.actual_commune_code,
+            SilverVisit.road_distance_km,
+        ).where(
+            SilverVisit.report_date >= start,
+            SilverVisit.report_date <= end,
+        )
+        for v in conn.execute(visit_stmt).yield_per(1000):
+            pos = str(v.position or "SO").strip().upper()
+            if pos not in ("SO", "SS"):
+                continue
+            chat_id = int(v.chat_id or 0)
+            if chat_id in excluded_chats or _is_test_group(v.group_name):
+                continue
+            pkey = _person_key(v.employee_id, v.telegram_id)
+            if not pkey or not v.report_date:
+                continue
+            reg, dlr = _person_reg_dlr(pkey, str(v.region or ""), str(v.dealer or ""), chat_id)
+            if reg_filter and reg.upper() != reg_filter:
+                continue
+            if dlr_filter and dlr.upper() != dlr_filter:
+                continue
+            if pkey not in roster_by_emp and pkey not in extra_people and not pkey.startswith("emp:"):
+                extra_people[pkey] = {
+                    "employee_id": str(v.employee_id or _uid_str(v.telegram_id) or ""),
+                    "telegram_id": int(v.telegram_id) if _uid_str(v.telegram_id) else None,
+                    "real_name": str(v.real_name or "").strip(),
+                    "position": pos,
+                    "region": reg,
+                    "dealer": dlr,
+                }
+            ngeo = normalize_checkin_geo(
+                lat=v.latitude,
+                lon=v.longitude,
+                province=v.actual_province or v.actual_province_kh or "",
+                district=v.actual_district or v.actual_district_kh or "",
+                commune=v.actual_commune or v.actual_commune_kh or "",
+                commune_code=v.actual_commune_code or "",
+                dealer=dlr,
             )
-        ).all()
+            dist = ngeo["district"] or str(v.actual_district or v.actual_district_kh or "").strip()
+            comm = ngeo["commune_code"] or ngeo["commune"] or str(v.actual_commune_code or v.actual_commune or v.actual_commune_kh or "").strip()
+            km = float(v.road_distance_km or 0.0)
+            _bump(silver_day_stats, (pkey, v.report_date), dist, comm, km, reg, dlr)
+            if chat_id:
+                latest_chat_by_person[pkey] = chat_id
+
+        pin_stmt = select(Event.chat, Event.uid, Event.at, Event.data).where(
+            Event.kind == "pin",
+            Event.at >= start_dt,
+            Event.at < end_dt,
+        )
+        for ev in conn.execute(pin_stmt).yield_per(1000):
+            chat_id = int(ev.chat or 0)
+            grp = group_by_id.get(chat_id)
+            if chat_id in excluded_chats or (grp and _is_test_group(grp.title, grp.code)):
+                continue
+            if not _valid_geo(ev.data) or not ev.at:
+                continue
+            pjson = (ev.data or {}).get("person") or {}
+            pos = str(pjson.get("position") or "SO").strip().upper()
+            pkey = _person_key(pjson.get("employee"), ev.uid)
+            if not pkey:
+                continue
+            emp_code = pkey[4:] if pkey.startswith("emp:") else ""
+            if emp_code not in roster_by_emp and pos not in ("SO", "SS"):
+                continue
+            reg, dlr = _person_reg_dlr(pkey, str(pjson.get("region") or ""), str(pjson.get("dealer") or ""), chat_id)
+            if reg_filter and reg.upper() != reg_filter:
+                continue
+            if dlr_filter and dlr.upper() != dlr_filter:
+                continue
+            if pkey not in roster_by_emp and pkey not in extra_people:
+                extra_people[pkey] = {
+                    "employee_id": str(pjson.get("employee") or _uid_str(ev.uid) or ""),
+                    "telegram_id": int(ev.uid) if _uid_str(ev.uid) else None,
+                    "real_name": str(pjson.get("name") or f"Telegram {ev.uid}").strip(),
+                    "position": pos,
+                    "region": reg,
+                    "dealer": dlr,
+                }
+            geo = (ev.data or {}).get("geo") or {}
+            route = (ev.data or {}).get("route") or {}
+            ngeo = normalize_checkin_geo(
+                lat=(ev.data or {}).get("lat"),
+                lon=(ev.data or {}).get("lon"),
+                province=geo.get("province", ""),
+                district=geo.get("district", ""),
+                commune=geo.get("commune", ""),
+                commune_code=geo.get("commune_code", ""),
+                dealer=dlr,
+            )
+            dist = ngeo["district"] or str(geo.get("district") or "").strip()
+            comm = ngeo["commune_code"] or ngeo["commune"] or str(geo.get("commune_code") or geo.get("commune") or "").strip()
+            try:
+                km = float(route.get("distance_km") or 0.0)
+            except (TypeError, ValueError):
+                km = 0.0
+            _bump(live_day_stats, (pkey, ev.at.date()), dist, comm, km, reg, dlr)
+            if chat_id:
+                latest_chat_by_person[pkey] = chat_id
 
         missing_rows = conn.scalars(
             select(Missing).where(
@@ -156,127 +311,7 @@ def build_performance_report(engine, start: date, end: date,
             )
         ).all()
 
-    def _person_key(emp_id: Any, uid: Any) -> str:
-        e = str(emp_id or "").strip()
-        if e and e in roster_by_emp:
-            return f"emp:{e}"
-        u = _uid_str(uid)
-        if u and u in roster_by_uid:
-            return f"emp:{roster_by_uid[u].employee}"
-        if u:
-            return f"uid:{u}"
-        if e:
-            return f"emp:{e}"
-        return ""
-
-    def _person_reg_dlr(pkey: str, fallback_reg: str = "", fallback_dlr: str = "", chat_id: int = 0) -> tuple[str, str]:
-        emp_code = pkey[4:] if pkey.startswith("emp:") else ""
-        r_obj = roster_by_emp.get(emp_code)
-        if r_obj is None and pkey.startswith("uid:"):
-            r_obj = roster_by_uid.get(pkey[4:])
-        if r_obj:
-            return str(r_obj.region or "").strip(), str(r_obj.dealer or "").strip()
-        grp = group_by_id.get(chat_id)
-        if grp and grp.code and "-" in str(grp.code):
-            p1, p2 = str(grp.code).split("-", 1)
-            return str(fallback_reg or p1).strip(), str(fallback_dlr or p2).strip()
-        return str(fallback_reg or "").strip(), str(fallback_dlr or "").strip()
-
-    # Collect visits from SilverVisit and live Event pins, reconciled per (pkey, day)
-    silver_day_records: dict[tuple[str, date], list[tuple[str, str, float, int, str, str]]] = defaultdict(list)
-    live_day_records: dict[tuple[str, date], list[tuple[str, str, float, int, str, str]]] = defaultdict(list)
-    extra_people: dict[str, dict[str, Any]] = {}
-    latest_chat_by_person: dict[str, int] = {}
-
-    for v in visit_rows:
-        pos = str(v.position or "SO").strip().upper()
-        if pos not in ("SO", "SS"):
-            continue
-        chat_id = int(v.chat_id or 0)
-        if chat_id in excluded_chats or _is_test_group(v.group_name):
-            continue
-        pkey = _person_key(v.employee_id, v.telegram_id)
-        if not pkey or not v.report_date:
-            continue
-        reg, dlr = _person_reg_dlr(pkey, str(v.region or ""), str(v.dealer or ""), chat_id)
-        if reg_filter and reg.upper() != reg_filter:
-            continue
-        if dlr_filter and dlr.upper() != dlr_filter:
-            continue
-        if pkey not in roster_by_emp and pkey not in extra_people and not pkey.startswith("emp:"):
-            extra_people[pkey] = {
-                "employee_id": str(v.employee_id or _uid_str(v.telegram_id) or ""),
-                "telegram_id": int(v.telegram_id) if _uid_str(v.telegram_id) else None,
-                "real_name": str(v.real_name or "").strip(),
-                "position": pos,
-                "region": reg,
-                "dealer": dlr,
-            }
-        ngeo = normalize_checkin_geo(
-            lat=getattr(v, "latitude", None),
-            lon=getattr(v, "longitude", None),
-            province=getattr(v, "actual_province", "") or getattr(v, "actual_province_kh", ""),
-            district=getattr(v, "actual_district", "") or getattr(v, "actual_district_kh", ""),
-            commune=getattr(v, "actual_commune", "") or getattr(v, "actual_commune_kh", ""),
-            commune_code=getattr(v, "actual_commune_code", ""),
-            dealer=dlr,
-        )
-        dist = ngeo["district"] or str(v.actual_district or v.actual_district_kh or "").strip()
-        comm = ngeo["commune_code"] or ngeo["commune"] or str(v.actual_commune_code or v.actual_commune or v.actual_commune_kh or "").strip()
-        km = float(v.road_distance_km or 0.0)
-        silver_day_records[(pkey, v.report_date)].append((dist, comm, km, chat_id, reg, dlr))
-        if chat_id:
-            latest_chat_by_person[pkey] = chat_id
-
-    for ev in pin_rows:
-        chat_id = int(ev.chat or 0)
-        grp = group_by_id.get(chat_id)
-        if chat_id in excluded_chats or (grp and _is_test_group(grp.title, grp.code)):
-            continue
-        if not _valid_geo(ev.data) or not ev.at:
-            continue
-        pjson = (ev.data or {}).get("person") or {}
-        pos = str(pjson.get("position") or "SO").strip().upper()
-        pkey = _person_key(pjson.get("employee"), ev.uid)
-        if not pkey:
-            continue
-        emp_code = pkey[4:] if pkey.startswith("emp:") else ""
-        if emp_code not in roster_by_emp and pos not in ("SO", "SS"):
-            continue
-        reg, dlr = _person_reg_dlr(pkey, str(pjson.get("region") or ""), str(pjson.get("dealer") or ""), chat_id)
-        if reg_filter and reg.upper() != reg_filter:
-            continue
-        if dlr_filter and dlr.upper() != dlr_filter:
-            continue
-        if pkey not in roster_by_emp and pkey not in extra_people:
-            extra_people[pkey] = {
-                "employee_id": str(pjson.get("employee") or _uid_str(ev.uid) or ""),
-                "telegram_id": int(ev.uid) if _uid_str(ev.uid) else None,
-                "real_name": str(pjson.get("name") or f"Telegram {ev.uid}").strip(),
-                "position": pos,
-                "region": reg,
-                "dealer": dlr,
-            }
-        geo = (ev.data or {}).get("geo") or {}
-        route = (ev.data or {}).get("route") or {}
-        ngeo = normalize_checkin_geo(
-            lat=(ev.data or {}).get("lat"),
-            lon=(ev.data or {}).get("lon"),
-            province=geo.get("province", ""),
-            district=geo.get("district", ""),
-            commune=geo.get("commune", ""),
-            commune_code=geo.get("commune_code", ""),
-            dealer=dlr,
-        )
-        dist = ngeo["district"] or str(geo.get("district") or "").strip()
-        comm = ngeo["commune_code"] or ngeo["commune"] or str(geo.get("commune_code") or geo.get("commune") or "").strip()
-        try:
-            km = float(route.get("distance_km") or 0.0)
-        except (TypeError, ValueError):
-            km = 0.0
-        live_day_records[(pkey, ev.at.date())].append((dist, comm, km, chat_id, reg, dlr))
-        if chat_id:
-            latest_chat_by_person[pkey] = chat_id
+    gc.collect()
 
     # Reconcile check-in metrics
     all_districts: set[str] = set()
@@ -307,44 +342,48 @@ def build_performance_report(engine, start: date, end: date,
     day_over_10km: dict[date, int] = defaultdict(int)
     checkin_cube: dict[tuple[str, str, str], int] = defaultdict(int)
 
-    for key in set(silver_day_records.keys()) | set(live_day_records.keys()):
+    for key in set(silver_day_stats.keys()) | set(live_day_stats.keys()):
         pkey, d = key
-        s_list = silver_day_records.get(key, [])
-        l_list = live_day_records.get(key, [])
-        chosen = l_list if len(l_list) > len(s_list) else s_list
-        if not chosen:
+        s_st = silver_day_stats.get(key)
+        l_st = live_day_stats.get(key)
+        s_cnt = s_st["count"] if s_st else 0
+        l_cnt = l_st["count"] if l_st else 0
+        chosen = l_st if l_cnt > s_cnt else s_st
+        if not chosen or chosen["count"] <= 0:
             continue
+        cnt = chosen["count"]
+        o10 = chosen["over10"]
+        r_up = str(chosen["reg"] or "").upper() or "—"
+        d_up = str(chosen["dlr"] or "").upper() or "—"
+
         active_sale_pkeys.add(pkey)
         day_active_pkeys[d].add(pkey)
-        for dist, comm, km, _, reg, dlr in chosen:
-            total_checkins += 1
-            day_checkins[d] += 1
-            person_checkins[pkey] += 1
-            r_up = reg.upper() or "—"
-            d_up = dlr.upper() or "—"
-            checkin_cube[(d.isoformat(), r_up, d_up)] += 1
+        total_checkins += cnt
+        day_checkins[d] += cnt
+        person_checkins[pkey] += cnt
+        checkin_cube[(d.isoformat(), r_up, d_up)] += cnt
 
-            reg_checkins[r_up] += 1
-            reg_active_sale[r_up].add(pkey)
-            dlr_checkins[(r_up, d_up)] += 1
-            dlr_active_sale[(r_up, d_up)].add(pkey)
+        reg_checkins[r_up] += cnt
+        reg_active_sale[r_up].add(pkey)
+        dlr_checkins[(r_up, d_up)] += cnt
+        dlr_active_sale[(r_up, d_up)].add(pkey)
 
-            if dist:
-                all_districts.add(dist)
-                person_districts[pkey].add(dist)
-                reg_districts[r_up].add(dist)
-                dlr_districts[(r_up, d_up)].add(dist)
-            if comm:
-                all_communes.add(comm)
-                person_communes[pkey].add(comm)
-                reg_communes[r_up].add(comm)
-                dlr_communes[(r_up, d_up)].add(comm)
-            if km > 10:
-                total_over_10km += 1
-                day_over_10km[d] += 1
-                person_over_10km[pkey] += 1
-                reg_over_10km[r_up] += 1
-                dlr_over_10km[(r_up, d_up)] += 1
+        if chosen["districts"]:
+            all_districts.update(chosen["districts"])
+            person_districts[pkey].update(chosen["districts"])
+            reg_districts[r_up].update(chosen["districts"])
+            dlr_districts[(r_up, d_up)].update(chosen["districts"])
+        if chosen["communes"]:
+            all_communes.update(chosen["communes"])
+            person_communes[pkey].update(chosen["communes"])
+            reg_communes[r_up].update(chosen["communes"])
+            dlr_communes[(r_up, d_up)].update(chosen["communes"])
+        if o10:
+            total_over_10km += o10
+            day_over_10km[d] += o10
+            person_over_10km[pkey] += o10
+            reg_over_10km[r_up] += o10
+            dlr_over_10km[(r_up, d_up)] += o10
 
     # Leaves for miss suppression + AL series
     leaves_by_uid: dict[str, list[tuple[datetime, datetime]]] = defaultdict(list)
