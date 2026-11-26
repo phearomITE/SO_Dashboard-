@@ -303,8 +303,8 @@ def new_engine(url=None):
     options={'connect_timeout':max(5,int(os.getenv('DB_CONNECT_TIMEOUT','20')))} if target.get_backend_name()=='postgresql' else {}
     pool_options={}
     if target.get_backend_name()=='postgresql':
-        pool_size=int(os.getenv('DB_POOL_SIZE','10' if external else '20'))
-        max_overflow=int(os.getenv('DB_MAX_OVERFLOW','10' if external else '40'))
+        pool_size=int(os.getenv('DB_POOL_SIZE','6' if external else '20'))
+        max_overflow=int(os.getenv('DB_MAX_OVERFLOW','6' if external else '40'))
         pool_options={'pool_size':pool_size,'max_overflow':max_overflow,'pool_timeout':20,'pool_recycle':600}
     return create_engine(target,pool_pre_ping=True,connect_args=options,**pool_options)
 
