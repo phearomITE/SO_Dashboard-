@@ -1380,33 +1380,42 @@ async def activity(update,context):
         if text.strip() and reply:
             mm=list(s.scalars(select(Missing).where(Missing.chat==msg.chat_id,Missing.uid==u.id)))
             targets=[m for m in mm if reply in (m.alert_mid,m.question_mid)]
-            if targets and not is_form(text) and not msg.photo and not msg.document:
-                analysis=await asyncio.to_thread(analyze_reason,text)
+            if targets and not is_form(text) and not msg.photo and not msg.document and not text_coordinates:
+                raw_reason=text.strip()[:4000]
+                analysis=await asyncio.to_thread(analyze_reason,raw_reason)
+                # Any direct text reply to a Miss Report alert or follow-up question IS a written reason.
+                analysis['is_reason']=True
                 put(s,f'reason_review:{msg.chat_id}:{msg.message_id}',{
                     'date':at.date().isoformat(),'recorded_at':at.isoformat(),
                     'chat':msg.chat_id,'telegram_id':u.id,'employee_id':r.employee,
                     'name':r.name,'region':r.region,'dealer':r.dealer,
-                    'reply_to':reply,'message':text[:4000],**analysis})
-                if analysis['is_reason']:
-                    for m in targets:m.reason=analysis['summary'];m.reason_at=at
-                    schedule_warehouse_refresh(context.application,'missing_reason')
-                    await thank_for_reason(msg)
+                    'reply_to':reply,'message':raw_reason,**analysis})
+                for m in targets:m.reason=raw_reason;m.reason_at=at
+                schedule_warehouse_refresh(context.application,'missing_reason')
+                await thank_for_reason(msg)
                 return
         if text.strip() and not text_coordinates and not is_form(text) and not msg.photo and not msg.document:
-            # A simple typed reason answers the latest unresolved alert for this
-            # same SO/group within 30 minutes. This fallback also applies when
-            # Telegram's reply points at another message in the alert thread
-            # instead of the exact stored alert/question message ID.
-            candidates=list(s.scalars(select(Missing).where(Missing.chat==msg.chat_id,Missing.uid==u.id,Missing.reason.is_(None),Missing.sent<=at,Missing.sent>=at-timedelta(minutes=30)).order_by(Missing.sent.desc())))
+            # A typed reason answers the latest unresolved alert for this SO/group
+            # within 4 hours today (even if they did not use Telegram's Reply button).
+            day_start=at.replace(hour=0,minute=0,second=0,microsecond=0)
+            since_at=max(day_start,at-timedelta(hours=4))
+            candidates=list(s.scalars(select(Missing).where(
+                Missing.chat==msg.chat_id,Missing.uid==u.id,Missing.reason.is_(None),
+                Missing.start>=since_at,Missing.start<=at,
+            ).order_by(Missing.start.desc())))
             if candidates:
-                analysis=await asyncio.to_thread(analyze_reason,text)
+                raw_reason=text.strip()[:4000]
+                analysis=await asyncio.to_thread(analyze_reason,raw_reason)
+                # Treat any substantive non-form text (>1 char) from an SO with an open miss as a written reason.
+                if len(raw_reason)>=2 and not raw_reason.startswith('/'):
+                    analysis['is_reason']=True
                 put(s,f'reason_review:{msg.chat_id}:{msg.message_id}',{
                     'date':at.date().isoformat(),'recorded_at':at.isoformat(),
                     'chat':msg.chat_id,'telegram_id':u.id,'employee_id':r.employee,
                     'name':r.name,'region':r.region,'dealer':r.dealer,
-                    'reply_to':reply,'message':text[:4000],**analysis})
+                    'reply_to':reply,'message':raw_reason,**analysis})
                 if analysis['is_reason']:
-                    candidates[0].reason=analysis['summary'];candidates[0].reason_at=at
+                    candidates[0].reason=raw_reason;candidates[0].reason_at=at
                     schedule_warehouse_refresh(context.application,'missing_reason_fallback')
                     await thank_for_reason(msg)
                 return

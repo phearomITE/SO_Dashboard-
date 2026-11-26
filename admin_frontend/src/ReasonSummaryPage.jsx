@@ -279,7 +279,7 @@ export default function ReasonSummaryPage({ api, RegionDealerFilters, Metric }) 
     }
     downloadCsv(
       `Miss_Report_${start}_${end}.csv`,
-      ["SO Name", "Employee ID", "Telegram ID", "Region", "Dealer", "Group", "Controller", "Total Visit", "Miss Report", "Total Miss", "Summary Reason"],
+      ["SO Name", "Employee ID", "Telegram ID", "Region", "Dealer", "Group", "Controller", "Total Visit", "Miss Report", "Total Miss", "Written Reason"],
       filteredMissItems.map((x) => [
         x.name,
         x.employee_id,
@@ -291,7 +291,7 @@ export default function ReasonSummaryPage({ api, RegionDealerFilters, Metric }) 
         x.total_visit,
         x.miss_report_status,
         x.total_miss,
-        x.summary_reason,
+        x.written_reason || x.summary_reason,
       ]),
     );
   }
@@ -491,14 +491,6 @@ export default function ReasonSummaryPage({ api, RegionDealerFilters, Metric }) 
                 ))}
               </select>
             </label>
-            <label className="field">
-              <span>Language</span>
-              <select value={language} onChange={(e) => setLanguage(e.target.value)}>
-                <option value="km">Khmer</option>
-                <option value="en">English</option>
-                <option value="both">Khmer + English</option>
-              </select>
-            </label>
             <label className="field sa-filter-search">
               <span>Search SO</span>
               <input
@@ -565,7 +557,7 @@ export default function ReasonSummaryPage({ api, RegionDealerFilters, Metric }) 
                   <th>TOTAL VISIT</th>
                   <th>MISS REPORT</th>
                   <th>TOTAL MISS</th>
-                  <th>SUMMARY REASON</th>
+                  <th>WRITTEN REASON</th>
                   <th>ACTIONS</th>
                 </tr>
               </thead>
@@ -612,9 +604,9 @@ export default function ReasonSummaryPage({ api, RegionDealerFilters, Metric }) 
                     </td>
                     <td
                       className="reason-user-summary sa-summary-cell"
-                      lang={language === "en" ? "en" : "km"}
+                      lang="km"
                     >
-                      {x.summary_reason || "—"}
+                      {x.written_reason || x.summary_reason || "—"}
                     </td>
                     <td>
                       <div className="sa-row-actions">
@@ -663,14 +655,6 @@ export default function ReasonSummaryPage({ api, RegionDealerFilters, Metric }) 
               <input type="date" value={end} min={start || undefined} onChange={(e) => setEnd(e.target.value)} />
             </label>
             <RegionDealerFilters {...{ region, setRegion, dealer, setDealer }} />
-            <label className="field">
-              <span>Summary language</span>
-              <select value={language} onChange={(e) => setLanguage(e.target.value)}>
-                <option value="km">Khmer</option>
-                <option value="en">English</option>
-                <option value="both">Khmer + English</option>
-              </select>
-            </label>
             <label className="field">
               <span>Search</span>
               <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Name or Employee ID…" />
@@ -947,7 +931,7 @@ export default function ReasonSummaryPage({ api, RegionDealerFilters, Metric }) 
               )}
               <label className="field">
                 <span>
-                  Summary reason ({start} to {end})
+                  Written reason ({start} to {end})
                 </span>
                 <textarea
                   className="sa-reason-textarea"

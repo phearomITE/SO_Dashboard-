@@ -317,6 +317,7 @@ def miss_report_data(engine, start: date, end: date,
 
     # Written reason_review entries grouped by person key
     reviews_by_person: dict[str, list[str]] = defaultdict(list)
+    raw_written_by_person: dict[str, list[str]] = defaultdict(list)
     review_entry_counts: dict[str, int] = defaultdict(int)
     for entry in sorted(reply_rows, key=lambda x: str(x.get("recorded_at") or "")):
         if not isinstance(entry, dict):
@@ -331,8 +332,12 @@ def miss_report_data(engine, start: date, end: date,
         if not pkey:
             continue
         txt = _pick_reason_text(entry, language)
-        if txt:
-            reviews_by_person[pkey].append(txt)
+        raw_msg = str(entry.get("message") or "").strip() or txt
+        if txt or raw_msg:
+            if txt:
+                reviews_by_person[pkey].append(txt)
+            if raw_msg:
+                raw_written_by_person[pkey].append(raw_msg)
             review_entry_counts[pkey] += 1
 
     # Build consolidated SO items (roster first, plus any extra keys from activity if matching filters)
@@ -385,14 +390,19 @@ def miss_report_data(engine, start: date, end: date,
         if override is not None:
             if override.get("cleared"):
                 written_lines: list[str] = []
+                raw_written_lines: list[str] = []
             else:
                 written_lines = _dedupe_lines([str(override.get("reason") or "")])
+                raw_written_lines = list(written_lines)
                 override_used = bool(written_lines)
         else:
             raw_lines = reviews_by_person.get(pkey) or missing_reasons_by_person.get(pkey) or []
             written_lines = _dedupe_lines(raw_lines)
+            raw_written_lines = _dedupe_lines(
+                (raw_written_by_person.get(pkey) or []) + (missing_reasons_by_person.get(pkey) or [])
+            )
 
-        has_written = bool(written_lines)
+        has_written = bool(written_lines or raw_written_lines)
         entry_count = review_entry_counts.get(pkey, 0) or len(missing_reasons_by_person.get(pkey, []))
         if has_written:
             if override_used and total_miss > 0:
@@ -406,7 +416,8 @@ def miss_report_data(engine, start: date, end: date,
         not_written_count = max(0, total_miss - written_count)
 
         miss_status = "Written" if has_written else ("Awaiting reason" if total_miss > 0 else "No miss")
-        summary_reason = "\n".join(written_lines) if has_written else ("Awaiting reason" if total_miss > 0 else "—")
+        summary_reason = "\n".join(written_lines) if written_lines else ("Awaiting reason" if total_miss > 0 else "—")
+        written_reason = "\n".join(raw_written_lines or written_lines) if has_written else ("Awaiting reason" if total_miss > 0 else "—")
 
         item = {
             "employee_id": emp_id or uid_s,
@@ -421,7 +432,8 @@ def miss_report_data(engine, start: date, end: date,
             "total_miss": total_miss,
             "miss_report_status": miss_status,
             "has_written_reason": has_written,
-            "written_reasons": written_lines,
+            "written_reasons": raw_written_lines or written_lines,
+            "written_reason": written_reason,
             "written_count": written_count,
             "not_written_count": not_written_count,
             "summary_reason": summary_reason,

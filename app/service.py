@@ -267,53 +267,61 @@ async def _check_window_batch(app,pending_gids,start,end):
         return
 
     sem=asyncio.Semaphore(SEND_CONCURRENCY)
-    delivered=[]
 
     async def _deliver_one(item):
         gid=item['gid']
         async with sem:
             async with chat_lock(app,gid):
                 try:
-                    msg=await _send_with_retry(
-                        lambda:app.bot.send_message(gid,item['text'],parse_mode='HTML',message_thread_id=item['topic'])
+                    msg=await asyncio.wait_for(
+                        _send_with_retry(
+                            lambda:app.bot.send_message(gid,item['text'],parse_mode='HTML',message_thread_id=item['topic'])
+                        ),
+                        timeout=15.0,
                     )
-                    delivered.append((gid,item['missing_ids'],msg.message_id,db.now(),item['text']))
+                    return (gid,item['missing_ids'],msg.message_id,db.now(),item['text'])
                 except Exception:
                     log.exception('Missing alert delivery failed chat=%s',gid)
+                    return None
 
-    await asyncio.gather(*(_deliver_one(item) for item in to_send))
+    # Deliver and persist in chunks of 10 so partial progress is immediately saved
+    # and mirrored to Group_SO_Controll even if a single group stalls or container restarts.
+    chunk_size=10
+    for offset in range(0,len(to_send),chunk_size):
+        chunk=to_send[offset:offset+chunk_size]
+        results=await asyncio.gather(*(_deliver_one(item) for item in chunk))
+        delivered=[r for r in results if r is not None]
+        if not delivered:
+            continue
 
-    if not delivered:
-        return
+        def _record_delivered(batch=delivered):
+            with db.session() as s:
+                all_ids=[mid for _,mids,_,_,_ in batch for mid in mids]
+                rows={m.id:m for m in s.scalars(select(Missing).where(Missing.id.in_(all_ids)))}
+                for gid,mids,alert_mid,sent_at,_ in batch:
+                    for mid in mids:
+                        row=rows.get(mid)
+                        if row is not None:
+                            row.alert_mid=alert_mid
+                            row.sent=sent_at
+                    put(s,f'checked:{gid}:{start.isoformat()}',{'done':True})
+                s.commit()
 
-    def _record_delivered():
-        with db.session() as s:
-            all_ids=[mid for _,mids,_,_,_ in delivered for mid in mids]
-            rows={m.id:m for m in s.scalars(select(Missing).where(Missing.id.in_(all_ids)))}
-            for gid,mids,alert_mid,sent_at,_ in delivered:
-                for mid in mids:
-                    row=rows.get(mid)
-                    if row is not None:
-                        row.alert_mid=alert_mid
-                        row.sent=sent_at
-                put(s,f'checked:{gid}:{start.isoformat()}',{'done':True})
-            s.commit()
+        for attempt in range(3):
+            try:
+                await _run_db(_record_delivered)
+                break
+            except Exception:
+                if attempt==2:
+                    log.exception('Failed to persist delivered missing alert IDs after retries')
+                else:
+                    await asyncio.sleep(1.0)
 
-    for attempt in range(3):
-        try:
-            await _run_db(_record_delivered)
-            break
-        except Exception:
-            if attempt==2:
-                log.exception('Failed to persist delivered missing alert IDs after retries')
-            else:
-                await asyncio.sleep(1.0)
-
-    central_payloads=[(f'missing:{gid}:{start.isoformat()}',text) for gid,_,_,_,text in delivered]
-    if hasattr(app,'create_task'):
-        app.create_task(_mirror_central_alerts(app,central_payloads))
-    else:
-        await _mirror_central_alerts(app,central_payloads)
+        central_payloads=[(f'missing:{gid}:{start.isoformat()}',text) for gid,_,_,_,text in delivered]
+        if hasattr(app,'create_task'):
+            app.create_task(_mirror_central_alerts(app,central_payloads))
+        else:
+            await _mirror_central_alerts(app,central_payloads)
 
 async def followups(app,at):
     def _load_followups():
@@ -418,18 +426,24 @@ async def tick(context):
         if meta is None:
             return
         gs,interval,control,interval_changed=meta
-        started=app.bot_data['started']
+        boot_started=app.bot_data['started']
+        control_floor=None
         for timestamp in (control.get('paused_until'), control.get('changed_at'), interval_changed):
             if timestamp:
                 try:
-                    started=max(started,datetime.fromisoformat(timestamp))
+                    ts_dt=datetime.fromisoformat(timestamp)
+                    control_floor=ts_dt if control_floor is None else max(control_floor,ts_dt)
                 except (TypeError,ValueError):
                     pass
 
+        # A quick rolling deploy/restart mid-window (end > boot_started) must not skip
+        # the active reporting window, while explicit pause/interval changes still require start >= control_floor.
         due_windows=[
             (start,end)
             for start,end in windows(at.date(),interval)
-            if end+timedelta(seconds=SETTLE)<=at and start>=started
+            if end+timedelta(seconds=SETTLE)<=at
+            and end>boot_started
+            and (control_floor is None or start>=control_floor)
         ]
         if due_windows and gs:
             due_keys=[f'checked:{gid}:{start.isoformat()}' for start,_ in due_windows for gid in gs]
