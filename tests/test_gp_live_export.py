@@ -60,7 +60,7 @@ def test_export_live_gp_reports_populates_checkins_without_scraping(tmp_path):
             assert gp["J10"].value == 2  # Check-ins (never blank!)
             assert gp["K10"].value == "=IFERROR(J10/G10,0)"
             assert gp["K10"].number_format == "0"
-            assert gp["K18"].value == "=IFERROR(J18/G18,0)"
+            assert gp["K18"].value == "=SUM(K10:K17)"
             assert gp["K18"].number_format == "0"
             assert gp["L10"].value == 1  # Emergency Outlet WS
             assert gp["Q10"].value == 1  # Attacking Stock Retail
@@ -74,7 +74,7 @@ def test_export_live_gp_reports_populates_checkins_without_scraping(tmp_path):
             assert dlr.cell(ca1_row, 11).value == f"=IFERROR(J{ca1_row}/G{ca1_row},0)"
             assert dlr.cell(ca1_row, 11).number_format == "0"
             assert dlr["G75"].value == "=SUM(G10:G74)"
-            assert dlr["K75"].value == "=IFERROR(J75/G75,0)"
+            assert dlr["K75"].value == "=SUM(K10:K74)"
             assert dlr["K75"].number_format == "0"
             ppt3_row = next(r for r in range(10, 75) if dlr.cell(r, 3).value == "PPT3")
             assert dlr.cell(ppt3_row, 2).value == "R4"

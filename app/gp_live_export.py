@@ -707,7 +707,7 @@ def _write_gp_workbook_for_day(conn: Session, target_day: date, template_path: P
         _safe_write(report, 18, 8, tot_districts)
         _safe_write(report, 18, 9, tot_communes)
         _safe_write(report, 18, 10, "=SUM(J10:J17)")
-        _safe_write(report, 18, 11, "=IFERROR(J18/G18,0)")
+        _safe_write(report, 18, 11, "=SUM(K10:K17)")
         report.cell(18, 11).number_format = "0"
 
         # Populate Report with Dealer (65 dealers in rows 10..74, Grand Total in row 75)
@@ -732,7 +732,7 @@ def _write_gp_workbook_for_day(conn: Session, target_day: date, template_path: P
         _safe_write(dealer_ws, 75, 8, tot_districts)
         _safe_write(dealer_ws, 75, 9, tot_communes)
         _safe_write(dealer_ws, 75, 10, "=SUM(J10:J74)")
-        _safe_write(dealer_ws, 75, 11, "=IFERROR(J75/G75,0)")
+        _safe_write(dealer_ws, 75, 11, "=SUM(K10:K74)")
         dealer_ws.cell(75, 11).number_format = "0"
 
         output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -783,7 +783,7 @@ def _write_gp_workbook_for_day(conn: Session, target_day: date, template_path: P
     report.cell(18, 8, tot_districts)
     report.cell(18, 9, tot_communes)
     report.cell(18, 10, "=SUM(J10:J17)")
-    report.cell(18, 11, "=IFERROR(J18/G18,0)")
+    report.cell(18, 11, "=SUM(K10:K17)")
     for col in range(12, 44):
         col_let = report.cell(10, col).column_letter
         report.cell(18, col, f"=SUM({col_let}10:{col_let}17)")
@@ -836,7 +836,7 @@ def _write_gp_workbook_for_day(conn: Session, target_day: date, template_path: P
     dealer_ws.cell(total_row, 8, tot_districts)
     dealer_ws.cell(total_row, 9, tot_communes)
     dealer_ws.cell(total_row, 10, "=SUM(J10:J74)")
-    dealer_ws.cell(total_row, 11, f"=IFERROR(J{total_row}/G{total_row},0)")
+    dealer_ws.cell(total_row, 11, "=SUM(K10:K74)")
     for col in range(12, 44):
         col_let = dealer_ws.cell(10, col).column_letter
         dealer_ws.cell(total_row, col, f"=SUM({col_let}10:{col_let}74)")
@@ -1064,7 +1064,8 @@ def build_live_gp_structured(start_date: str, end_date: str) -> dict:
             "metrics": m_vals,
         })
 
-    grand_avg_int = max(1, int(round(tot_outlets / tot_active))) if (tot_outlets > 0 and tot_active > 0) else 0
+    region_avg_sum = sum(int(r.get("avg_outlets") or 0) for r in regions_out)
+    dealer_avg_sum = sum(int(d.get("avg_outlets") or 0) for d in dealers_out)
     return {
         "start": start.isoformat(),
         "end": end.isoformat(),
@@ -1079,7 +1080,7 @@ def build_live_gp_structured(start_date: str, end_date: str) -> dict:
             "districts": tot_districts,
             "communes": tot_communes,
             "outlets": tot_outlets,
-            "avg_outlets": grand_avg_int,
+            "avg_outlets": region_avg_sum,
             "sku_executions": tot_sku,
             "dealer_count": len(ordered_dealers),
         },
@@ -1093,7 +1094,7 @@ def build_live_gp_structured(start_date: str, end_date: str) -> dict:
             "district": tot_districts,
             "commune": tot_communes,
             "outlets": tot_outlets,
-            "avg_outlets": grand_avg_int,
+            "avg_outlets": region_avg_sum,
             "metrics": dict(tot_metrics),
         },
         "dealer_total": {
@@ -1106,7 +1107,7 @@ def build_live_gp_structured(start_date: str, end_date: str) -> dict:
             "district": tot_districts,
             "commune": tot_communes,
             "outlets": tot_outlets,
-            "avg_outlets": grand_avg_int,
+            "avg_outlets": dealer_avg_sum,
             "metrics": dict(tot_metrics),
         },
         "dealers": dealers_out,

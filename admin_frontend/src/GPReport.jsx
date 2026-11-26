@@ -146,9 +146,9 @@ export default function GPReport({ api }) {
       tot.district += r.district || 0;
       tot.commune += r.commune || 0;
       tot.outlets += r.outlets || 0;
+      tot.avg_outlets += r.avg_outlets || 0;
       for (const c of metricCols) tot.metrics[c.key] += r.metrics?.[c.key] || 0;
     }
-    tot.avg_outlets = tot.outlets > 0 && tot.active > 0 ? Math.max(1, Math.round(tot.outlets / tot.active)) : 0;
     return tot;
   }, [data, filteredRegions, regionFilter, q, metricCols]);
 
@@ -163,9 +163,9 @@ export default function GPReport({ api }) {
       tot.district += r.district || 0;
       tot.commune += r.commune || 0;
       tot.outlets += r.outlets || 0;
+      tot.avg_outlets += r.avg_outlets || 0;
       for (const c of metricCols) tot.metrics[c.key] += r.metrics?.[c.key] || 0;
     }
-    tot.avg_outlets = tot.outlets > 0 && tot.active > 0 ? Math.max(1, Math.round(tot.outlets / tot.active)) : 0;
     return tot;
   }, [filteredDealers, metricCols]);
 
