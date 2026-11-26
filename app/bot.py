@@ -67,7 +67,7 @@ async def auto_refresh_warehouse(application,trigger):
     is_bg=trig in _BACKGROUND_WAREHOUSE_TRIGGERS or trig.startswith('activity:')
     if is_bg:
         last_done=float(bot_data.get('warehouse_last_done',0.0) or 0.0)
-        bg_cooldown=90.0 if (os.getenv('RENDER') or os.getenv('DATABASE_URL')) else 15.0
+        bg_cooldown=300.0 if (os.getenv('RENDER') or os.getenv('DATABASE_URL')) else 15.0
         if time.monotonic()-last_done<bg_cooldown:
             return bot_data.get('warehouse_last_result')
         if int(bot_data.get('warehouse_bg_waiting',0) or 0)>=1:
@@ -1673,10 +1673,10 @@ async def post_init(app):
     app.job_queue.run_repeating(tick,interval=10,first=10,job_kwargs={'max_instances':1,'coalesce':True,'misfire_grace_time':60})
     app.job_queue.run_repeating(
         hermes_forwarding_audit_job,
-        interval=90,
-        first=45,
+        interval=300,
+        first=60,
         name='hermes_autonomous_audit_1m',
-        job_kwargs={'max_instances': 1, 'coalesce': True, 'misfire_grace_time': 45},
+        job_kwargs={'max_instances': 1, 'coalesce': True, 'misfire_grace_time': 120},
     )
     from datetime import time as dt_time
     app.job_queue.run_daily(
@@ -1700,7 +1700,7 @@ async def post_init(app):
     if WAREHOUSE_ENABLED:
         # The refresh handles a large historical event set. Run it in the
         # existing worker-thread path only after Telegram polling has started.
-        wh_minutes=max(15,WAREHOUSE_INTERVAL_MINUTES) if (os.getenv('RENDER') or os.getenv('DATABASE_URL')) else WAREHOUSE_INTERVAL_MINUTES
+        wh_minutes=max(30,WAREHOUSE_INTERVAL_MINUTES) if (os.getenv('RENDER') or os.getenv('DATABASE_URL')) else WAREHOUSE_INTERVAL_MINUTES
         app.job_queue.run_repeating(warehouse_job,interval=wh_minutes*60,
                                     first=max(60,WAREHOUSE_INITIAL_DELAY_SECONDS),
                                     job_kwargs={'max_instances':1,'coalesce':True,'misfire_grace_time':max(600,wh_minutes*60)})

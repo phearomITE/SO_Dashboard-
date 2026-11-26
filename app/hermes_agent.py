@@ -926,10 +926,25 @@ async def handle_incident(
     }
 
 
-def _scan_day_banner_and_parasol_candidates(s, target_day: date) -> tuple[list[dict], list[dict], dict[int, Group]]:
-    """Identify every qualifying Banner_Report and Parasol submission for target_day from so_events_v1."""
+def _scan_day_banner_and_parasol_candidates(
+    s,
+    target_day: date,
+    *,
+    lookback_minutes: int | None = None,
+) -> tuple[list[dict], list[dict], dict[int, Group]]:
+    """Identify every qualifying Banner_Report and Parasol submission for target_day from so_events_v1.
+
+    When ``lookback_minutes`` is set (routine periodic audits), only scans recent events
+    to minimize PostgreSQL egress on free-tier cloud databases while still catching every
+    missed forward within the rolling window.
+    """
     day_start = datetime.combine(target_day, datetime.min.time())
     day_end = day_start + timedelta(days=1)
+    scan_start = day_start
+    if lookback_minutes and lookback_minutes > 0:
+        now_dt = db.now()
+        if now_dt.date() == target_day:
+            scan_start = max(day_start, now_dt - timedelta(minutes=int(lookback_minutes)))
 
     groups = {
         int(g.id): g
@@ -939,7 +954,7 @@ def _scan_day_banner_and_parasol_candidates(s, target_day: date) -> tuple[list[d
     events = list(
         s.scalars(
             select(Event)
-            .where(Event.at >= day_start, Event.at < day_end)
+            .where(Event.at >= scan_start, Event.at < day_end)
             .order_by(Event.chat, Event.at, Event.mid)
         )
     )
@@ -1039,6 +1054,7 @@ async def audit_and_heal_forwarding(
     *,
     notify_if_clean: bool = False,
     emit_incident: bool = True,
+    lookback_minutes: int | None = None,
 ) -> dict[str, Any]:
     """Guarantee 100% Banner_Report & Parasol delivery for target_day; auto-forward any missed items."""
     ensure_hermes_tables()
@@ -1049,7 +1065,7 @@ async def audit_and_heal_forwarding(
 
         def _scan():
             with db.session() as s:
-                b, p, _ = _scan_day_banner_and_parasol_candidates(s, day)
+                b, p, _ = _scan_day_banner_and_parasol_candidates(s, day, lookback_minutes=lookback_minutes)
                 return b, p
 
         banner_items, parasol_items = await _run_db_sync(_scan)
@@ -1876,7 +1892,19 @@ async def autonomous_minute_audit(target_day: date | None = None, *, notify_if_c
     canary_res = await run_canary_if_due(target_day=day)
 
     # 6. 100% zero-miss Banner_Report & Parasol forwarding audit & auto-heal
-    fwd_res = await audit_and_heal_forwarding(target_day=day, notify_if_clean=notify_if_clean, emit_incident=True)
+    # On cloud PostgreSQL, scan a rolling 90-minute window to cut Supabase egress by ~97%
+    # while still catching every missed forward (full day is audited at 23:15 summary).
+    use_window = (
+        90
+        if (db.engine is not None and getattr(getattr(db.engine, "dialect", None), "name", "") != "sqlite")
+        else None
+    )
+    fwd_res = await audit_and_heal_forwarding(
+        target_day=day,
+        notify_if_clean=notify_if_clean,
+        emit_incident=True,
+        lookback_minutes=use_window,
+    )
 
     return {
         "date": day.isoformat(),

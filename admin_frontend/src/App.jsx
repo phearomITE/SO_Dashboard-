@@ -134,7 +134,7 @@ function Header({ page, apiHealth, onOpenAlert }) {
       .then(result => { if (active) setFirstCheckAlerts(result); })
       .catch(() => { if (active) setFirstCheckAlerts({ error: true, count: 0, items: [] }); });
     refresh();
-    const timer = setInterval(refresh, 30000);
+    const timer = setInterval(() => { if (!document.hidden) refresh(); }, 120000);
     return () => { active = false; clearInterval(timer); };
   }, []);
   useEffect(() => {
