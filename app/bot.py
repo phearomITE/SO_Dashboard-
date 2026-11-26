@@ -1515,11 +1515,24 @@ async def ocr_event(context,eid,msg,at):
             # Keep a local scratch copy for OCR and persist bytes in PostgreSQL.
             image_dir=DATA/'report_images';image_dir.mkdir(parents=True,exist_ok=True)
             path=image_dir/filename
-            f=await photo.get_file();await f.download_to_drive(path)
+            f=None
+            for _attempt in range(2):
+                try:
+                    f=await photo.get_file()
+                    await f.download_to_drive(path)
+                    break
+                except Exception as dl_exc:
+                    if type(dl_exc).__name__ in ('TimedOut','NetworkError') and _attempt==0:
+                        await asyncio.sleep(1.5)
+                        continue
+                    raise
             if path.exists():image_bytes=path.read_bytes()
             result=await asyncio.to_thread(scan,path,at)
         except Exception as exc:
-            log.exception('Photo OCR failed event=%s',eid)
+            if type(exc).__name__ in ('TimedOut','NetworkError'):
+                log.warning('Photo OCR download timed out event=%s (%s)',eid,type(exc).__name__)
+            else:
+                log.exception('Photo OCR failed event=%s',eid)
             result={'status':'Review','ocr_issue':f'Photo download failed: {type(exc).__name__}'}
         finally:
             if path is not None and (os.getenv('RENDER') or os.getenv('DATABASE_URL')):

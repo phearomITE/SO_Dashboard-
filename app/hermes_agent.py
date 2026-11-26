@@ -27,7 +27,7 @@ from sqlalchemy import desc, func, select, text
 from app import db
 from app.alerts import central_chat_id, central_topic_id
 from app.config import CENTRAL_ALERT_CHAT_ID, TOKEN
-from app.db import Event, Group, HermesIncident, HermesPlaybook, Roster, put, state
+from app.db import Event, Group, HermesIncident, HermesPlaybook, Roster, State, put, state
 from app.history_recovery import (
     _banner_type_value,
     _forward_missed_central_messages,
@@ -943,6 +943,16 @@ def _scan_day_banner_and_parasol_candidates(s, target_day: date) -> tuple[list[d
             .order_by(Event.chat, Event.at, Event.mid)
         )
     )
+    # Batch-load all Banner_Report & Parasol delivery states in 1 query (eliminates N+1 DB round-trips)
+    alert_states = {
+        row.key: (row.data or {})
+        for row in s.scalars(
+            select(State).where(
+                State.key.like("central_alert:banner_report:%")
+                | State.key.like("central_alert:parasol:%")
+            )
+        )
+    }
 
     by_chat: dict[int, list[Event]] = defaultdict(list)
     for ev in events:
@@ -972,7 +982,7 @@ def _scan_day_banner_and_parasol_candidates(s, target_day: date) -> tuple[list[d
                     bucket["text"] = txt
             elif _banner_type_value(txt):
                 key = f"banner_report:{chat_id}:{int(ev.mid)}"
-                st_val = state(s, f"central_alert:{key}", {})
+                st_val = alert_states.get(f"central_alert:{key}", {})
                 banner_items.append({
                     "chat_id": chat_id, "region": reg, "dealer": dlr,
                     "mids": [int(ev.mid)], "key": key,
@@ -983,7 +993,7 @@ def _scan_day_banner_and_parasol_candidates(s, target_day: date) -> tuple[list[d
         for alb_key, bucket in albums.items():
             if _banner_type_value(bucket["text"]):
                 key = f"banner_report:{chat_id}:{alb_key}"
-                st_val = state(s, f"central_alert:{key}", {})
+                st_val = alert_states.get(f"central_alert:{key}", {})
                 banner_items.append({
                     "chat_id": chat_id, "region": reg, "dealer": dlr,
                     "mids": sorted(set(bucket["mids"])), "key": key,
@@ -1003,7 +1013,7 @@ def _scan_day_banner_and_parasol_candidates(s, target_day: date) -> tuple[list[d
             anchor = report["event"]
             identity = (anchor.data or {}).get("album") or anchor.mid
             key = f"parasol:{chat_id}:{identity}"
-            st_val = state(s, f"central_alert:{key}", {})
+            st_val = alert_states.get(f"central_alert:{key}", {})
             mids = sorted({int(e.mid) for e in items} | {int(pin.mid)})
             parasol_items.append({
                 "chat_id": chat_id, "region": reg, "dealer": dlr,
@@ -1014,6 +1024,14 @@ def _scan_day_banner_and_parasol_candidates(s, target_day: date) -> tuple[list[d
             })
 
     return banner_items, parasol_items, groups
+
+
+async def _run_db_sync(fn):
+    """Run blocking DB/system work off the asyncio event loop on PostgreSQL, inline on SQLite."""
+    dialect = getattr(getattr(db, "engine", None), "dialect", None)
+    if dialect is not None and getattr(dialect, "name", "") != "sqlite":
+        return await asyncio.to_thread(fn)
+    return fn()
 
 
 async def audit_and_heal_forwarding(
@@ -1028,8 +1046,13 @@ async def audit_and_heal_forwarding(
     async with lock:
         day = target_day or db.now().date()
         started_mono = time.monotonic()
-        with db.session() as s:
-            banner_items, parasol_items, _ = _scan_day_banner_and_parasol_candidates(s, day)
+
+        def _scan():
+            with db.session() as s:
+                b, p, _ = _scan_day_banner_and_parasol_candidates(s, day)
+                return b, p
+
+        banner_items, parasol_items = await _run_db_sync(_scan)
 
         missed_banners = [b for b in banner_items if not b["sent"] and not b.get("unforwardable")]
         missed_parasols = [p for p in parasol_items if not p["sent"] and not p.get("unforwardable")]
@@ -1701,8 +1724,12 @@ async def auto_guard_database_quota(target_day: date | None = None, *, notify_te
     If storage >= 380 MB (76%), auto-purges/compresses old blobs + VACUUM FULL and triggers Hermes incident.
     """
     ensure_hermes_tables()
-    with db.session() as s:
-        before_stats = get_database_storage_stats(s)
+
+    def _get_before():
+        with db.session() as s:
+            return get_database_storage_stats(s)
+
+    before_stats = await _run_db_sync(_get_before)
 
     used_mb = before_stats["total_mb"]
     used_pct = before_stats["used_pct"]
@@ -1711,15 +1738,19 @@ async def auto_guard_database_quota(target_day: date | None = None, *, notify_te
     if not is_warn:
         return {"action": "none", "stats": before_stats, "purged": {}}
 
-    # Perform safe auto-purge + photo compression (keep latest 2 days; tighten to 1 day if still >= 380 MB)
-    with db.session() as s:
-        purged = auto_purge_old_database_data(s, keep_image_days=2, compress_oversize=True, vacuum=True)
-        after_stats = get_database_storage_stats(s)
-        if after_stats["is_warning"]:
-            extra = auto_purge_old_database_data(s, keep_image_days=1, compress_oversize=True, vacuum=True)
-            for k, v in extra.items():
-                purged[k] = purged.get(k, 0) + int(v or 0)
-            after_stats = get_database_storage_stats(s)
+    # Perform safe auto-purge + photo compression off the event loop (keep latest 2 days; tighten to 1 day if still >= 380 MB)
+    def _do_purge():
+        with db.session() as s:
+            p = auto_purge_old_database_data(s, keep_image_days=2, compress_oversize=True, vacuum=True)
+            a = get_database_storage_stats(s)
+            if a["is_warning"]:
+                extra = auto_purge_old_database_data(s, keep_image_days=1, compress_oversize=True, vacuum=True)
+                for k, v in extra.items():
+                    p[k] = p.get(k, 0) + int(v or 0)
+                a = get_database_storage_stats(s)
+            return p, a
+
+    purged, after_stats = await _run_db_sync(_do_purge)
 
     inc_msg = (
         f"Database storage reached {used_mb:.1f} MB / 500 MB ({used_pct:.1f}%). "
@@ -1749,9 +1780,13 @@ async def auto_guard_system_resources(target_day: date | None = None, *, notify_
     """Every-1-minute guard: checks Server CPU, RAM, Disk, and DB Connections.
     Automatically runs GC + glibc malloc_trim(0) when RAM >= 80%, and alerts Detect Error if >= 85%.
     """
-    res = get_system_resource_stats()
-    with db.session() as s:
-        st_db = get_database_storage_stats(s)
+    def _collect_stats():
+        r = get_system_resource_stats()
+        with db.session() as s:
+            d = get_database_storage_stats(s)
+        return r, d
+
+    res, st_db = await _run_db_sync(_collect_stats)
 
     alerts_en: list[str] = []
     alerts_km: list[str] = []
