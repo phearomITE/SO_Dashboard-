@@ -133,3 +133,57 @@ def test_khmer_calendar_holiday_pauses_alerts_while_keeping_forwarding_active(mo
             assert bot_control.khmer_holiday_name(custom_day, s=session) is None
     finally:
         db.engine.dispose()
+
+
+def test_batch_tick_delivers_missing_alerts_across_groups_without_duplicates(monkeypatch):
+    db.connect("sqlite:///:memory:")
+    try:
+        day = 18  # Wednesday (non-holiday)
+        win_start = datetime(2026, 11, day, 9, 30)
+        now_at = datetime(2026, 11, day, 10, 0, 5)
+        with db.session() as session:
+            session.add(db.Group(id=-101, title="R1-CA1 Execution Excellent", code="R1-CA1", active=1))
+            session.add(db.Group(id=-102, title="R6-KCM1 Execution Excellent", code="R6-KCM1", active=1))
+            session.add(db.Roster(employee="E1", uid=1001, name="Sok SO", region="R1", dealer="CA1", position="SO", active=1))
+            session.add(db.Roster(employee="E2", uid=1002, name="Dara SO", region="R6", dealer="KCM1", position="SO", active=1))
+            # E1 submitted both pin + photo in 09:30-10:00 -> should NOT get an alert
+            session.add(db.Event(chat=-101, mid=1, uid=1001, at=datetime(2026, 11, day, 9, 40), kind="pin", data={"lat": 11.5, "lon": 104.9}))
+            session.add(db.Event(chat=-101, mid=2, uid=1001, at=datetime(2026, 11, day, 9, 41), kind="photo", data={}))
+            db.put(session, "alert_interval_minutes", {
+                "minutes": 30, "changed_at": datetime(2026, 11, day, 9, 25).isoformat(),
+            })
+
+        monkeypatch.setattr(service, "enabled", lambda group: True)
+        monkeypatch.setattr(db, "now", lambda: now_at)
+        monkeypatch.setattr(bot_control, "now", lambda: now_at)
+        monkeypatch.setattr(service, "send_central_alert", AsyncMock())
+
+        sent_chats = []
+
+        async def fake_send_message(chat_id, text, **kwargs):
+            sent_chats.append((chat_id, text))
+            return SimpleNamespace(message_id=500 + len(sent_chats))
+
+        app = SimpleNamespace(
+            running=True,
+            updater=SimpleNamespace(running=True),
+            bot=SimpleNamespace(send_message=AsyncMock(side_effect=fake_send_message)),
+            bot_data={"started": datetime(2026, 11, day, 9, 25)},
+        )
+
+        # First tick delivers to -102 (R6-KCM1) only; -101 (R1-CA1) already submitted
+        asyncio.run(service.tick(SimpleNamespace(application=app)))
+        assert len(sent_chats) == 1
+        assert sent_chats[0][0] == -102
+        assert "09:30 AM - 10:00 AM" in sent_chats[0][1]
+        assert "Dara SO" in sent_chats[0][1]
+
+        with db.session() as session:
+            assert db.state(session, f"checked:-101:{win_start.isoformat()}").get("done") is True
+            assert db.state(session, f"checked:-102:{win_start.isoformat()}").get("done") is True
+
+        # Second tick must NOT duplicate any alert
+        asyncio.run(service.tick(SimpleNamespace(application=app)))
+        assert len(sent_chats) == 1
+    finally:
+        db.engine.dispose()
