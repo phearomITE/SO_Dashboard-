@@ -11,7 +11,7 @@ import urllib.request
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 log = logging.getLogger("cloud_entry")
 
-DEFAULT_RENDER_URL = "https://so-dashboard-nl69.onrender.com"
+DEFAULT_RENDER_URL = "https://so-dashboard-1uwp.onrender.com"
 
 
 def _truthy(value: str) -> bool:
