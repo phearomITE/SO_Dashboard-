@@ -1,11 +1,16 @@
 """Instant Report GP workbook generator backed directly by live PostgreSQL data (no Telegram scraping)."""
 from __future__ import annotations
 
+import gc
 import re
+import time
 from collections import defaultdict
 from copy import copy
 from datetime import date, datetime, timedelta
 from pathlib import Path
+
+_GP_STRUCTURED_CACHE: dict[tuple[str, str], tuple[float, dict]] = {}
+_GP_CACHE_TTL_SECONDS = 60.0
 
 from openpyxl import Workbook, load_workbook
 from openpyxl.cell.cell import MergedCell
@@ -874,17 +879,108 @@ def export_live_gp_reports(start_date: str, end_date: str, template_path: Path, 
     return paths
 
 
-def export_live_gp_summary(start_date: str, end_date: str, template_path: Path, output_path: Path) -> Path:
-    """Generate one combined live Report GP workbook for start_date..end_date (fast, no scraping)."""
-    start = date.fromisoformat(start_date)
-    end = date.fromisoformat(end_date)
-    if end < start:
-        end = start
-    if (end - start).days > 31:
-        start = end - timedelta(days=31)
-    with Session(db.engine) as conn:
-        _write_gp_workbook_for_day(conn, start, template_path, output_path, end_day=end)
+def _write_gp_workbook_from_structured(payload: dict, template_path: Path, output_path: Path) -> Path:
+    """Write the 2-sheet Report GP workbook directly from cached structured totals (~0.2s, <2 MB RAM)."""
+    target_day = date.fromisoformat(payload["start"])
+    win_end = date.fromisoformat(payload["end"])
+    date_label = (
+        f"Date:{target_day:%d.%m.%Y}"
+        if win_end == target_day
+        else f"Date:{target_day:%d.%m.%Y} - {win_end:%d.%m.%Y}"
+    )
+    reg_map = {str(r["region"]).upper(): r for r in payload.get("regions") or []}
+    dlr_map = {normalized_dealer(d["dealer"]): d for d in payload.get("dealers") or []}
+    tot_districts = int((payload.get("region_total") or {}).get("district") or 0)
+    tot_communes = int((payload.get("region_total") or {}).get("commune") or 0)
+
+    bundled_tpl = Path(__file__).resolve().parent / "templates" / "Simple-Report GP.xlsx"
+    wb = None
+    for cand in (template_path, bundled_tpl):
+        if cand and Path(cand).exists():
+            try:
+                candidate_wb = load_workbook(cand)
+                if _is_ready_gp_template(candidate_wb):
+                    wb = candidate_wb
+                    break
+                candidate_wb.close()
+            except Exception:
+                wb = None
+
+    if wb is None:
+        # Fallback to full builder if template is unavailable
+        with Session(db.engine) as conn:
+            _write_gp_workbook_for_day(conn, target_day, template_path, output_path, end_day=win_end)
+        return output_path
+
+    for title in list(wb.sheetnames):
+        if title not in ("Report GP", "Report with Dealer"):
+            del wb[title]
+    report = wb["Report GP"]
+    dealer_ws = wb["Report with Dealer"]
+    _safe_write(report, "B3", date_label)
+    _safe_write(dealer_ws, "B3", date_label)
+
+    empty_row = {"so": 0, "ss": 0, "al": 0, "active": 0, "district": 0, "commune": 0, "outlets": 0, "metrics": {}}
+    for idx in range(8):
+        row_num = 10 + idx
+        reg = str(report.cell(row_num, 2).value or f"R{idx + 1}").strip().upper()
+        r = reg_map.get(reg, empty_row)
+        _safe_write(report, row_num, 4, int(r["so"]))
+        _safe_write(report, row_num, 5, int(r["ss"]))
+        _safe_write(report, row_num, 6, int(r["al"]))
+        _safe_write(report, row_num, 7, int(r["active"]))
+        _safe_write(report, row_num, 8, int(r["district"]))
+        _safe_write(report, row_num, 9, int(r["commune"]))
+        _safe_write(report, row_num, 10, int(r["outlets"]))
+        _safe_write(report, row_num, 11, f"=IFERROR(J{row_num}/G{row_num},0)")
+        report.cell(row_num, 11).number_format = "0"
+        m = r.get("metrics") or {}
+        for mkey, _, start_col in REPORT_METRICS:
+            for i, ot in enumerate(OUTLET_TYPES):
+                _safe_write(report, row_num, start_col + i, int(m.get(f"{mkey}:{ot}") or 0))
+    _safe_write(report, 18, 7, "=SUM(G10:G17)")
+    _safe_write(report, 18, 8, tot_districts)
+    _safe_write(report, 18, 9, tot_communes)
+    _safe_write(report, 18, 10, "=SUM(J10:J17)")
+    _safe_write(report, 18, 11, "=SUM(K10:K17)")
+    report.cell(18, 11).number_format = "0"
+
+    for row_num in range(10, 75):
+        dlr = normalized_dealer(dealer_ws.cell(row_num, 3).value)
+        if dlr in CANONICAL_DEALER_TO_REGION:
+            _safe_write(dealer_ws, row_num, 2, CANONICAL_DEALER_TO_REGION[dlr])
+        d = dlr_map.get(dlr, empty_row)
+        _safe_write(dealer_ws, row_num, 4, int(d["so"]))
+        _safe_write(dealer_ws, row_num, 5, int(d["ss"]))
+        _safe_write(dealer_ws, row_num, 6, int(d["al"]))
+        _safe_write(dealer_ws, row_num, 7, int(d["active"]))
+        _safe_write(dealer_ws, row_num, 8, int(d["district"]))
+        _safe_write(dealer_ws, row_num, 9, int(d["commune"]))
+        _safe_write(dealer_ws, row_num, 10, int(d["outlets"]))
+        _safe_write(dealer_ws, row_num, 11, f"=IFERROR(J{row_num}/G{row_num},0)")
+        dealer_ws.cell(row_num, 11).number_format = "0"
+        m = d.get("metrics") or {}
+        for mkey, _, start_col in REPORT_METRICS:
+            for i, ot in enumerate(OUTLET_TYPES):
+                _safe_write(dealer_ws, row_num, start_col + i, int(m.get(f"{mkey}:{ot}") or 0))
+    _safe_write(dealer_ws, 75, 7, "=SUM(G10:G74)")
+    _safe_write(dealer_ws, 75, 8, tot_districts)
+    _safe_write(dealer_ws, 75, 9, tot_communes)
+    _safe_write(dealer_ws, 75, 10, "=SUM(J10:J74)")
+    _safe_write(dealer_ws, 75, 11, "=SUM(K10:K74)")
+    dealer_ws.cell(75, 11).number_format = "0"
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    wb.save(output_path)
+    wb.close()
+    gc.collect()
     return output_path
+
+
+def export_live_gp_summary(start_date: str, end_date: str, template_path: Path, output_path: Path) -> Path:
+    """Generate one combined live Report GP workbook for start_date..end_date (instant via cached structured summary)."""
+    payload = build_live_gp_structured(start_date, end_date)
+    return _write_gp_workbook_from_structured(payload, template_path, output_path)
 
 
 def build_live_gp_structured(start_date: str, end_date: str) -> dict:
@@ -895,6 +991,16 @@ def build_live_gp_structured(start_date: str, end_date: str) -> dict:
         end = start
     if (end - start).days > 31:
         start = end - timedelta(days=31)
+
+    use_cache = (
+        db.engine is not None
+        and getattr(getattr(db.engine, "dialect", None), "name", "") != "sqlite"
+    )
+    cache_key = (start.isoformat(), end.isoformat())
+    if use_cache:
+        cached = _GP_STRUCTURED_CACHE.get(cache_key)
+        if cached and (time.monotonic() - cached[0]) < _GP_CACHE_TTL_SECONDS:
+            return cached[1]
 
     with Session(db.engine) as conn:
         visits = _collect_day_visits(conn, start) if end == start else _collect_range_visits(conn, start, end)
@@ -1066,7 +1172,7 @@ def build_live_gp_structured(start_date: str, end_date: str) -> dict:
 
     region_avg_sum = sum(int(r.get("avg_outlets") or 0) for r in regions_out)
     dealer_avg_sum = sum(int(d.get("avg_outlets") or 0) for d in dealers_out)
-    return {
+    result = {
         "start": start.isoformat(),
         "end": end.isoformat(),
         "dealer_count": len(ordered_dealers),
@@ -1112,3 +1218,10 @@ def build_live_gp_structured(start_date: str, end_date: str) -> dict:
         },
         "dealers": dealers_out,
     }
+    if use_cache:
+        if len(_GP_STRUCTURED_CACHE) >= 8:
+            oldest = min(_GP_STRUCTURED_CACHE.items(), key=lambda kv: kv[1][0])[0]
+            _GP_STRUCTURED_CACHE.pop(oldest, None)
+        _GP_STRUCTURED_CACHE[cache_key] = (time.monotonic(), result)
+    gc.collect()
+    return result

@@ -57,8 +57,9 @@ export default function GPReport({ api }) {
 
   useEffect(() => {
     const timer = setInterval(() => {
+      if (document.hidden) return;
       loadDaily(start, end, true);
-    }, 10000);
+    }, 60000);
     return () => clearInterval(timer);
   }, [start, end, loadDaily]);
 
@@ -400,7 +401,7 @@ export default function GPReport({ api }) {
           </div>
           <span className="sa-gp-live-pill">
             <i />
-            Live · 10s
+            Live · 60s
           </span>
           <button
             type="button"
