@@ -59,56 +59,15 @@ def _warehouse_refresh_once():
     with db.session() as s:return refresh_warehouse(s)
 
 async def auto_refresh_warehouse(application,trigger):
-    """Serialize automatic ETL runs so 65 active groups cannot overlap them."""
-    if not WAREHOUSE_ENABLED:return None
-    bot_data=getattr(application,'bot_data',None)
-    if not isinstance(bot_data,dict):bot_data={}
-    trig=str(trigger or '')
-    is_bg=trig in _BACKGROUND_WAREHOUSE_TRIGGERS or trig.startswith('activity:')
-    if is_bg:
-        # On cloud free-tier (0.1 vCPU / 512 MB), live pages already read so_events_v1 directly
-        # and scheduled warehouse_job runs every 30 min. Skipping per-message background ETL
-        # prevents 80-second CPU/GIL freezes that delay Miss Report alerts & Banner/Parasol forwards.
-        if os.getenv('RENDER') or os.getenv('DATABASE_URL'):
-            return bot_data.get('warehouse_last_result')
-        last_done=float(bot_data.get('warehouse_last_done',0.0) or 0.0)
-        if time.monotonic()-last_done<15.0:
-            return bot_data.get('warehouse_last_result')
-        if int(bot_data.get('warehouse_bg_waiting',0) or 0)>=1:
-            return bot_data.get('warehouse_last_result')
-        bot_data['warehouse_bg_waiting']=int(bot_data.get('warehouse_bg_waiting',0) or 0)+1
-    lock=bot_data.setdefault('warehouse_refresh_lock',asyncio.Lock())
-    try:
-        async with lock:
-            if is_bg:
-                last_done=float(bot_data.get('warehouse_last_done',0.0) or 0.0)
-                if time.monotonic()-last_done<15.0:
-                    return bot_data.get('warehouse_last_result')
-            try:
-                result=await asyncio.to_thread(_warehouse_refresh_once)
-                bot_data['warehouse_last_done']=time.monotonic()
-                bot_data['warehouse_last_result']=result
-                log.info('Automatic warehouse refresh trigger=%s run=%s status=%s',trigger,result[0],result[1])
-                return result
-            except Exception:
-                # The operational command has already committed successfully. ETL
-                # failure must be visible in logs but must not roll back the upload.
-                log.exception('Automatic warehouse refresh failed trigger=%s',trigger)
-                return None
-    finally:
-        if is_bg:
-            bot_data['warehouse_bg_waiting']=max(0,int(bot_data.get('warehouse_bg_waiting',1) or 1)-1)
+    """Data Engineering / Warehouse ETL disabled: all pages read live tables directly."""
+    return None
 
 def warehouse_caption(result):
-    if not result:return 'Power BI warehouse refresh: failed; use /warehouse_status and check logs/bot.log.'
-    run_id,status,metrics,*_=result
-    return f'Power BI warehouse refresh #{run_id}: {status}. Silver visits: {metrics["silver_visits"]}.'
+    return 'Data Engineering ETL is disabled; all dashboard pages read live data directly.'
 
 def schedule_warehouse_refresh(application,trigger):
-    """Queue ETL without blocking an operational Telegram message."""
-    create_task=getattr(application,'create_task',None)
-    if WAREHOUSE_ENABLED and callable(create_task):
-        create_task(auto_refresh_warehouse(application,trigger))
+    """No-op: Data Engineering ETL removed."""
+    return None
 ALL_COMMANDS={x:x for x in ['start','myid','chatid','export','export_so_list','remove','restore','al','al_summary','al_morning','al_afternoon','add','change','change_dealer_from','pin','status','alert_now','reset_today','register_topic','register_alert_topic','alert_topics','setup_group','sync_so_list','update_list_so','update_plan','update_location','update_location_master','update_dealer_master','warehouse_refresh','warehouse_status','summary_by_so','export_raw_data','currect_plan','set_dealer_location','dealer_location','add_dealer_location','update_dealer_location','change_alert_interval','change_alert_interval_minutes_15','change_alert_interval_minutes_20','change_alert_interval_minutes_30','alert_interval','questions','stop_bot','start_bot','bot_status','break_bot_1h','break_bot_2h','group_not_morning','group_not_morning_talk','stop_ask','start_ask','ask_status','hermes_summary','hermes_status','db_size','db_purge','db_drop_unused','server_status','clean_all','clean_ram']}
 HELP='''SO Alert Bot
 /myid • /chatid • /status • /pin
@@ -1674,7 +1633,7 @@ async def post_init(app):
     app.bot_data['route_analysis_lock']=asyncio.Lock()
     # Start at the next complete reporting window. Never invent misses during downtime.
     app.bot_data['started']=db.now()
-    app.job_queue.run_repeating(tick,interval=10,first=10,job_kwargs={'max_instances':1,'coalesce':True,'misfire_grace_time':60})
+    app.job_queue.run_repeating(tick,interval=5,first=5,job_kwargs={'max_instances':1,'coalesce':True,'misfire_grace_time':30})
     app.job_queue.run_repeating(
         hermes_forwarding_audit_job,
         interval=300,
@@ -1701,13 +1660,6 @@ async def post_init(app):
         name='hermes_daily_summary_23_15',
         job_kwargs={'max_instances': 1, 'coalesce': True, 'misfire_grace_time': 1800},
     )
-    if WAREHOUSE_ENABLED:
-        # The refresh handles a large historical event set. Run it in the
-        # existing worker-thread path only after Telegram polling has started.
-        wh_minutes=max(30,WAREHOUSE_INTERVAL_MINUTES) if (os.getenv('RENDER') or os.getenv('DATABASE_URL')) else WAREHOUSE_INTERVAL_MINUTES
-        app.job_queue.run_repeating(warehouse_job,interval=wh_minutes*60,
-                                    first=max(60,WAREHOUSE_INITIAL_DELAY_SECONDS),
-                                    job_kwargs={'max_instances':1,'coalesce':True,'misfire_grace_time':max(600,wh_minutes*60)})
     # A JobQueue task starts after Application.start(), avoiding PTB's warning
     # about un-awaited tasks created from post_init.
     app.job_queue.run_once(backfill_geo_job,when=1,job_kwargs={'misfire_grace_time':600})

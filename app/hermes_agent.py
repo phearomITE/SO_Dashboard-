@@ -564,18 +564,11 @@ async def _execute_safe_fix(fix_action: str, target_day: date | None = None) -> 
             return False, f"Holiday guard failed: {exc}", f"ការការពារថ្ងៃបុណ្យបរាជ័យ: {exc}"
 
     if fix_action == "refresh_warehouse_safe":
-        try:
-            from app.warehouse import refresh_warehouse
-            with db.session() as s:
-                run_id, status_txt = refresh_warehouse(s)
-            ok = str(status_txt).lower() in ("succeeded", "ok", "completed")
-            return (
-                ok,
-                f"Warehouse refresh run={run_id} finished with status={status_txt}.",
-                f"ការធ្វើបច្ចុប្បន្នភាព Warehouse (run={run_id}) បញ្ចប់ដោយស្ថានភាព={status_txt}។",
-            )
-        except Exception as exc:
-            return False, f"Warehouse refresh failed: {exc}", f"ការធ្វើបច្ចុប្បន្នភាព Warehouse បរាជ័យ: {exc}"
+        return (
+            True,
+            "Warehouse ETL is disabled; all dashboard pages read live data directly.",
+            "ដំណើរការ Warehouse ETL ត្រូវបានបិទ ព្រោះ Dashboard អានទិន្នន័យផ្ទាល់ (Live) ដោយផ្ទាល់។",
+        )
 
     if fix_action == "reset_db_pool":
         try:
@@ -1215,13 +1208,11 @@ async def audit_and_heal_forwarding(
 
 
 async def auto_guard_holiday_pause(target_day: date | None = None, *, notify_telegram: bool = True) -> dict[str, Any]:
-    """Auto-sync Holiday Pause & Missing Report follow-up with Working Time / Cambodia Public Holidays.
+    """Ensure Holiday Auto-Skip stays ON during Cambodia Public Holidays.
 
-    - Active working day (Mon-Fri, not a holiday, bot alerts ON): auto-enables missing_report_followup=True (ON).
-    - Holiday or weekend (non-working day): ensures khmer_holidays_pause=True and missing_report_followup=False (OFF).
+    Note: Missing Report follow-up ON/OFF is controlled manually by the admin toggle in Setting.
     """
-    from app.bot_control import automation_enabled, get_khmer_holidays_pause, is_working_day, khmer_holiday_name
-    from app.question_settings import question_enabled, update_question_settings
+    from app.bot_control import get_khmer_holidays_pause, khmer_holiday_name
 
     ensure_hermes_tables()
     day = target_day or db.now().date()
@@ -1229,9 +1220,6 @@ async def auto_guard_holiday_pause(target_day: date | None = None, *, notify_tel
     with db.session() as s:
         holiday_name = khmer_holiday_name(at, s=s)
         pause_on = get_khmer_holidays_pause(s)
-        working_today = is_working_day(s, at)
-        bot_on = automation_enabled(s)
-        followup_on = question_enabled(s, "missing_report_followup")
 
     if holiday_name and not pause_on:
         res = await handle_incident(
@@ -1244,26 +1232,9 @@ async def auto_guard_holiday_pause(target_day: date | None = None, *, notify_tel
             notify_telegram=notify_telegram,
             target_day=day,
         )
-        with db.session() as s:
-            if question_enabled(s, "missing_report_followup"):
-                update_question_settings(s, {"missing_report_followup": False}, changed_by=0)
-        return {"holiday": holiday_name, "healed": res["status"] == "recovered", "followup_synced": "off", "incident": res}
+        return {"holiday": holiday_name, "healed": res["status"] == "recovered", "incident": res}
 
-    # Auto-sync Missing Report follow-up: ON on active working days, OFF on holidays/weekends
-    desired_followup = bool(working_today and not holiday_name and bot_on)
-    if desired_followup != followup_on:
-        with db.session() as s:
-            update_question_settings(s, {"missing_report_followup": desired_followup}, changed_by=0)
-        if notify_telegram:
-            state_lbl = "ON (Working Day / ថ្ងៃធ្វើការ)" if desired_followup else f"OFF ({holiday_name or 'Weekend / ថ្ងៃឈប់សម្រាក'})"
-            await send_detect_error_message(
-                f"🔄 Hermes Auto-Synced Missing Report Follow-Up → {state_lbl}\n"
-                f"🔄 Hermes បានប្តូរ Missing Report follow-up ដោយស្វ័យប្រវត្តិ → {state_lbl}\n"
-                f"Date / ថ្ងៃទី: {day:%d/%m/%Y}"
-            )
-        return {"holiday": holiday_name or "", "healed": True, "followup_synced": "on" if desired_followup else "off"}
-
-    return {"holiday": holiday_name or "", "healed": False, "followup_synced": "unchanged"}
+    return {"holiday": holiday_name or "", "healed": False}
 
 
 _ACTIVE_EXTRA_TABLES = {

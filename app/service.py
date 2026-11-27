@@ -17,6 +17,7 @@ from app.question_settings import question_enabled
 log=logging.getLogger(__name__)
 SEND_CONCURRENCY=5
 BOUNDARY_GRACE=timedelta(seconds=60)
+MAX_ALERT_LAG=timedelta(minutes=3)
 QUESTIONS=[
  'បងមិចយូរទម្លាក់Report ម៉េស?មានបញ្ហាអ្វី?សូមផ្ដល់ចម្លើយផង🙏',
  'បងមានបញ្ហាអ្វីបានមិនទាន់ទម្លាក់Report?សូមបងឆ្លើយប្រាប់មូលហេតុផង🙏',
@@ -468,8 +469,19 @@ async def tick(context):
             else:
                 for start,end in due_windows:
                     pending_gids=[gid for gid in gs if not checked_map.get(f'checked:{gid}:{start.isoformat()}',{}).get('done')]
-                    if pending_gids:
-                        await _check_window_batch(app,pending_gids,start,end)
+                    if not pending_gids:
+                        continue
+                    # Never fire stale Miss Report alerts more than 3 minutes past window close
+                    # (e.g. 09:00-09:30 must alert at 09:30, never late at 09:11 after SO already reported).
+                    if at > end + MAX_ALERT_LAG:
+                        def _mark_stale(gids=pending_gids, s_dt=start):
+                            with db.session() as s:
+                                for gid in gids:
+                                    put(s, f'checked:{gid}:{s_dt.isoformat()}', {'done': True, 'skipped_stale': True})
+                                s.commit()
+                        await _run_db(_mark_stale)
+                        continue
+                    await _check_window_batch(app,pending_gids,start,end)
         await followups(app,at)
 
 def _load_states_by_keys_session(keys):

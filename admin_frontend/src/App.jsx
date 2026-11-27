@@ -1523,8 +1523,8 @@ function SettingsPage() {
           ],
           [
             "missing_report_followup",
-            "Missing Report follow-up",
-            "Monitor completed reporting windows and notify controllers.",
+            "Missing Report follow-up question",
+            "Ask non-reporting SOs for a reason 5 min after alert (\"បងមានបញ្ហាអ្វីបានមិនទាន់ទម្លាក់Report?…\"). Toggle ON/OFF anytime.",
           ],
           [
             "reason_acknowledgement",

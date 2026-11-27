@@ -599,28 +599,27 @@ def test_hermes_security_shield_and_e2e_canary():
         db.engine.dispose()
 
 
-def test_hermes_auto_syncs_missing_report_followup_on_working_day_and_holiday(monkeypatch):
+def test_hermes_respects_manual_missing_report_followup_toggle(monkeypatch):
     from app.question_settings import question_enabled, update_question_settings
 
     db.connect("sqlite:///:memory:")
     try:
         monkeypatch.setattr(hermes_agent, "send_detect_error_message", AsyncMock(return_value=True))
-        # Simulate Missing Report follow-up turned OFF manually
+        # Admin turns Missing Report follow-up OFF manually in Setting -> Hermes must NOT override it!
         with db.session() as s:
             update_question_settings(s, {"missing_report_followup": False}, changed_by=1)
             assert question_enabled(s, "missing_report_followup") is False
 
-        # Active working day (Thu 2026-11-26) -> Hermes auto-enables it to ON!
-        r_work = asyncio.run(hermes_agent.auto_guard_holiday_pause(target_day=date(2026, 11, 26), notify_telegram=True))
-        assert r_work["followup_synced"] == "on"
-        with db.session() as s:
-            assert question_enabled(s, "missing_report_followup") is True
-
-        # Weekend (Sat 2026-11-28) -> Hermes auto-turns it OFF!
-        r_wknd = asyncio.run(hermes_agent.auto_guard_holiday_pause(target_day=date(2026, 11, 28), notify_telegram=True))
-        assert r_wknd["followup_synced"] == "off"
+        asyncio.run(hermes_agent.auto_guard_holiday_pause(target_day=date(2026, 11, 26), notify_telegram=True))
         with db.session() as s:
             assert question_enabled(s, "missing_report_followup") is False
+
+        # Admin turns it back ON -> stays ON
+        with db.session() as s:
+            update_question_settings(s, {"missing_report_followup": True}, changed_by=1)
+        asyncio.run(hermes_agent.auto_guard_holiday_pause(target_day=date(2026, 11, 26), notify_telegram=True))
+        with db.session() as s:
+            assert question_enabled(s, "missing_report_followup") is True
     finally:
         db.engine.dispose()
 
