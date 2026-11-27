@@ -66,9 +66,13 @@ async def auto_refresh_warehouse(application,trigger):
     trig=str(trigger or '')
     is_bg=trig in _BACKGROUND_WAREHOUSE_TRIGGERS or trig.startswith('activity:')
     if is_bg:
+        # On cloud free-tier (0.1 vCPU / 512 MB), live pages already read so_events_v1 directly
+        # and scheduled warehouse_job runs every 30 min. Skipping per-message background ETL
+        # prevents 80-second CPU/GIL freezes that delay Miss Report alerts & Banner/Parasol forwards.
+        if os.getenv('RENDER') or os.getenv('DATABASE_URL'):
+            return bot_data.get('warehouse_last_result')
         last_done=float(bot_data.get('warehouse_last_done',0.0) or 0.0)
-        bg_cooldown=300.0 if (os.getenv('RENDER') or os.getenv('DATABASE_URL')) else 15.0
-        if time.monotonic()-last_done<bg_cooldown:
+        if time.monotonic()-last_done<15.0:
             return bot_data.get('warehouse_last_result')
         if int(bot_data.get('warehouse_bg_waiting',0) or 0)>=1:
             return bot_data.get('warehouse_last_result')

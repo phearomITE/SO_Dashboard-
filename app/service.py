@@ -15,7 +15,7 @@ from app.bot_control import automation_enabled,get_bot_control
 from app.question_settings import question_enabled
 
 log=logging.getLogger(__name__)
-SEND_CONCURRENCY=8
+SEND_CONCURRENCY=5
 BOUNDARY_GRACE=timedelta(seconds=60)
 QUESTIONS=[
  'បងមិចយូរទម្លាក់Report ម៉េស?មានបញ្ហាអ្វី?សូមផ្ដល់ចម្លើយផង🙏',
@@ -274,25 +274,24 @@ async def _check_window_batch(app,pending_gids,start,end):
     async def _deliver_one(item):
         gid=item['gid']
         async with sem:
-            async with chat_lock(app,gid):
-                try:
-                    msg=await asyncio.wait_for(
-                        _send_with_retry(
-                            lambda:app.bot.send_message(gid,item['text'],parse_mode='HTML',message_thread_id=item['topic'])
-                        ),
-                        timeout=25.0,
-                    )
-                    return (gid,item['missing_ids'],msg.message_id,db.now(),item['text'])
-                except (asyncio.TimeoutError,TimeoutError):
-                    log.warning('Missing alert delivery timed out chat=%s',gid)
-                    return None
-                except Exception:
-                    log.exception('Missing alert delivery failed chat=%s',gid)
-                    return None
+            try:
+                msg=await asyncio.wait_for(
+                    _send_with_retry(
+                        lambda:app.bot.send_message(gid,item['text'],parse_mode='HTML',message_thread_id=item['topic'])
+                    ),
+                    timeout=25.0,
+                )
+                return (gid,item['missing_ids'],msg.message_id,db.now(),item['text'])
+            except (asyncio.TimeoutError,TimeoutError):
+                log.warning('Missing alert delivery timed out chat=%s',gid)
+                return None
+            except Exception:
+                log.exception('Missing alert delivery failed chat=%s',gid)
+                return None
 
-    # Deliver and persist in chunks of 10 so partial progress is immediately saved
-    # and mirrored to Group_SO_Controll even if a single group stalls or container restarts.
-    chunk_size=10
+    # Deliver and persist in chunks of 5 so partial progress is immediately saved
+    # and mirrored to Group_SO_Controll without overloading 0.1 vCPU TLS sockets.
+    chunk_size=5
     for offset in range(0,len(to_send),chunk_size):
         chunk=to_send[offset:offset+chunk_size]
         results=await asyncio.gather(*(_deliver_one(item) for item in chunk))
