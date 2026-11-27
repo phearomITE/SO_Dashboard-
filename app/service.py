@@ -1,7 +1,7 @@
 import asyncio
 from datetime import datetime,timedelta
 from html import escape
-import random,logging
+import random,logging,time
 from sqlalchemy import or_,select
 from telegram import ForceReply
 from telegram.error import RetryAfter
@@ -15,7 +15,7 @@ from app.bot_control import automation_enabled,get_bot_control
 from app.question_settings import question_enabled
 
 log=logging.getLogger(__name__)
-SEND_CONCURRENCY=5
+SEND_CONCURRENCY=12
 BOUNDARY_GRACE=timedelta(seconds=60)
 MAX_ALERT_LAG=timedelta(minutes=3)
 QUESTIONS=[
@@ -270,6 +270,7 @@ async def _check_window_batch(app,pending_gids,start,end):
     if not to_send:
         return
 
+    t0=time.monotonic()
     sem=asyncio.Semaphore(SEND_CONCURRENCY)
 
     async def _deliver_one(item):
@@ -280,7 +281,7 @@ async def _check_window_batch(app,pending_gids,start,end):
                     _send_with_retry(
                         lambda:app.bot.send_message(gid,item['text'],parse_mode='HTML',message_thread_id=item['topic'])
                     ),
-                    timeout=25.0,
+                    timeout=12.0,
                 )
                 return (gid,item['missing_ids'],msg.message_id,db.now(),item['text'])
             except (asyncio.TimeoutError,TimeoutError):
@@ -290,44 +291,43 @@ async def _check_window_batch(app,pending_gids,start,end):
                 log.exception('Missing alert delivery failed chat=%s',gid)
                 return None
 
-    # Deliver and persist in chunks of 5 so partial progress is immediately saved
-    # and mirrored to Group_SO_Controll without overloading 0.1 vCPU TLS sockets.
-    chunk_size=5
-    for offset in range(0,len(to_send),chunk_size):
-        chunk=to_send[offset:offset+chunk_size]
-        results=await asyncio.gather(*(_deliver_one(item) for item in chunk))
-        delivered=[r for r in results if r is not None]
-        if not delivered:
-            continue
+    # Deliver all groups concurrently via a single bounded semaphore so 1 slow chat
+    # never stalls the other 64 groups; persist delivered rows in one clean batch.
+    results=await asyncio.gather(*(_deliver_one(item) for item in to_send))
+    delivered=[r for r in results if r is not None]
+    log.info('Miss Report %s-%s delivered %d/%d groups in %.1fs',
+             start.strftime('%H:%M'),end.strftime('%H:%M'),len(delivered),len(to_send),time.monotonic()-t0)
+    if not delivered:
+        return
 
-        def _record_delivered(batch=delivered):
-            with db.session() as s:
-                all_ids=[mid for _,mids,_,_,_ in batch for mid in mids]
-                rows={m.id:m for m in s.scalars(select(Missing).where(Missing.id.in_(all_ids)))}
-                for gid,mids,alert_mid,sent_at,_ in batch:
-                    for mid in mids:
-                        row=rows.get(mid)
-                        if row is not None:
-                            row.alert_mid=alert_mid
-                            row.sent=sent_at
-                    put(s,f'checked:{gid}:{start.isoformat()}',{'done':True})
-                s.commit()
+    def _record_delivered():
+        with db.session() as s:
+            all_ids=[mid for _,mids,_,_,_ in delivered for mid in mids]
+            rows={m.id:m for m in s.scalars(select(Missing).where(Missing.id.in_(all_ids)))}
+            for gid,mids,alert_mid,sent_at,_ in delivered:
+                for mid in mids:
+                    row=rows.get(mid)
+                    if row is not None:
+                        row.alert_mid=alert_mid
+                        row.sent=sent_at
+                put(s,f'checked:{gid}:{start.isoformat()}',{'done':True})
+            s.commit()
 
-        for attempt in range(3):
-            try:
-                await _run_db(_record_delivered)
-                break
-            except Exception:
-                if attempt==2:
-                    log.exception('Failed to persist delivered missing alert IDs after retries')
-                else:
-                    await asyncio.sleep(1.0)
+    for attempt in range(3):
+        try:
+            await _run_db(_record_delivered)
+            break
+        except Exception:
+            if attempt==2:
+                log.exception('Failed to persist delivered missing alert IDs after retries')
+            else:
+                await asyncio.sleep(1.0)
 
-        central_payloads=[(f'missing:{gid}:{start.isoformat()}',text) for gid,_,_,_,text in delivered]
-        if hasattr(app,'create_task'):
-            app.create_task(_mirror_central_alerts(app,central_payloads))
-        else:
-            await _mirror_central_alerts(app,central_payloads)
+    central_payloads=[(f'missing:{gid}:{start.isoformat()}',text) for gid,_,_,_,text in delivered]
+    if hasattr(app,'create_task'):
+        app.create_task(_mirror_central_alerts(app,central_payloads))
+    else:
+        await _mirror_central_alerts(app,central_payloads)
 
 async def followups(app,at):
     def _load_followups():

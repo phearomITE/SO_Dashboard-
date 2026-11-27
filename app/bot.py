@@ -1476,8 +1476,11 @@ async def ocr_event(context,eid,msg,at):
         with db.session() as s:
             e=s.get(Event,eid)
             if e:e.data={**e.data,'status':'OK','ocr_issue':'','ocr_done':True}
-        await auto_refresh_warehouse(context.application,'photo_ocr')
         return
+    # Never starve 0.1 vCPU during the :00/:30 Miss Report alert delivery window
+    if os.getenv('RENDER') or os.getenv('DATABASE_URL'):
+        while db.now().minute in (29,30,31,59,0,1):
+            await asyncio.sleep(5.0)
     async with context.application.bot_data['ocr_sem']:
         filename=f'{msg.chat_id}_{msg.message_id}.jpg'
         image_bytes=b''
@@ -1586,7 +1589,10 @@ async def error(update,context):
         except Exception:pass
 
 async def hermes_forwarding_audit_job(context):
-    """Autonomous 1-minute Hermes AIOps audit (24/7): DB health + Holiday Guard + 100% Banner/Parasol forwarding."""
+    """Autonomous Hermes AIOps audit (24/7): DB health + Holiday Guard + 100% Banner/Parasol forwarding."""
+    # Never compete for 0.1 vCPU during :00/:30 Miss Report alert delivery
+    if db.now().minute in (29,30,31,59,0,1):
+        return
     try:
         from app.hermes_agent import autonomous_minute_audit
         await autonomous_minute_audit(target_day=db.now().date(),notify_if_clean=False)
@@ -1626,7 +1632,8 @@ async def nightly_history_recovery_job(context):
         log.exception('Nightly 23:00 history recovery job failed')
 
 async def post_init(app):
-    app.bot_data['chat_locks']={};app.bot_data['scheduler_lock']=asyncio.Lock();app.bot_data['ocr_sem']=asyncio.Semaphore(2)
+    ocr_workers=1 if (os.getenv('RENDER') or os.getenv('DATABASE_URL')) else 2
+    app.bot_data['chat_locks']={};app.bot_data['scheduler_lock']=asyncio.Lock();app.bot_data['ocr_sem']=asyncio.Semaphore(ocr_workers)
     app.bot_data['warehouse_refresh_lock']=asyncio.Lock()
     app.bot_data['geo_lock']=asyncio.Lock();app.bot_data['geo_last']=[0.0]
     app.bot_data['routing_lock']=asyncio.Lock();app.bot_data['routing_last']=[0.0]
