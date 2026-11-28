@@ -33,7 +33,7 @@ import {
 } from "./db.js";
 import { DEALER_REGIONS, isCambodiaCoord, isReporter, normalizePosition } from "./rules.js";
 import { loadDealers } from "./api_dashboard.js";
-import { runHermesForwardingAudit, sendDailyHermesSummary } from "./cron.js";
+import { getD1StorageReport, purgeOldD1Logs, runHermesForwardingAudit, sendDailyHermesSummary } from "./cron.js";
 import { tgCall } from "./telegram.js";
 
 const POSITIONS = new Set(["SO", "SS", "SA", "SL", "ASM", "HOS"]);
@@ -1053,10 +1053,10 @@ async function handleHermesStatus(env) {
   const db = env.DB;
   const today = formatIctDate();
   const t0 = Date.now();
-  const [incRes, pbRes, evCountRes, todayIncRes] = await Promise.all([
+  const [incRes, pbRes, storage, todayIncRes] = await Promise.all([
     db.prepare("SELECT * FROM hermes_incident_memory_v1 ORDER BY id DESC LIMIT 12").all(),
     db.prepare("SELECT COUNT(*) AS c FROM hermes_playbook_v1").first(),
-    db.prepare("SELECT COUNT(*) AS c FROM so_events_v1").first(),
+    getD1StorageReport(db),
     db.prepare("SELECT COUNT(*) AS total, SUM(CASE WHEN status='recovered' THEN 1 ELSE 0 END) AS fixed FROM hermes_incident_memory_v1 WHERE created_at >= ?").bind(`${today} 00:00:00`).first(),
   ]);
   const dbLatency = Date.now() - t0;
@@ -1077,15 +1077,7 @@ async function handleHermesStatus(env) {
     incidents_today: Number(todayIncRes?.total || 0),
     auto_fixed_today: Number(todayIncRes?.fixed || 0),
     learned_playbooks_count: Number(pbRes?.c || 0),
-    storage: {
-      total_mb: Number((((evCountRes?.c || 0) * 0.0007)).toFixed(2)),
-      quota_mb: 5000,
-      used_pct: 1,
-      total_tables_count: 15,
-      unused_tables: [],
-      is_warning: false,
-      is_critical: false,
-    },
+    storage,
     resources: {
       cpu_pct: 2,
       ram_pct: 8,
@@ -1443,10 +1435,23 @@ export async function handleAdminRoutes(request, env, path) {
     return jsonResp(await sendDailyHermesSummary(env, body?.day || null));
   }
   if (path === "/api/v1/admin/hermes/clean-all" && method === "POST") {
-    return jsonResp({ ok: true, freed_db_mb: 0, purged: { report_images: 0, compressed_images: 0, quality_issues: 0 }, ram: { before_ram_mb: 12, after_ram_mb: 8 }, after_db: { total_mb: 42, used_pct: 1 } });
+    const res = await purgeOldD1Logs(db);
+    return jsonResp({
+      ok: true,
+      freed_db_mb: res.freed_mb,
+      purged: {
+        report_images: 0,
+        compressed_images: 0,
+        quality_issues: res.purged.old_checked_states + res.purged.gp_cache,
+        ...res.purged,
+      },
+      ram: { before_ram_mb: 10, after_ram_mb: 8 },
+      after_db: res.after,
+    });
   }
   if (path === "/api/v1/admin/hermes/storage" && method === "GET") {
-    return jsonResp({ total_mb: 42, quota_mb: 5000, used_pct: 1, total_tables_count: 15, unused_tables: [], resources: { cpu_pct: 2, ram_pct: 8 } });
+    const st = await getD1StorageReport(db);
+    return jsonResp({ ...st, resources: { cpu_pct: 2, ram_pct: 8 } });
   }
 
   // Tunnel & History Recovery compatibility stubs

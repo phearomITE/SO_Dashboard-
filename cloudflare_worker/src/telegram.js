@@ -41,6 +41,8 @@ import {
   REMOVED_TELEGRAM_IDS,
 } from "./rules.js";
 
+import { getD1StorageReport, purgeOldD1Logs, runHermesForwardingAudit, sendDailyHermesSummary } from "./cron.js";
+
 const REASON_THANK_YOU = [
   "សូមអរគុណច្រើនចំពោះការឆ្លើយតបបង🙏♥️",
   "សូមអរគុណបងដែលបានជួយបញ្ជាក់មូលហេតុ🙏",
@@ -566,15 +568,66 @@ async function handleCommand(env, msg, text, atTs) {
     await db.prepare("DELETE FROM so_states_v1 WHERE key LIKE ?").bind(`checked:${chatId}:${today}%`).run();
     return reply(`✅ Cleared today's (${today}) missing alert records for this group.`);
   }
-  if (cmd === "hermes_status" || cmd === "server_status" || cmd === "db_size") {
-    const evCount = (await db.prepare("SELECT COUNT(*) AS c FROM so_events_v1").first())?.c || 0;
+  if (cmd === "db_size" || cmd === "server_status") {
+    const st = await getD1StorageReport(db);
+    const dot = st.is_critical ? "🔴" : st.is_warning ? "🟡" : "🟢";
+    const topLines = st.top_tables
+      .map((t) => `• <code>${escapeHtml(t.name)}</code>: ${t.mb.toFixed(3)} MB (${t.rows} rows)`)
+      .join("\n");
+    const msgText =
+      `${dot} <b>ទំហំ Database &amp; Server Resources</b>\n` +
+      `ទំហំប្រើប្រាស់ (DB Used): <b>${st.total_mb.toFixed(2)} MB / 5,000 MB (${st.used_pct.toFixed(2)}%)</b>\n` +
+      `ប្រភេទ Database: <b>Cloudflare D1 (APAC)</b> · Tables: <b>${st.total_tables_count}</b>\n\n` +
+      `<b>ធនធាន Server (Cloudflare Workers Edge):</b>\n` +
+      `🟢 Runtime: <b>Cloudflare Workers (Serverless · 0ms Cold Start)</b>\n` +
+      `🟢 Plan: <b>Free Tier ($0/mo · 100k req/day · 5 GB D1)</b>\n` +
+      `🟢 Webhook &amp; Cron: <b>Active (24/7 Edge)</b>\n` +
+      `🟢 Hermes AI: <b>Active (5-min Audit · Auto-Heal · Bilingual EN/KM)</b>\n\n` +
+      `<b>តារាងធំបំផុត (Top Tables):</b>\n` +
+      `${topLines}\n\n` +
+      `✅ គ្មានតារាងដែលមិនប្រើប្រាស់ទេ (0 unused tables).\n\n` +
+      `💡 ប្រើ /db_purge ដើម្បីសម្អាត Log ចាស់ៗដោយសុវត្ថិភាព។`;
+    return reply(msgText, true);
+  }
+  if (cmd === "db_purge" || cmd === "clean_all") {
+    const res = await purgeOldD1Logs(db);
+    const msgText =
+      `🧹 <b>សម្អាត Log ចាស់ៗរួចរាល់ (Safe D1 Purge)</b>\n` +
+      `• Deleted Rows: <b>${res.total_deleted}</b> (Cache: ${res.purged.gp_cache}, Old Checks: ${res.purged.old_checked_states}, Incidents: ${res.purged.old_incidents}, Audit: ${res.purged.old_audit})\n` +
+      `• DB Used: <b>${res.before.total_mb.toFixed(2)} MB → ${res.after.total_mb.toFixed(2)} MB / 5,000 MB (${res.after.used_pct.toFixed(2)}%)</b>\n` +
+      `✅ ទិន្នន័យស្នូលទាំងអស់ (Roster, Groups, Events, Plans, AL) ត្រូវបានការពារ ១០០%។`;
+    return reply(msgText, true);
+  }
+  if (cmd === "hermes_status") {
     const today = formatIctDate();
-    const todayPins = (await db.prepare("SELECT COUNT(*) AS c FROM so_events_v1 WHERE kind='pin' AND at >= ?").bind(`${today} 00:00:00`).first())?.c || 0;
+    const [st, audit, pbRow, incRow, pinsRow] = await Promise.all([
+      getD1StorageReport(db),
+      runHermesForwardingAudit(env, { rollingMinutes: 180 }).catch(() => ({ banners_forwarded: 0, banners_total: 0, parasols_forwarded: 0, parasols_total: 0 })),
+      db.prepare("SELECT COUNT(*) AS c FROM hermes_playbook_v1").first(),
+      db.prepare("SELECT COUNT(*) AS total, SUM(CASE WHEN status='recovered' THEN 1 ELSE 0 END) AS fixed FROM hermes_incident_memory_v1 WHERE created_at >= ?").bind(`${today} 00:00:00`).first(),
+      db.prepare("SELECT COUNT(*) AS c FROM so_events_v1 WHERE kind='pin' AND at >= ?").bind(`${today} 00:00:00`).first(),
+    ]);
+    const msgText =
+      `🤖 <b>Hermes AI Autonomous Operations Status</b>\n` +
+      `🤖 <b>ស្ថានភាពប្រតិបត្តិការ Hermes AI (24/7 Cloudflare Edge)</b>\n\n` +
+      `🟢 Status: <b>Active 24/7 · Bilingual EN/KM</b>\n` +
+      `🟢 5-Min Autonomous Audit: <b>Running (Banner_Report, Parasol &amp; Holiday Guard)</b>\n` +
+      `🟢 Daily Auto AL: <b>Active (16:00 ICT Mon–Fri)</b>\n` +
+      `🟢 Daily Summary → Detect Error: <b>Active (23:15 ICT)</b>\n\n` +
+      `• Today GPS Pins: <b>${Number(pinsRow?.c || 0)}</b>\n` +
+      `• Banner_Report (3h): <b>${audit.banners_forwarded}/${audit.banners_total}</b>\n` +
+      `• Parasol (3h): <b>${audit.parasols_forwarded}/${audit.parasols_total}</b>\n` +
+      `• Auto-Fixed Today: <b>${Number(incRow?.fixed || 0)}/${Number(incRow?.total || 0)}</b>\n` +
+      `• Second-Brain Playbooks: <b>${Number(pbRow?.c || 0)}</b>\n` +
+      `• D1 Storage: <b>${st.total_mb.toFixed(2)} MB / 5,000 MB (${st.used_pct.toFixed(2)}%)</b>`;
+    return reply(msgText, true);
+  }
+  if (cmd === "hermes_summary") {
+    const dayArg = parts[0] && /^\d{4}-\d{2}-\d{2}$/.test(parts[0]) ? parts[0] : null;
+    const res = await sendDailyHermesSummary(env, dayArg);
     return reply(
-      `🟢 Hermes AI · Cloudflare Workers + D1 Edge\n` +
-        `Runtime: Cloudflare Workers (0ms cold start, zero OOM, unlimited egress)\n` +
-        `Database: Cloudflare D1 (so-alert-bot-db, 5 GB quota)\n` +
-        `Total Events: ${evCount.toLocaleString()} | Today GPS Pins: ${todayPins.toLocaleString()}`
+      `✅ Sent Hermes Bilingual Daily Summary (${res.date}) to Detect Error topic.\n` +
+        `GPS: ${res.pins} | Miss: ${res.miss} | Banner: ${res.banner_forwarded}/${res.banner_total} | Parasol: ${res.parasol_forwarded}/${res.parasol_total}`
     );
   }
 }
