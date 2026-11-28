@@ -1045,3 +1045,141 @@ html.embedded .sa-filters-live {
 .sa-tl-map-link:hover {
   text-decoration: underline;
 }
+
+
+/* === Dashboard SA Live Map Parity (1:1 visual & interaction match) === */
+.sa-map-controls {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 650;
+  display: flex;
+  flex-direction: column;
+  background: rgba(255, 255, 255, 0.96);
+  border: 1px solid #dfe7e4;
+  border-radius: 10px;
+  box-shadow: 0 4px 14px rgba(23, 47, 38, 0.14);
+  overflow: hidden;
+}
+.sa-map-controls button {
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-bottom: 1px solid #e7eeea;
+  background: transparent;
+  color: #1c352d;
+  font-size: 17px;
+  font-weight: 700;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  line-height: 1;
+}
+.sa-map-controls button:last-child { border-bottom: 0; }
+.sa-map-controls button:hover { background: #eff6f2; color: #156454; }
+
+.sa-map-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 14px;
+  border-top: 1px solid #e6ede9;
+  background: #ffffff;
+  font-size: 11.5px;
+  color: #53665f;
+}
+.sa-map-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.sa-map-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  color: #2f433c;
+}
+.sa-map-legend i { display: inline-block; width: 8px; height: 8px; }
+.sa-map-legend .legend-stop { border-radius: 50%; background: #167554; }
+.sa-map-legend .legend-wrong { border-radius: 50%; background: #c84b31; }
+.sa-map-legend .legend-dealer { border-radius: 2px; background: #be8250; }
+.sa-map-credit { margin-left: auto; font-size: 11px; color: #7a8d85; }
+.sa-map-tz { font-size: 11px; font-weight: 600; color: #5b6e66; padding-left: 10px; border-left: 1px solid #e2eae5; }
+@media (max-width: 1050px) { .sa-map-tz { display: none; } }
+
+.dealer-logo-marker { background: transparent; border: 0; }
+.dealer-logo-pin {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 2px solid #0b7e48;
+  box-shadow: 0 2px 6px rgba(23, 59, 43, 0.34);
+  overflow: hidden;
+}
+.dealer-logo-pin img {
+  width: 30px;
+  height: 30px;
+  object-fit: cover;
+  object-position: center 30%;
+  border-radius: 50%;
+  display: block;
+}
+
+.route-marker { background: transparent; border: 0; }
+.map-stop {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 2px solid #ffffff;
+  background: #167554;
+  color: #ffffff;
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  box-shadow: 0 2px 5px rgba(35, 78, 50, 0.25);
+  transition: transform 0.14s ease, outline 0.14s ease;
+}
+.map-stop.wrong-plan { background: #c84b31; }
+.map-stop.focused {
+  outline: 3px solid #5aa67f;
+  transform: scale(1.12);
+}
+
+.map-area-name {
+  background: transparent;
+  border: 0;
+  text-align: center;
+  pointer-events: none;
+}
+.map-area-name span {
+  display: inline-block;
+  font-family: var(--font-sans);
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #2f493e;
+  text-shadow: 0 1px 2px rgba(255, 255, 255, 0.92), 0 0 4px rgba(255, 255, 255, 0.9);
+  white-space: nowrap;
+}
+
+.sa-tl-item { cursor: pointer; border-radius: 10px; transition: background 0.14s ease; }
+.sa-tl-item.active { background: #f0f6f1; border-color: #b9d7c5; }
+.sa-tl-coords { display: none; font-size: 10.5px; color: #566e63; margin-top: 3px; font-variant-numeric: tabular-nums; }
+.sa-tl-item.active .sa-tl-coords { display: block; }
+.sa-route-foot {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid #ebf1ed;
+  font-size: 11px;
+  color: #6c7f77;
+  text-align: center;
+}
