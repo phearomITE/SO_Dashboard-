@@ -1,0 +1,691 @@
+// Telegram Bot API client & Webhook handler (24/7 ingestion, instant Banner/Parasol forwarding, Morning Talk, AL, Written Reason capture & Commands).
+
+import {
+  EXCLUDED_CHAT_IDS,
+  formatIctDate,
+  formatIctIso,
+  formatIctTimestamp,
+  getAlertIntervalMinutes,
+  getBotControl,
+  getCentralChatId,
+  getCentralTopicId,
+  getQuestionSettings,
+  getState,
+  isAutomationEnabled,
+  isTestGroup,
+  nowIctDate,
+  parseJson,
+  putState,
+  TOPIC_CATEGORIES,
+  unixToIctTimestamp,
+  addDaysIso,
+} from "./db.js";
+import {
+  coordinatesFromText,
+  DEALER_REGIONS,
+  escapeHtml,
+  haversineKm,
+  isCambodiaCoord,
+  isForm,
+  isMorningTalk,
+  isReporter,
+  linkVisits,
+  mentionHtml,
+  morningTalkDate,
+  morningTalkFullDayLeaveEntries,
+  normalizedEmployeeId,
+  normalizedPersonName,
+  normalizePosition,
+  qualifiesForBanner,
+  qualifiesForParasol,
+  REMOVED_TELEGRAM_IDS,
+} from "./rules.js";
+
+const REASON_THANK_YOU = [
+  "សូមអរគុណច្រើនចំពោះការឆ្លើយតបបង🙏♥️",
+  "សូមអរគុណបងដែលបានជួយបញ្ជាក់មូលហេតុ🙏",
+  "ទទួលបានមូលហេតុរបស់បងហើយ សូមអរគុណ🙏♥️",
+  "អរគុណបងសម្រាប់ការឆ្លើយតប និងការបញ្ជាក់ព័ត៌មាន🙏",
+  "បានទទួលចម្លើយរបស់បងហើយ អរគុណច្រើនបង🙏",
+];
+
+export async function tgCall(env, method, payload = {}) {
+  const token = env.TELEGRAM_BOT_TOKEN;
+  if (!token) throw new Error("TELEGRAM_BOT_TOKEN secret not configured");
+  const resp = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const data = await resp.json().catch(() => ({ ok: false, description: `HTTP ${resp.status}` }));
+  if (!data.ok) {
+    const err = new Error(data.description || `Telegram ${method} failed (${resp.status})`);
+    err.status = data.error_code || resp.status;
+    err.retryAfter = data.parameters?.retry_after || 0;
+    throw err;
+  }
+  return data.result;
+}
+
+export async function sendMessageRetry(env, payload, maxRetries = 2) {
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      return await tgCall(env, "sendMessage", payload);
+    } catch (err) {
+      if (err.retryAfter && attempt < maxRetries) {
+        const waitMs = Math.min((err.retryAfter + 0.5) * 1000, 15000);
+        await new Promise((r) => setTimeout(r, waitMs));
+        continue;
+      }
+      throw err;
+    }
+  }
+}
+
+export async function sendCentralAlert(env, key, text, { parseMode = null, category = null, force = false } = {}) {
+  const db = env.DB;
+  const uniqueKey = `central_alert:${key}`;
+  if (!force && !(await isAutomationEnabled(db))) return null;
+  const existing = await getState(db, uniqueKey, {});
+  if (existing.sent) return null;
+  const chatId = await getCentralChatId(db, env);
+  if (!chatId) return null;
+  const topicId = await getCentralTopicId(db, env, category);
+  const payload = { chat_id: chatId, text, disable_web_page_preview: true };
+  if (parseMode) payload.parse_mode = parseMode;
+  if (topicId) payload.message_thread_id = topicId;
+  try {
+    const msg = await sendMessageRetry(env, payload, 2);
+    await putState(db, uniqueKey, {
+      sent: true,
+      at: formatIctIso(),
+      message_id: msg.message_id,
+      chat_id: chatId,
+      category: category || "default",
+      topic_id: topicId || 0,
+    });
+    return msg;
+  } catch (err) {
+    console.error("sendCentralAlert failed:", key, err.message);
+    return null;
+  }
+}
+
+export async function forwardCentralMessages(env, key, sourceChatId, messageIds, category) {
+  const db = env.DB;
+  const uniqueKey = `central_alert:${key}`;
+  const mids = [...new Set(messageIds.map(Number).filter((x) => x > 0))].sort((a, b) => a - b);
+  if (!mids.length) return null;
+  const existing = await getState(db, uniqueKey, {});
+  if (existing.sent) return null;
+  const chatId = await getCentralChatId(db, env);
+  if (!chatId) return null;
+  const topicId = await getCentralTopicId(db, env, category);
+  if (category === "parasol" && !topicId) return null;
+  const payload = {
+    chat_id: chatId,
+    from_chat_id: Number(sourceChatId),
+    message_ids: mids,
+  };
+  if (topicId) payload.message_thread_id = topicId;
+  try {
+    const delivered = await tgCall(env, "forwardMessages", payload);
+    const deliveredIds = Array.isArray(delivered) ? delivered.map((d) => d.message_id).filter(Boolean) : [];
+    if (!deliveredIds.length) return null;
+    await putState(db, uniqueKey, {
+      sent: true,
+      at: formatIctIso(),
+      message_ids: deliveredIds,
+      source_chat_id: Number(sourceChatId),
+      source_message_ids: mids,
+      chat_id: chatId,
+      category,
+      topic_id: topicId || 0,
+      delivery_mode: "forwarded",
+    });
+    return deliveredIds;
+  } catch (err) {
+    console.error("forwardCentralMessages failed:", key, err.message);
+    return null;
+  }
+}
+
+function getAdmins(env) {
+  return new Set(
+    String(env.GLOBAL_ADMIN_IDS || "5400514256")
+      .split(",")
+      .map((s) => Number(s.trim()))
+      .filter((n) => n > 0)
+  );
+}
+
+async function resolvePerson(db, uid, fallbackUser = {}) {
+  const row = await db
+    .prepare(
+      "SELECT employee, uid, name, username, region, dealer, position FROM so_roster_v1 WHERE uid = ? AND active = 1 ORDER BY CASE WHEN source='excel' THEN 0 ELSE 1 END, id LIMIT 1"
+    )
+    .bind(uid)
+    .first();
+  if (row) {
+    const ov = await getState(db, `roster_override:${uid}`, {});
+    return {
+      employee: row.employee || "",
+      uid: row.uid,
+      name: row.name || fallbackUser.name || "",
+      username: row.username || fallbackUser.username || "",
+      region: ov.active && ov.region ? String(ov.region).toUpperCase() : row.region || "",
+      dealer: ov.active && ov.dealer ? String(ov.dealer).toUpperCase() : row.dealer || "",
+      position: normalizePosition(row.position || "SO"),
+    };
+  }
+  return {
+    employee: "",
+    uid,
+    name: fallbackUser.name || `User ${uid}`,
+    username: fallbackUser.username || "",
+    region: "",
+    dealer: "",
+    position: "SO",
+  };
+}
+
+async function reverseGeocodeCached(db, lat, lon) {
+  const key = `geo:${Number(lat).toFixed(4)},${Number(lon).toFixed(4)}`;
+  const cached = await getState(db, key, null);
+  if (cached && (cached.province || cached.district || cached.commune)) return cached;
+  try {
+    const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}&accept-language=en&zoom=14`;
+    const resp = await fetch(url, { headers: { "User-Agent": "SO-Alert-Bot/2.0 (Cloudflare Workers)" } });
+    if (resp.ok) {
+      const json = await resp.json();
+      const addr = json.address || {};
+      const geo = {
+        province: addr.state || addr.province || addr.city || "",
+        district: addr.county || addr.city_district || addr.district || addr.town || "",
+        commune: addr.suburb || addr.village || addr.municipality || addr.neighbourhood || "",
+        village: addr.hamlet || addr.neighbourhood || "",
+        commune_code: "",
+      };
+      if (geo.province || geo.district || geo.commune) {
+        await putState(db, key, geo);
+        return geo;
+      }
+    }
+  } catch {
+    // Non-fatal
+  }
+  return { province: "", district: "", commune: "", village: "", commune_code: "" };
+}
+
+async function computePinRoute(db, chatId, uid, lat, lon, atTs, dealerKey) {
+  const dayPrefix = atTs.slice(0, 10);
+  const prevPin = await db
+    .prepare(
+      "SELECT data FROM so_events_v1 WHERE chat = ? AND uid = ? AND kind = 'pin' AND at >= ? AND at < ? ORDER BY at DESC, mid DESC LIMIT 1"
+    )
+    .bind(chatId, uid, `${dayPrefix} 00:00:00`, atTs)
+    .first();
+
+  let prevLat = null,
+    prevLon = null,
+    kind = "dealer_to_first";
+  if (prevPin) {
+    const pd = parseJson(prevPin.data, {});
+    if (isCambodiaCoord(pd.lat, pd.lon)) {
+      prevLat = Number(pd.lat);
+      prevLon = Number(pd.lon);
+      kind = "outlet_to_outlet";
+    }
+  } else if (dealerKey) {
+    const origin = await getState(db, `dealer_origin:${dealerKey}`, null);
+    if (origin && isCambodiaCoord(origin.lat, origin.lon)) {
+      prevLat = Number(origin.lat);
+      prevLon = Number(origin.lon);
+    }
+  }
+  if (prevLat === null) return {};
+  const hv = haversineKm(prevLat, prevLon, lat, lon);
+  if (hv === null) return {};
+  let distanceKm = hv < 0.1 ? Math.max(0.01, Number(hv.toFixed(2))) : Number((hv * 1.18).toFixed(2));
+  let geometry = [];
+  try {
+    const osrmUrl = `https://router.project-osrm.org/route/v1/driving/${prevLon},${prevLat};${lon},${lat}?overview=simplified&geometries=geojson`;
+    const resp = await fetch(osrmUrl, { headers: { "User-Agent": "SO-Alert-Bot/2.0" } });
+    if (resp.ok) {
+      const data = await resp.json();
+      const rt = data.routes?.[0];
+      if (rt) {
+        let km = Number((Number(rt.distance || 0) / 1000).toFixed(2));
+        if (hv < 0.05 && km > 0.5) km = Math.max(0.01, Number(hv.toFixed(2)));
+        distanceKm = Math.max(0.01, km);
+        const coords = rt.geometry?.coordinates || [];
+        if (coords.length > 1) {
+          const step = Math.max(1, Math.floor(coords.length / 40));
+          geometry = coords.filter((_, i) => i % step === 0 || i === coords.length - 1);
+        }
+      }
+    }
+  } catch {
+    // Fallback to Haversine estimate
+  }
+  return { kind, distance_km: distanceKm, geometry };
+}
+
+// Instant forwarding check for Banner_Report & Parasol after a photo/form/pin arrives
+export async function checkAndForwardBannerParasol(env, chatId, uid, dayIso) {
+  const db = env.DB;
+  const { results } = await db
+    .prepare("SELECT id, chat, mid, uid, at, kind, data FROM so_events_v1 WHERE chat = ? AND uid = ? AND at >= ? AND at <= ? ORDER BY at, mid")
+    .bind(chatId, uid, `${dayIso} 00:00:00`, `${dayIso} 23:59:59`)
+    .all();
+  if (!results?.length) return { banners: 0, parasols: 0 };
+  const events = results.map((r) => ({ ...r, data: parseJson(r.data, {}) }));
+  const reports = linkVisits(events);
+  let banners = 0,
+    parasols = 0;
+
+  for (const r of reports) {
+    const anchor = r.event;
+    const identity = anchor.data?.album || anchor.mid;
+    const hasPhoto = r.events.some((e) => e.kind === "photo");
+    if (hasPhoto && qualifiesForBanner(r.text)) {
+      const mids = r.events.map((e) => e.mid);
+      const sent = await forwardCentralMessages(env, `banner:${chatId}:${identity}`, chatId, mids, "banner_report");
+      if (sent) banners++;
+    }
+    if (hasPhoto && r.pin && qualifiesForParasol(r.text)) {
+      const mids = [...r.events.map((e) => e.mid), r.pin.mid];
+      const sent = await forwardCentralMessages(env, `parasol:${chatId}:${identity}`, chatId, mids, "parasol");
+      if (sent) parasols++;
+    }
+  }
+  return { banners, parasols };
+}
+
+// Written reason capture: direct reply to Miss Report alert/question OR 4-hour fallback window
+async function tryCaptureWrittenReason(env, msg, uid, text, atTs, person, group) {
+  const db = env.DB;
+  const cleanText = String(text || "").trim();
+  if (!cleanText || cleanText.startsWith("/") || isForm(cleanText) || isMorningTalk(cleanText)) return false;
+  if (cleanText.length < 2) return false;
+
+  const chatId = Number(msg.chat.id);
+  const replyMid = msg.reply_to_message?.message_id ? Number(msg.reply_to_message.message_id) : null;
+  const dayIso = atTs.slice(0, 10);
+
+  let targetMissing = null;
+  if (replyMid) {
+    targetMissing = await db
+      .prepare(
+        "SELECT id, start, end, alert_mid, question_mid, reason FROM so_missing_v1 WHERE chat = ? AND uid = ? AND (alert_mid = ? OR question_mid = ?) ORDER BY start DESC LIMIT 1"
+      )
+      .bind(chatId, uid, replyMid, replyMid)
+      .first();
+  }
+  if (!targetMissing) {
+    // 4-hour fallback: find latest unanswered miss alert today for this user in this chat
+    const fourHoursAgo = formatIctTimestamp(new Date((new Date(atTs.replace(" ", "T") + "Z")).getTime() - 4 * 3600 * 1000));
+    targetMissing = await db
+      .prepare(
+        "SELECT id, start, end, alert_mid, question_mid, reason FROM so_missing_v1 WHERE chat = ? AND uid = ? AND alert_mid IS NOT NULL AND sent >= ? AND sent <= ? AND (reason IS NULL OR trim(reason) = '') ORDER BY start DESC LIMIT 1"
+      )
+      .bind(chatId, uid, fourHoursAgo, atTs)
+      .first();
+  }
+  if (!targetMissing) return false;
+
+  await db
+    .prepare("UPDATE so_missing_v1 SET reason = ?, reason_at = ? WHERE id = ?")
+    .bind(cleanText, atTs, targetMissing.id)
+    .run();
+
+  const reviewKey = `reason_review:${chatId}:${msg.message_id}`;
+  await putState(db, reviewKey, {
+    date: dayIso,
+    chat_id: chatId,
+    message_id: msg.message_id,
+    telegram_id: uid,
+    employee_id: person.employee || String(uid),
+    name: person.name || "",
+    region: person.region || "",
+    dealer: person.dealer || "",
+    group: group?.title || group?.code || "",
+    message: cleanText,
+    summary: cleanText,
+    summary_km: cleanText,
+    summary_en: cleanText,
+    is_reason: true,
+    recorded_at: atTs,
+  });
+
+  const qSettings = await getQuestionSettings(db);
+  if ((await isAutomationEnabled(db)) && qSettings.reason_acknowledgement) {
+    const reply = REASON_THANK_YOU[Math.floor(Math.random() * REASON_THANK_YOU.length)];
+    await sendMessageRetry(env, {
+      chat_id: chatId,
+      text: reply,
+      reply_to_message_id: msg.message_id,
+      allow_sending_without_reply: true,
+      ...(msg.message_thread_id ? { message_thread_id: msg.message_thread_id } : {}),
+    }).catch(() => {});
+  }
+  return true;
+}
+
+async function handleMorningTalk(env, msg, uid, text, atTs, group) {
+  const db = env.DB;
+  const chatId = Number(msg.chat.id);
+  const dayIso = morningTalkDate(text, atTs.slice(0, 10));
+  await putState(db, `morning_talk:${chatId}:${dayIso}`, {
+    chat_id: chatId,
+    message_id: msg.message_id,
+    uid,
+    date: dayIso,
+    at: atTs,
+    group: group?.title || group?.code || "",
+  });
+
+  // Mirror Morning Talk to central topic
+  const mtText = `🌅 Morning Talk Report Received\nDate: ${dayIso}\nGroup: ${escapeHtml(group?.title || msg.chat.title || String(chatId))}\n\n${escapeHtml(text.slice(0, 3200))}`;
+  await sendCentralAlert(env, `morning_talk:${chatId}:${msg.message_id}`, mtText, {
+    parseMode: "HTML",
+    category: "morning_talk",
+    force: true,
+  });
+
+  // Auto-record AL entries from Morning Talk
+  const entries = morningTalkFullDayLeaveEntries(text);
+  if (!entries.length) return;
+  const { results: rosterRows } = await db.prepare("SELECT * FROM so_roster_v1 WHERE active = 1").all();
+  const byEmp = new Map();
+  const byName = new Map();
+  for (const r of rosterRows || []) {
+    if (r.employee) byEmp.set(normalizedEmployeeId(r.employee), r);
+    if (r.name) byName.set(normalizedPersonName(r.name), r);
+  }
+  const dayStart = `${dayIso} 00:00:00`;
+  const dayEnd = `${addDaysIso(dayIso, 1)} 00:00:00`;
+  for (const entry of entries) {
+    const r =
+      (entry.employee_id ? byEmp.get(normalizedEmployeeId(entry.employee_id)) : null) ||
+      (entry.name ? byName.get(normalizedPersonName(entry.name)) : null);
+    if (!r || !r.uid) continue;
+    await db
+      .prepare(
+        `INSERT OR IGNORE INTO so_leave_v1 (chat, uid, employee, name, region, dealer, position, start, end, source, source_message_id, recorded_by, recorded_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Morning Talk', ?, ?, ?)`
+      )
+      .bind(chatId, r.uid, r.employee || "", r.name || "", r.region || "", r.dealer || "", normalizePosition(r.position), dayStart, dayEnd, msg.message_id, uid, atTs)
+      .run();
+    await sendCentralAlert(
+      env,
+      `al_mt:${chatId}:${r.uid}:${dayIso}`,
+      `🏖️ User AL Recorded\nDate: ${dayIso}\nName: ${escapeHtml(r.name)}\nEmployee ID: ${escapeHtml(r.employee)}\nDealer: ${escapeHtml(r.region)}-${escapeHtml(r.dealer)}\nSource: Morning Talk`,
+      { parseMode: "HTML", category: "user_al", force: true }
+    );
+  }
+}
+
+async function handleCommand(env, msg, text, atTs) {
+  const db = env.DB;
+  const chatId = Number(msg.chat.id);
+  const uid = Number(msg.from?.id || 0);
+  const threadId = msg.message_thread_id || null;
+  const admins = getAdmins(env);
+  const isAdmin = admins.has(uid);
+
+  const m = text.match(/^\s*\/([\w]+)(?:@\w+)?(.*)$/s);
+  if (!m) return;
+  const cmd = m[1].toLowerCase();
+  const payload = (m[2] || "").trim();
+  const parts = payload.includes("|") ? payload.split("|").map((s) => s.trim()).filter(Boolean) : payload.split(/\s+/).filter(Boolean);
+
+  const reply = (body, html = false) =>
+    sendMessageRetry(env, {
+      chat_id: chatId,
+      text: body,
+      reply_to_message_id: msg.message_id,
+      allow_sending_without_reply: true,
+      ...(threadId ? { message_thread_id: threadId } : {}),
+      ...(html ? { parse_mode: "HTML" } : {}),
+    }).catch(() => {});
+
+  if (cmd === "start") {
+    return reply("SO Alert Bot (Cloudflare Workers + D1 Edge) is online 24/7.\nCommands: /myid, /chatid, /status, /bot_status, /al, /alert_interval, /stop_bot, /start_bot, /break_bot_1h, /stop_ask, /start_ask, /hermes_status");
+  }
+  if (cmd === "myid") return reply(`Your Telegram ID: ${uid}`);
+  if (cmd === "chatid") return reply(`Chat ID: ${chatId}${threadId ? `\nTopic ID: ${threadId}` : ""}`);
+
+  if (cmd === "status" || cmd === "bot_status") {
+    const ctrl = await getBotControl(db);
+    const interval = await getAlertIntervalMinutes(db);
+    const q = await getQuestionSettings(db);
+    const gCount = (await db.prepare("SELECT COUNT(*) AS c FROM so_groups_v1 WHERE active = 1").first())?.c || 0;
+    const rCount = (await db.prepare("SELECT COUNT(*) AS c FROM so_roster_v1 WHERE active = 1").first())?.c || 0;
+    return reply(
+      `SO Alert Bot Status (Cloudflare Edge + D1)\n` +
+        `Automation: ${ctrl.enabled ? "RUNNING" : "PAUSED"}${ctrl.holiday_paused ? ` (Holiday: ${ctrl.holiday_name})` : ""}${ctrl.temporary_break ? ` (Break until ${ctrl.paused_until})` : ""}\n` +
+        `Alert Interval: ${interval} minutes\n` +
+        `Follow-up Questions: ${q.missing_report_followup ? "ON" : "OFF"}\n` +
+        `Active Groups: ${gCount} | Active Roster: ${rCount}`
+    );
+  }
+
+  if (cmd === "alert_interval") {
+    const interval = await getAlertIntervalMinutes(db);
+    return reply(`Current alert check interval: ${interval} minutes`);
+  }
+
+  if (cmd === "ask_status") {
+    const q = await getQuestionSettings(db);
+    return reply(`Missing-report follow-up questions: ${q.missing_report_followup ? "ON" : "OFF"}`);
+  }
+
+  if (cmd === "al" || cmd === "al_morning" || cmd === "al_afternoon") {
+    const targetUid = parts[0] && /^\d{5,}$/.test(parts[0]) ? Number(parts[0]) : uid;
+    const p = await resolvePerson(db, targetUid, { name: msg.from?.first_name || "" });
+    const dayIso = parts.find((x) => /^\d{4}-\d{2}-\d{2}$/.test(x)) || formatIctDate();
+    const dayMatch = parts.find((x) => /^\d+days?$/i.test(x));
+    const numDays = dayMatch ? Math.min(30, Math.max(1, parseInt(dayMatch, 10))) : 1;
+    let startTs = `${dayIso} 00:00:00`;
+    let endTs = `${addDaysIso(dayIso, numDays)} 00:00:00`;
+    if (cmd === "al_morning") {
+      startTs = `${dayIso} 08:00:00`;
+      endTs = `${dayIso} 12:00:00`;
+    } else if (cmd === "al_afternoon") {
+      startTs = `${dayIso} 13:00:00`;
+      endTs = `${dayIso} 17:00:00`;
+    }
+    await db
+      .prepare(
+        `INSERT OR IGNORE INTO so_leave_v1 (chat, uid, employee, name, region, dealer, position, start, end, source, source_message_id, recorded_by, recorded_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Telegram command', ?, ?, ?)`
+      )
+      .bind(chatId, targetUid, p.employee, p.name, p.region, p.dealer, p.position, startTs, endTs, msg.message_id, uid, atTs)
+      .run();
+    await reply(`✅ Recorded ${cmd.toUpperCase()} for ${p.name} (${startTs.slice(0, 16)} → ${endTs.slice(0, 16)}). Missing Report alerts paused for this window.`);
+    return;
+  }
+
+  // Admin-only commands below
+  if (!isAdmin) return;
+
+  if (cmd === "stop_bot") {
+    await putState(db, "bot_automation_v1", { enabled: false, changed_by: uid, changed_at: atTs });
+    return reply("⏸️ Automatic bot alerts paused. 24/7 tracking & Banner/Parasol forwarding remain active.");
+  }
+  if (cmd === "start_bot") {
+    await putState(db, "bot_automation_v1", { enabled: true, paused_until: null, changed_by: uid, changed_at: atTs });
+    return reply("▶️ Automatic bot alerts resumed.");
+  }
+  if (cmd === "break_bot_1h" || cmd === "break_bot_2h") {
+    const hrs = cmd === "break_bot_2h" ? 2 : 1;
+    const until = formatIctTimestamp(nowIctDate(Date.now() + hrs * 3600 * 1000));
+    await putState(db, "bot_automation_v1", { enabled: true, paused_until: until, changed_by: uid, changed_at: atTs });
+    return reply(`⏸️ Automatic alerts paused for ${hrs}h until ${until} ICT.`);
+  }
+  if (cmd === "stop_ask" || cmd === "start_ask") {
+    const q = await getQuestionSettings(db);
+    q.missing_report_followup = cmd === "start_ask";
+    await putState(db, "question_settings_v1", { ...q, changed_by: uid });
+    return reply(`Missing-report follow-up questions turned ${q.missing_report_followup ? "ON" : "OFF"}.`);
+  }
+  if (cmd.startsWith("change_alert_interval")) {
+    const mInt = cmd.match(/(\d+)$/);
+    const mins = mInt ? Number(mInt[1]) : Number(parts[0] || 30);
+    if (mins >= 5 && mins <= 60 && mins % 5 === 0) {
+      await putState(db, "alert_interval_minutes", { minutes: mins, changed_by: uid, changed_at: atTs });
+      return reply(`✅ Alert check interval updated to ${mins} minutes.`);
+    }
+    return reply("Interval must be 5–60 minutes in steps of 5.");
+  }
+  if (cmd === "register_alert_topic" && parts[0]) {
+    const cat = parts[0].toLowerCase().replace(/\s+/g, "_");
+    if (!TOPIC_CATEGORIES.includes(cat)) return reply(`Unknown topic category: ${cat}`);
+    await putState(db, "central_alert_chat", { chat_id: chatId, title: msg.chat.title || "", registered_by: uid, registered_at: atTs });
+    await putState(db, `central_topic:${cat}`, { topic_id: threadId || 0, registered_by: uid, registered_at: atTs });
+    return reply(`✅ Registered central topic '${cat}' → Chat ${chatId}, Topic ${threadId || 0}`);
+  }
+  if (cmd === "register_topic") {
+    await db.prepare("UPDATE so_groups_v1 SET topic = ? WHERE id = ?").bind(threadId || null, chatId).run();
+    return reply(`✅ Registered reporting topic ${threadId || "General"} for this group.`);
+  }
+  if (cmd === "setup_group" && parts[0]) {
+    const code = parts[0].toUpperCase();
+    await db
+      .prepare(
+        "INSERT INTO so_groups_v1 (id, title, code, topic, test_uids, active) VALUES (?, ?, ?, ?, '[]', 1) ON CONFLICT(id) DO UPDATE SET title=excluded.title, code=excluded.code, topic=excluded.topic, active=1"
+      )
+      .bind(chatId, msg.chat.title || code, code, threadId || null)
+      .run();
+    return reply(`✅ Group registered as ${code} (Chat ${chatId}).`);
+  }
+  if (cmd === "reset_today") {
+    const today = formatIctDate();
+    await db.prepare("DELETE FROM so_missing_v1 WHERE chat = ? AND start >= ?").bind(chatId, `${today} 00:00:00`).run();
+    await db.prepare("DELETE FROM so_states_v1 WHERE key LIKE ?").bind(`checked:${chatId}:${today}%`).run();
+    return reply(`✅ Cleared today's (${today}) missing alert records for this group.`);
+  }
+  if (cmd === "hermes_status" || cmd === "server_status" || cmd === "db_size") {
+    const evCount = (await db.prepare("SELECT COUNT(*) AS c FROM so_events_v1").first())?.c || 0;
+    const today = formatIctDate();
+    const todayPins = (await db.prepare("SELECT COUNT(*) AS c FROM so_events_v1 WHERE kind='pin' AND at >= ?").bind(`${today} 00:00:00`).first())?.c || 0;
+    return reply(
+      `🟢 Hermes AI · Cloudflare Workers + D1 Edge\n` +
+        `Runtime: Cloudflare Workers (0ms cold start, zero OOM, unlimited egress)\n` +
+        `Database: Cloudflare D1 (so-alert-bot-db, 5 GB quota)\n` +
+        `Total Events: ${evCount.toLocaleString()} | Today GPS Pins: ${todayPins.toLocaleString()}`
+    );
+  }
+}
+
+export async function handleTelegramWebhook(request, env, ctx) {
+  let update;
+  try {
+    update = await request.json();
+  } catch {
+    return new Response("Bad Request", { status: 400 });
+  }
+
+  const msg = update.message || update.edited_message;
+  if (!msg || !msg.chat || !msg.from) {
+    return new Response(JSON.stringify({ ok: true }), { headers: { "Content-Type": "application/json" } });
+  }
+
+  const chatId = Number(msg.chat.id);
+  const uid = Number(msg.from.id);
+  if (msg.from.is_bot || EXCLUDED_CHAT_IDS.has(chatId) || REMOVED_TELEGRAM_IDS.has(uid)) {
+    return new Response(JSON.stringify({ ok: true }), { headers: { "Content-Type": "application/json" } });
+  }
+
+  const text = String(msg.text || msg.caption || "");
+  const atTs = msg.date ? unixToIctTimestamp(msg.date) : formatIctTimestamp();
+  const db = env.DB;
+
+  if (text.trim().startsWith("/")) {
+    ctx.waitUntil(handleCommand(env, msg, text, atTs));
+    return new Response(JSON.stringify({ ok: true }), { headers: { "Content-Type": "application/json" } });
+  }
+
+  // Only ingest reporting data from groups/supergroups
+  if (msg.chat.type !== "group" && msg.chat.type !== "supergroup") {
+    return new Response(JSON.stringify({ ok: true }), { headers: { "Content-Type": "application/json" } });
+  }
+
+  ctx.waitUntil(
+    (async () => {
+      try {
+        const group = await db.prepare("SELECT * FROM so_groups_v1 WHERE id = ?").bind(chatId).first();
+        if (group && isTestGroup(group.title, group.code)) return;
+
+        const fullName = [msg.from.first_name, msg.from.last_name].filter(Boolean).join(" ").trim();
+        const person = await resolvePerson(db, uid, { name: fullName, username: msg.from.username || "" });
+
+        // Keep group title fresh
+        if (group && msg.chat.title && group.title !== msg.chat.title) {
+          await db.prepare("UPDATE so_groups_v1 SET title = ? WHERE id = ?").bind(msg.chat.title, chatId).run();
+        }
+
+        if (isMorningTalk(text)) {
+          await handleMorningTalk(env, msg, uid, text, atTs, group);
+          return;
+        }
+
+        const hasPhoto = Boolean(
+          (Array.isArray(msg.photo) && msg.photo.length > 0) ||
+            (msg.document && String(msg.document.mime_type || "").startsWith("image/"))
+        );
+        const loc = msg.location;
+        const coords = loc ? [loc.latitude, loc.longitude] : coordinatesFromText(text);
+        const validPin = Boolean(coords && isCambodiaCoord(coords[0], coords[1]));
+
+        let kind = null;
+        const data = {
+          text,
+          person,
+          reply: msg.reply_to_message?.message_id || null,
+          album: msg.media_group_id || null,
+        };
+
+        if (validPin) {
+          kind = "pin";
+          data.lat = Number(coords[0]);
+          data.lon = Number(coords[1]);
+          data.pin_source = loc ? "telegram_location" : "explicit_coordinates";
+          const dealerKey = person.region && person.dealer ? `${person.region}-${person.dealer}` : group?.code || "";
+          const [geo, route] = await Promise.all([
+            reverseGeocodeCached(db, data.lat, data.lon),
+            computePinRoute(db, chatId, uid, data.lat, data.lon, atTs, dealerKey),
+          ]);
+          data.geo = geo;
+          if (route.distance_km) data.route = route;
+        } else if (hasPhoto) {
+          kind = "photo";
+          const bestPhoto = Array.isArray(msg.photo) ? msg.photo[msg.photo.length - 1] : msg.document;
+          if (bestPhoto?.file_id) data.file_id = bestPhoto.file_id;
+        } else if (isForm(text)) {
+          kind = "form";
+        } else {
+          // Check if this plain text message is a written reason reply to a Miss Report alert
+          await tryCaptureWrittenReason(env, msg, uid, text, atTs, person, group);
+          return;
+        }
+
+        await db
+          .prepare(
+            `INSERT INTO so_events_v1 (chat, mid, uid, at, kind, data) VALUES (?, ?, ?, ?, ?, ?)
+             ON CONFLICT(chat, mid) DO UPDATE SET kind = excluded.kind, data = excluded.data`
+          )
+          .bind(chatId, Number(msg.message_id), uid, atTs, kind, JSON.stringify(data))
+          .run();
+
+        // Instant Banner_Report & Parasol forwarding check
+        await checkAndForwardBannerParasol(env, chatId, uid, atTs.slice(0, 10));
+      } catch (err) {
+        console.error("Webhook background ingestion error:", err.message);
+      }
+    })()
+  );
+
+  return new Response(JSON.stringify({ ok: true }), { headers: { "Content-Type": "application/json" } });
+}

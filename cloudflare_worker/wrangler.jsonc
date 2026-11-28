@@ -1,0 +1,49 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "so-dashboard",
+  "main": "src/index.js",
+  "compatibility_date": "2026-11-28",
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1,
+    "traces": {
+      "enabled": true
+    }
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "so-alert-bot-db",
+      "database_id": "6da3aca9-53e5-4608-8ac8-820f01194882"
+    }
+  ],
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": [
+      "/api/*",
+      "/telegram/*",
+      "/health",
+      "/media/*",
+      "/dashboard",
+      "/dashboard.html",
+      "/static/*"
+    ]
+  },
+  "triggers": {
+    "crons": [
+      "*/5 * * * *",
+      "0 9 * * 1-5",
+      "15 16 * * *"
+    ]
+  },
+  "vars": {
+    "APP_TIMEZONE": "Asia/Phnom_Penh",
+    "GLOBAL_ADMIN_IDS": "5400514256",
+    "CENTRAL_ALERT_CHAT_ID": "-1003887339884",
+    "CENTRAL_ALERT_TOPIC_ID": "0",
+    "DASHBOARD_ADMIN_NAME": "SO Operations Admin",
+    "DASHBOARD_ADMIN_EMAIL": "raphearom098@gmail.com"
+  }
+}

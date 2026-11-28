@@ -8,3 +8,6 @@ data/gp_reporting/
 data/report_images/
 data/hermes_pipeline_memory.json
 data/*.lock
+cloudflare_worker/public/
+cloudflare_worker/node_modules/
+cloudflare_worker/.wrangler/

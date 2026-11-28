@@ -1,0 +1,49 @@
+name: Deploy Cloudflare Workers + D1
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "cloudflare_worker/**"
+      - "admin_frontend/**"
+      - "app/static/**"
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      deployments: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Build React Admin Dashboard
+        working-directory: admin_frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Stage static assets for Cloudflare Workers
+        run: |
+          rm -rf cloudflare_worker/public
+          mkdir -p cloudflare_worker/public/static
+          cp -r app/static/admin/* cloudflare_worker/public/
+          cp app/static/dashboard.html cloudflare_worker/public/static/
+          cp app/static/dashboard-*.css cloudflare_worker/public/static/
+          cp app/static/chip_mong_foodbev* cloudflare_worker/public/static/ || true
+          cp cloudflare_worker/public/assets/cmfb-logo.png cloudflare_worker/public/favicon.ico || true
+
+      - name: Deploy Cloudflare Worker
+        working-directory: cloudflare_worker
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: 0ec392e813d5df369777ee230862bc2e
+          workingDirectory: cloudflare_worker
