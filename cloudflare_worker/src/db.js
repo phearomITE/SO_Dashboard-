@@ -195,9 +195,10 @@ export async function putState(db, key, data) {
 }
 
 export async function getStatesByPrefix(db, prefix) {
+  // Use B-tree range scan (>= prefix AND < prefix + \uffff) instead of LIKE so SQLite uses PRIMARY KEY index!
   const { results } = await db
-    .prepare("SELECT key, data FROM so_states_v1 WHERE key LIKE ?")
-    .bind(`${prefix}%`)
+    .prepare("SELECT key, data FROM so_states_v1 WHERE key >= ? AND key < ?")
+    .bind(prefix, `${prefix}\uffff`)
     .all();
   const out = {};
   for (const r of results || []) out[r.key] = parseJson(r.data, {});

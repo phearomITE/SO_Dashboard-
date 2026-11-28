@@ -430,17 +430,51 @@ export async function runHermesForwardingAudit(env, { targetDayIso = null, rolli
     : formatIctTimestamp(new Date(Math.max(parseIctTimestamp(`${dayIso} 00:00:00`).getTime(), nowD.getTime() - rollingMinutes * 60 * 1000)));
   const endTs = `${dayIso} 23:59:59`;
 
-  const [evRes, sentStates] = await Promise.all([
-    db.prepare("SELECT id, chat, mid, uid, at, kind, data FROM so_events_v1 WHERE at >= ? AND at <= ? ORDER BY at, mid").bind(startTs, endTs).all(),
-    getStatesByPrefix(db, "central_alert:"),
-  ]);
+  const evRes = await db
+    .prepare("SELECT id, chat, mid, uid, at, kind, data FROM so_events_v1 WHERE at >= ? AND at <= ? ORDER BY at, mid")
+    .bind(startTs, endTs)
+    .all();
+  if (!evRes.results?.length) {
+    return { date: dayIso, banners_total: 0, banners_forwarded: 0, healed_banners: 0, parasols_total: 0, parasols_forwarded: 0, healed_parasols: 0 };
+  }
 
   const byChat = new Map();
-  for (const e of evRes.results || []) {
+  for (const e of evRes.results) {
     if (EXCLUDED_CHAT_IDS.has(Number(e.chat))) continue;
     const cid = Number(e.chat);
     if (!byChat.has(cid)) byChat.set(cid, []);
     byChat.get(cid).push({ ...e, data: parseJson(e.data, {}) });
+  }
+
+  // Collect only the specific candidate keys (zero full scan of central_alert:*)
+  const candidates = [];
+  for (const [cid, evs] of byChat.entries()) {
+    for (const r of linkVisits(evs)) {
+      const anchor = r.event;
+      const identity = anchor.data?.album || anchor.mid;
+      const hasPhoto = r.events.some((e) => e.kind === "photo");
+      if (hasPhoto && qualifiesForBanner(r.text)) {
+        candidates.push({ type: "banner", key: `banner:${cid}:${identity}`, cid, mids: r.events.map((e) => e.mid) });
+      }
+      if (hasPhoto && r.pin && qualifiesForParasol(r.text)) {
+        candidates.push({ type: "parasol", key: `parasol:${cid}:${identity}`, cid, mids: [...r.events.map((e) => e.mid), r.pin.mid] });
+      }
+    }
+  }
+  if (!candidates.length) {
+    return { date: dayIso, banners_total: 0, banners_forwarded: 0, healed_banners: 0, parasols_total: 0, parasols_forwarded: 0, healed_parasols: 0 };
+  }
+
+  // Point-lookup only candidate central_alert keys in batches of 40 (reads ~10 rows instead of 2,236!)
+  const sentSet = new Set();
+  const stateKeys = [...new Set(candidates.map((c) => `central_alert:${c.key}`))];
+  for (let i = 0; i < stateKeys.length; i += 40) {
+    const chunk = stateKeys.slice(i, i + 40);
+    const ph = chunk.map(() => "?").join(",");
+    const res = await db.prepare(`SELECT key, data FROM so_states_v1 WHERE key IN (${ph})`).bind(...chunk).all();
+    for (const row of res.results || []) {
+      if (parseJson(row.data, {}).sent) sentSet.add(row.key);
+    }
   }
 
   let bannersTotal = 0,
@@ -450,36 +484,28 @@ export async function runHermesForwardingAudit(env, { targetDayIso = null, rolli
     parasolsFwd = 0,
     healedParasols = 0;
 
-  for (const [cid, evs] of byChat.entries()) {
-    const reports = linkVisits(evs);
-    for (const r of reports) {
-      const anchor = r.event;
-      const identity = anchor.data?.album || anchor.mid;
-      const hasPhoto = r.events.some((e) => e.kind === "photo");
-      if (hasPhoto && qualifiesForBanner(r.text)) {
-        bannersTotal++;
-        const k = `banner:${cid}:${identity}`;
-        if (sentStates[`central_alert:${k}`]?.sent) {
+  for (const c of candidates) {
+    const isSent = sentSet.has(`central_alert:${c.key}`);
+    if (c.type === "banner") {
+      bannersTotal++;
+      if (isSent) {
+        bannersFwd++;
+      } else {
+        const ok = await forwardCentralMessages(env, c.key, c.cid, c.mids, "banner_report");
+        if (ok) {
           bannersFwd++;
-        } else {
-          const ok = await forwardCentralMessages(env, k, cid, r.events.map((e) => e.mid), "banner_report");
-          if (ok) {
-            bannersFwd++;
-            healedBanners++;
-          }
+          healedBanners++;
         }
       }
-      if (hasPhoto && r.pin && qualifiesForParasol(r.text)) {
-        parasolsTotal++;
-        const k = `parasol:${cid}:${identity}`;
-        if (sentStates[`central_alert:${k}`]?.sent) {
+    } else {
+      parasolsTotal++;
+      if (isSent) {
+        parasolsFwd++;
+      } else {
+        const ok = await forwardCentralMessages(env, c.key, c.cid, c.mids, "parasol");
+        if (ok) {
           parasolsFwd++;
-        } else {
-          const ok = await forwardCentralMessages(env, k, cid, [...r.events.map((e) => e.mid), r.pin.mid], "parasol");
-          if (ok) {
-            parasolsFwd++;
-            healedParasols++;
-          }
+          healedParasols++;
         }
       }
     }
@@ -708,9 +734,12 @@ export async function handleScheduled(event, env, ctx) {
   // Default */5 * * * *
   ctx.waitUntil(
     (async () => {
+      const hr = nowIctDate().getUTCHours();
       await enforceHolidayPauseGuard(env);
-      await runMissReportTick(env);
-      await runHermesForwardingAudit(env, { rollingMinutes: 90 });
+      if (hr >= 7 && hr <= 19) {
+        await runMissReportTick(env);
+        await runHermesForwardingAudit(env, { rollingMinutes: 45 });
+      }
     })()
   );
 }

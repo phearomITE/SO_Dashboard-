@@ -88,7 +88,7 @@ export async function handleDashboardSnapshot(request, env) {
     getState(db, "plan_dates", {}),
     getState(db, "cf_plan_targets", {}),
     loadDealers(db),
-    db.prepare("SELECT MAX(substr(at, 1, 10)) AS latest_day FROM so_events_v1 WHERE kind = 'pin' AND chat != -1004303041907").first(),
+    db.prepare("SELECT substr(at, 1, 10) AS latest_day FROM so_events_v1 WHERE kind = 'pin' AND chat != -1004303041907 ORDER BY at DESC LIMIT 1").first(),
   ]);
 
   const groupById = new Map();
@@ -495,11 +495,12 @@ export async function handleDashboardRoadRoute(request) {
 }
 
 export async function handleAvailableDates(env) {
+  const cutoff = `${addDaysIso(formatIctDate(), -30)} 00:00:00`;
   const { results } = await env.DB.prepare(
     `SELECT substr(at, 1, 10) AS date_key, COUNT(*) AS raw_pins, 0 AS warehouse_visits, COUNT(*) AS available_rows
-     FROM so_events_v1 WHERE kind = 'pin' AND chat != -1004303041907
-     GROUP BY substr(at, 1, 10) ORDER BY date_key DESC LIMIT 90`
-  ).all();
+     FROM so_events_v1 WHERE kind = 'pin' AND at >= ? AND chat != -1004303041907
+     GROUP BY substr(at, 1, 10) ORDER BY date_key DESC LIMIT 35`
+  ).bind(cutoff).all();
   return jsonResp({ dates: results || [] });
 }
 

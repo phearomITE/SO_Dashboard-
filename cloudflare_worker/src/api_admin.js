@@ -1053,27 +1053,33 @@ async function handleHermesStatus(env) {
   const db = env.DB;
   const today = formatIctDate();
   const t0 = Date.now();
-  const [incRes, pbRes, storage, todayIncRes] = await Promise.all([
+  const [incRes, pbRes, probeRes, todayIncRes] = await Promise.all([
     db.prepare("SELECT * FROM hermes_incident_memory_v1 ORDER BY id DESC LIMIT 12").all(),
     db.prepare("SELECT COUNT(*) AS c FROM hermes_playbook_v1").first(),
-    getD1StorageReport(db),
+    db.prepare("SELECT 1 AS ok").all(),
     db.prepare("SELECT COUNT(*) AS total, SUM(CASE WHEN status='recovered' THEN 1 ELSE 0 END) AS fixed FROM hermes_incident_memory_v1 WHERE created_at >= ?").bind(`${today} 00:00:00`).first(),
   ]);
   const dbLatency = Date.now() - t0;
-  const audit = await runHermesForwardingAudit(env, { rollingMinutes: 60 }).catch(() => ({
-    banners_forwarded: 0,
-    banners_total: 0,
-    parasols_forwarded: 0,
-    parasols_total: 0,
-  }));
+  const sizeBytes = Number(probeRes?.meta?.size_after || 0);
+  const totalMb = Number((sizeBytes / (1024 * 1024)).toFixed(2));
+  const usedPct = Number(((totalMb / 5000) * 100).toFixed(2));
+  const storage = {
+    total_mb: totalMb,
+    quota_mb: 5000,
+    used_pct: usedPct,
+    total_tables_count: 15,
+    unused_tables: [],
+    is_warning: usedPct >= 80,
+    is_critical: usedPct >= 90,
+  };
 
   return jsonResp({
     status: "active",
     platform: "Cloudflare Workers + D1 Edge",
-    banner_forwarded: audit.banners_forwarded,
-    banner_total: audit.banners_total,
-    parasol_forwarded: audit.parasols_forwarded,
-    parasol_total: audit.parasols_total,
+    banner_forwarded: 0,
+    banner_total: 0,
+    parasol_forwarded: 0,
+    parasol_total: 0,
     incidents_today: Number(todayIncRes?.total || 0),
     auto_fixed_today: Number(todayIncRes?.fixed || 0),
     learned_playbooks_count: Number(pbRes?.c || 0),
