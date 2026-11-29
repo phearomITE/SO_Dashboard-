@@ -903,10 +903,15 @@ async function handleActualPlan(request, env) {
   const dlrFilter = url.searchParams.get("dealer")?.trim().toLowerCase() || "";
   const q = (url.searchParams.get("q") || "").trim().toLowerCase();
 
-  const [rosterRes, targetsState, plansRes, pinsRes] = await Promise.all([
+  const targetsState = await getState(db, "cf_plan_targets", {});
+  const activeBatch = targetsState?.batch || null;
+  const plansStmt = activeBatch
+    ? db.prepare("SELECT employee, day, data FROM so_plans_v1 INDEXED BY idx_plans_batch_day WHERE batch = ? AND day >= ? AND day <= ?").bind(activeBatch, start, end)
+    : db.prepare("SELECT employee, day, data FROM so_plans_v1 WHERE day >= ? AND day <= ?").bind(start, end);
+
+  const [rosterRes, plansRes, pinsRes] = await Promise.all([
     db.prepare("SELECT employee, uid, name, region, dealer, position FROM so_roster_v1 WHERE active = 1 ORDER BY region, dealer, name").all(),
-    getState(db, "cf_plan_targets", {}),
-    db.prepare("SELECT employee, day, data FROM so_plans_v1 WHERE day >= ? AND day <= ?").bind(start, end).all(),
+    plansStmt.all(),
     db.prepare("SELECT chat, uid, at, data FROM so_events_v1 WHERE kind = 'pin' AND at >= ? AND at < ?").bind(`${start} 00:00:00`, `${addDaysIso(end, 1)} 00:00:00`).all(),
   ]);
 

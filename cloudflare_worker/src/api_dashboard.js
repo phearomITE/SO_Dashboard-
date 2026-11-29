@@ -52,6 +52,8 @@ export async function loadDealers(db) {
   return items;
 }
 
+const SNAPSHOT_CACHE = new Map();
+
 export async function handleDashboardSnapshot(request, env) {
   const db = env.DB;
   const url = new URL(request.url);
@@ -63,6 +65,16 @@ export async function handleDashboardSnapshot(request, env) {
   if (winEnd < winStart) winEnd = winStart;
   if (daysBetweenIso(winStart, winEnd) > 31) winStart = addDaysIso(winEnd, -31);
   const selected = winEnd;
+
+  const cacheKey = `${winStart}:${winEnd}:${todayIso}`;
+  const cacheTtlMs = winEnd >= todayIso ? 30_000 : 120_000;
+  const cached = SNAPSHOT_CACHE.get(cacheKey);
+  if (cached && Date.now() - cached.ts < cacheTtlMs) {
+    return new Response(cached.body, {
+      status: 200,
+      headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Snapshot-Cache": "HIT" },
+    });
+  }
 
   const startTs = `${winStart} 00:00:00`;
   const endTs = `${addDaysIso(winEnd, 1)} 00:00:00`;
@@ -331,26 +343,28 @@ export async function handleDashboardSnapshot(request, env) {
   }
   const missingRows = [...missingByUid.values()];
 
-  // Plan communes for selected day
+  // Plan communes for selected day (force idx_plans_batch_day — never scan full batch for ORDER BY employee)
   const activePlanBatch = planDatesState[selected] || planTargetsState.batch || null;
   let planCommunes = [];
   if (activePlanBatch) {
     const pRes = await db
-      .prepare("SELECT employee, data FROM so_plans_v1 WHERE batch = ? AND day = ? ORDER BY employee")
+      .prepare("SELECT employee, data FROM so_plans_v1 INDEXED BY idx_plans_batch_day WHERE batch = ? AND day = ?")
       .bind(activePlanBatch, selected)
       .all();
-    planCommunes = (pRes.results || []).map((row) => {
-      const pd = parseJson(row.data, {});
-      return {
-        employee_id: row.employee,
-        real_name: pd.sale_name || "",
-        region: pd.region || "",
-        dealer: pd.dealer || "",
-        planned_district: pd.district || "",
-        planned_commune: pd.commune || "",
-        planned_commune_code: pd.commune_code || "",
-      };
-    });
+    planCommunes = (pRes.results || [])
+      .map((row) => {
+        const pd = parseJson(row.data, {});
+        return {
+          employee_id: row.employee,
+          real_name: pd.sale_name || "",
+          region: pd.region || "",
+          dealer: pd.dealer || "",
+          planned_district: pd.district || "",
+          planned_commune: pd.commune || "",
+          planned_commune_code: pd.commune_code || "",
+        };
+      })
+      .sort((a, b) => String(a.employee_id || "").localeCompare(String(b.employee_id || "")));
   }
 
   // Aggregate plan targets by employee
@@ -374,7 +388,7 @@ export async function handleDashboardSnapshot(request, env) {
   const latestDay = latestRes?.latest_day || null;
   const lastRefresh = checkins.length ? checkins[checkins.length - 1].pin_at : null;
 
-  return jsonResp({
+  const payload = {
     date: selected,
     start_date: winStart,
     end_date: winEnd,
@@ -401,7 +415,14 @@ export async function handleDashboardSnapshot(request, env) {
     coverage_master: { provinces: 25, districts: 210, communes: 1651 },
     last_refresh: lastRefresh,
     warehouse: {},
-    refresh_seconds: winEnd >= todayIso ? 15 : 60,
+    refresh_seconds: winEnd >= todayIso ? 60 : 120,
+  };
+  const bodyStr = JSON.stringify(payload);
+  if (SNAPSHOT_CACHE.size >= 8) SNAPSHOT_CACHE.clear();
+  SNAPSHOT_CACHE.set(cacheKey, { ts: Date.now(), body: bodyStr });
+  return new Response(bodyStr, {
+    status: 200,
+    headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Snapshot-Cache": "MISS" },
   });
 }
 
