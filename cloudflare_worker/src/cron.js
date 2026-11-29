@@ -5,6 +5,7 @@
 
 import {
   addDaysIso,
+  D1_FREE_LIMITS,
   EXCLUDED_CHAT_IDS,
   formatDateDMY,
   formatIctDate,
@@ -13,16 +14,20 @@ import {
   formatTime12h,
   getAlertIntervalMinutes,
   getBotControl,
+  getD1QuotaSnapshot,
   getKhmerHolidayName,
   getKhmerHolidaysPause,
   getQuestionSettings,
   getStatesByPrefix,
   isAutomationEnabled,
+  isReadSaverActive,
   isTestGroup,
   nowIctDate,
   parseIctTimestamp,
   parseJson,
   putState,
+  setQuotaGuardState,
+  utcTodayIso,
   weekdayPy,
   getWorkingDays,
   WEEKDAY_KEYS,
@@ -621,31 +626,125 @@ export async function getD1StorageReport(db) {
 }
 
 // Safe log cleanup (Layer 1 — strictly preserves all Core Business Tables)
-export async function purgeOldD1Logs(db) {
+export async function purgeOldD1Logs(db, { pruneOldEvents = false } = {}) {
   const before = await getD1StorageReport(db);
   const cutoff7d = addDaysIso(formatIctDate(), -7);
+  const cutoff90d = addDaysIso(formatIctDate(), -90);
 
-  const [r1, r2, r3, r4] = await db.batch([
+  const stmts = [
     db.prepare("DELETE FROM so_states_v1 WHERE key LIKE 'cf_gp_cache:%'"),
     db.prepare("DELETE FROM so_states_v1 WHERE key LIKE 'checked:%' AND substr(key, -19, 10) < ?").bind(cutoff7d),
+    db.prepare("DELETE FROM so_states_v1 WHERE key LIKE 'd1_usage:%' AND substr(key, 10, 10) < ?").bind(cutoff7d),
+    db.prepare("DELETE FROM so_states_v1 WHERE key LIKE 'd1_quota_guard:%' AND substr(key, 16, 10) < ?").bind(cutoff7d),
     db.prepare("DELETE FROM hermes_incident_memory_v1 WHERE id NOT IN (SELECT id FROM hermes_incident_memory_v1 ORDER BY id DESC LIMIT 200)"),
     db.prepare("DELETE FROM dashboard_audit_v1 WHERE id NOT IN (SELECT id FROM dashboard_audit_v1 ORDER BY id DESC LIMIT 1000)"),
-  ]);
-
+  ];
+  if (pruneOldEvents) {
+    stmts.push(
+      db.prepare("DELETE FROM so_events_v1 WHERE id IN (SELECT id FROM so_events_v1 WHERE at < ? ORDER BY at ASC LIMIT 5000)").bind(`${cutoff90d} 00:00:00`)
+    );
+  }
+  const results = await db.batch(stmts);
   const purged = {
-    gp_cache: r1?.meta?.changes || 0,
-    old_checked_states: r2?.meta?.changes || 0,
-    old_incidents: r3?.meta?.changes || 0,
-    old_audit: r4?.meta?.changes || 0,
+    gp_cache: results[0]?.meta?.changes || 0,
+    old_checked_states: (results[1]?.meta?.changes || 0) + (results[2]?.meta?.changes || 0) + (results[3]?.meta?.changes || 0),
+    old_incidents: results[4]?.meta?.changes || 0,
+    old_audit: results[5]?.meta?.changes || 0,
+    old_events_90d: pruneOldEvents ? results[6]?.meta?.changes || 0 : 0,
   };
   const after = await getD1StorageReport(db);
   return {
     before,
     after,
     purged,
-    total_deleted: purged.gp_cache + purged.old_checked_states + purged.old_incidents + purged.old_audit,
+    total_deleted: purged.gp_cache + purged.old_checked_states + purged.old_incidents + purged.old_audit + purged.old_events_90d,
     freed_mb: Math.max(0, Number((before.total_mb - after.total_mb).toFixed(2))),
   };
+}
+
+// Layer 1 Autonomous Guard: Monitor D1 Quotas (Databases, Rows Read, Rows Written, Storage)
+// Automatically removes old logs / activates Read & Write Saver Modes when any quota >= 80%
+export async function runHermesQuotaGuard(env) {
+  const db = env.DB;
+  const rawDb = env.RAW_DB || db;
+  const threshold = D1_FREE_LIMITS.guard_pct; // 80%
+  const q = await getD1QuotaSnapshot(rawDb);
+  const utcDay = utcTodayIso();
+  const actionsEn = [];
+  const actionsKm = [];
+  const triggered = [];
+  const patch = {};
+
+  if (q.storage_pct >= threshold) {
+    triggered.push(`storage:${q.storage_pct}%`);
+    const res = await purgeOldD1Logs(db, { pruneOldEvents: true });
+    patch.auto_purged_at = formatIctTimestamp();
+    actionsEn.push(`Auto-purged ${res.total_deleted} old rows (${res.before.total_mb.toFixed(2)} MB → ${res.after.total_mb.toFixed(2)} MB)`);
+    actionsKm.push(`បានលុប Log ចាស់ៗស្វ័យប្រវត្តិ ${res.total_deleted} ជួរ (${res.before.total_mb.toFixed(2)} MB → ${res.after.total_mb.toFixed(2)} MB)`);
+  }
+
+  if (q.reads_pct >= threshold && !q.guard.read_saver) {
+    triggered.push(`reads:${q.reads_pct}%`);
+    patch.read_saver = true;
+    actionsEn.push("Activated Read Saver Mode (5-min dashboard cache + skip non-essential scans until 07:00 AM ICT reset)");
+    actionsKm.push("បានបើក Read Saver Mode ស្វ័យប្រវត្តិ (Cache 5 នាទី + កាត់បន្ថយការស្កេនរហូតដល់ម៉ោង 07:00 ព្រឹក)");
+  }
+
+  if (q.writes_pct >= threshold && !q.guard.write_saver) {
+    triggered.push(`writes:${q.writes_pct}%`);
+    patch.write_saver = true;
+    actionsEn.push("Activated Write Saver Mode (skip extra duplicate album photo rows until 07:00 AM ICT reset)");
+    actionsKm.push("បានបើក Write Saver Mode ស្វ័យប្រវត្តិ (រំលងរូបភាព Album ស្ទួនរហូតដល់ម៉ោង 07:00 ព្រឹក)");
+  }
+
+  if (q.databases_pct >= threshold) {
+    triggered.push(`databases:${q.databases_pct}%`);
+    actionsEn.push(`Total databases reached ${q.total_databases}/${q.limit_databases} (${q.databases_pct}%) — manual review recommended`);
+    actionsKm.push(`ចំនួន Database ដល់ ${q.total_databases}/${q.limit_databases} (${q.databases_pct}%) — សូមពិនិត្យមើល`);
+  }
+
+  if (!triggered.length) return { ok: true, triggered: [], quota: q };
+
+  const mergedTriggered = [...new Set([...(q.guard.triggered || []), ...triggered])];
+  await setQuotaGuardState(rawDb, { ...patch, triggered: mergedTriggered });
+
+  const nowTs = formatIctTimestamp();
+  try {
+    await db
+      .prepare(
+        `INSERT INTO hermes_incident_memory_v1 (signature, component, severity, symptoms, investigation, root_cause, fix_action, status, verification, duration_seconds, used_learned_playbook, created_at, recovered_at)
+         VALUES (?, 'd1_quota_guard', 'warning', ?, 'Hermes 5-min D1 quota monitor', 'D1 Free Tier quota >= 80%', 'auto_quota_protect', 'recovered', ?, 0.5, 1, ?, ?)`
+      )
+      .bind(
+        `d1_quota:${utcDay}:${triggered.join(",")}`,
+        `Quota >= 80%: ${triggered.join(", ")}`,
+        actionsEn.join("; "),
+        nowTs,
+        nowTs
+      )
+      .run();
+  } catch {
+    // non-fatal
+  }
+
+  const alertText =
+    `🛡️ <b>Hermes AI — D1 Quota Auto-Protection (&gt;= 80%)</b>\n` +
+    `🛡️ <b>Hermes AI — ការការពារទំហំ D1 ស្វ័យប្រវត្តិ (&gt;= 80%)</b>\n\n` +
+    `<b>Cloudflare D1 Usage (${utcDay} UTC):</b>\n` +
+    `• Total databases: <b>${q.total_databases} / ${q.limit_databases} (${q.databases_pct}%)</b>\n` +
+    `• Rows read: <b>${q.rows_read.toLocaleString()} / 5,000,000 (${q.reads_pct}%)</b>\n` +
+    `• Rows written: <b>${q.rows_written.toLocaleString()} / 100,000 (${q.writes_pct}%)</b>\n` +
+    `• Total storage: <b>${q.storage_mb.toFixed(2)} MB / 5,000 MB (${q.storage_pct}%)</b>\n\n` +
+    `<b>Auto-Actions / វិធានការស្វ័យប្រវត្តិ:</b>\n` +
+    `• EN: ${actionsEn.join(" · ")}\n` +
+    `• KM: ${actionsKm.join(" · ")}`;
+
+  await sendCentralAlert(env, `hermes_quota:${utcDay}:${triggered.join(",")}`, alertText, {
+    parseMode: "HTML",
+    category: "detect_error",
+  });
+
+  return { ok: true, triggered, actions: actionsEn, quota: q };
 }
 
 // Layer 1 Autonomous Guard: Enforce Holiday Auto-Skip if Cambodia Public Holiday is active
@@ -682,10 +781,12 @@ async function enforceHolidayPauseGuard(env) {
 // 4. Daily Bilingual EN/KM Hermes Summary at 23:15 ICT -> Detect Error topic
 export async function sendDailyHermesSummary(env, targetDayIso = null) {
   const db = env.DB;
+  const rawDb = env.RAW_DB || db;
   const dayIso = targetDayIso || formatIctDate();
-  const [audit, storage, pinsRow, missRow] = await Promise.all([
+  const [audit, storage, quota, pinsRow, missRow] = await Promise.all([
     runHermesForwardingAudit(env, { targetDayIso: dayIso }),
     getD1StorageReport(db),
+    getD1QuotaSnapshot(rawDb),
     db.prepare("SELECT COUNT(*) AS c FROM so_events_v1 WHERE kind = 'pin' AND at >= ? AND at <= ?").bind(`${dayIso} 00:00:00`, `${dayIso} 23:59:59`).first(),
     db.prepare("SELECT COUNT(*) AS c FROM so_missing_v1 WHERE start >= ? AND start <= ? AND alert_mid IS NOT NULL").bind(`${dayIso} 00:00:00`, `${dayIso} 23:59:59`).first(),
   ]);
@@ -696,7 +797,10 @@ export async function sendDailyHermesSummary(env, targetDayIso = null) {
     `📊 <b>Hermes AI Daily Summary (${dayIso})</b>\n` +
     `📊 <b>របាយការណ៍សង្ខេបប្រចាំថ្ងៃ Hermes AI (${dayIso})</b>\n\n` +
     `• Platform: Cloudflare Workers + D1 Edge (0% downtime)\n` +
-    `• DB Used: <b>${storage.total_mb.toFixed(2)} MB / 5,000 MB (${storage.used_pct.toFixed(2)}%)</b>\n` +
+    `• Total databases: <b>${quota.total_databases} / ${quota.limit_databases}</b>\n` +
+    `• Rows read: <b>${quota.rows_read.toLocaleString()} / 5,000,000 (${quota.reads_pct}%)</b>\n` +
+    `• Rows written: <b>${quota.rows_written.toLocaleString()} / 100,000 (${quota.writes_pct}%)</b>\n` +
+    `• Total storage: <b>${storage.total_mb.toFixed(2)} MB / 5,000 MB (${storage.used_pct.toFixed(2)}%)</b>\n` +
     `• GPS Check-Ins / ការចុះចំណុច GPS: <b>${pinsCount}</b>\n` +
     `• Missing Alerts / ការដាស់តឿនខកខាន: <b>${missCount}</b>\n` +
     `• Banner_Report: <b>${audit.banners_forwarded}/${audit.banners_total}</b>\n` +
@@ -735,10 +839,13 @@ export async function handleScheduled(event, env, ctx) {
   ctx.waitUntil(
     (async () => {
       const hr = nowIctDate().getUTCHours();
+      await runHermesQuotaGuard(env);
       await enforceHolidayPauseGuard(env);
       if (hr >= 7 && hr <= 19) {
         await runMissReportTick(env);
-        await runHermesForwardingAudit(env, { rollingMinutes: 45 });
+        if (!isReadSaverActive()) {
+          await runHermesForwardingAudit(env, { rollingMinutes: 45 });
+        }
       }
     })()
   );

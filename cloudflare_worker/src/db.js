@@ -392,3 +392,229 @@ export function listBotRules() {
     },
   ];
 }
+
+// ============================================================================
+// Cloudflare D1 Quota Metering & Hermes Auto-Protection Guard (>= 80%)
+// ============================================================================
+
+export const D1_FREE_LIMITS = {
+  databases: 10,
+  rows_read: 5_000_000,
+  rows_written: 100_000,
+  storage_mb: 5_000,
+  guard_pct: 80,
+};
+
+export function utcTodayIso() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+const RAW_STMT = Symbol("raw_d1_stmt");
+const D1_METER = {
+  utcDay: "",
+  pendingReads: 0,
+  pendingWrites: 0,
+  lastSizeBytes: 0,
+  lastFlushMs: 0,
+  guardDay: "",
+  readSaver: false,
+  writeSaver: false,
+  guardLoadedMs: 0,
+};
+
+function recordD1Meta(meta) {
+  if (!meta || typeof meta !== "object") return;
+  const today = utcTodayIso();
+  if (D1_METER.utcDay !== today) {
+    D1_METER.utcDay = today;
+    D1_METER.pendingReads = 0;
+    D1_METER.pendingWrites = 0;
+  }
+  const rr = Number(meta.rows_read || 0);
+  const rw = Number(meta.rows_written || 0);
+  const sz = Number(meta.size_after || 0);
+  if (rr > 0) D1_METER.pendingReads += rr;
+  if (rw > 0) D1_METER.pendingWrites += rw;
+  if (sz > 0) D1_METER.lastSizeBytes = sz;
+}
+
+function wrapStmt(stmt) {
+  const wrapped = {
+    [RAW_STMT]: stmt,
+    bind(...args) {
+      return wrapStmt(stmt.bind(...args));
+    },
+    async all() {
+      const res = await stmt.all();
+      recordD1Meta(res?.meta);
+      return res;
+    },
+    async first(col) {
+      // D1 .first() doesn't return meta; use .all() or leave native first() for minimal overhead
+      if (col !== undefined) return stmt.first(col);
+      const res = await stmt.all();
+      recordD1Meta(res?.meta);
+      return res?.results?.[0] ?? null;
+    },
+    async run() {
+      const res = await stmt.run();
+      recordD1Meta(res?.meta);
+      return res;
+    },
+    async raw(opts) {
+      return stmt.raw(opts);
+    },
+  };
+  return wrapped;
+}
+
+export function instrumentD1(rawDb) {
+  if (!rawDb || rawDb.__instrumented) return rawDb;
+  return {
+    __instrumented: true,
+    __raw: rawDb,
+    prepare(sql) {
+      return wrapStmt(rawDb.prepare(sql));
+    },
+    async batch(stmts) {
+      const unwrapped = stmts.map((s) => (s && s[RAW_STMT] ? s[RAW_STMT] : s));
+      const results = await rawDb.batch(unwrapped);
+      for (const r of results || []) recordD1Meta(r?.meta);
+      return results;
+    },
+    exec(sql) {
+      return rawDb.exec(sql);
+    },
+    dump() {
+      return rawDb.dump();
+    },
+  };
+}
+
+export function isReadSaverActive() {
+  return D1_METER.guardDay === utcTodayIso() && D1_METER.readSaver;
+}
+
+export function isWriteSaverActive() {
+  return D1_METER.guardDay === utcTodayIso() && D1_METER.writeSaver;
+}
+
+export async function syncQuotaGuardCache(rawDb, { force = false } = {}) {
+  const db = rawDb?.__raw || rawDb;
+  const today = utcTodayIso();
+  if (!force && D1_METER.guardDay === today && Date.now() - D1_METER.guardLoadedMs < 60_000) {
+    return { read_saver: D1_METER.readSaver, write_saver: D1_METER.writeSaver };
+  }
+  try {
+    const row = await db.prepare("SELECT data FROM so_states_v1 WHERE key = ?").bind(`d1_quota_guard:${today}`).first();
+    const g = row ? parseJson(row.data, {}) : {};
+    D1_METER.guardDay = today;
+    D1_METER.readSaver = Boolean(g.read_saver);
+    D1_METER.writeSaver = Boolean(g.write_saver);
+    D1_METER.guardLoadedMs = Date.now();
+    return g;
+  } catch {
+    return { read_saver: D1_METER.readSaver, write_saver: D1_METER.writeSaver };
+  }
+}
+
+export async function setQuotaGuardState(rawDb, patch) {
+  const db = rawDb?.__raw || rawDb;
+  const today = utcTodayIso();
+  const key = `d1_quota_guard:${today}`;
+  const row = await db.prepare("SELECT data FROM so_states_v1 WHERE key = ?").bind(key).first();
+  const cur = row ? parseJson(row.data, {}) : {};
+  const next = { ...cur, ...patch, updated_at: formatIctTimestamp() };
+  await db
+    .prepare("INSERT INTO so_states_v1 (key, data) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET data = excluded.data")
+    .bind(key, JSON.stringify(next))
+    .run();
+  D1_METER.guardDay = today;
+  D1_METER.readSaver = Boolean(next.read_saver);
+  D1_METER.writeSaver = Boolean(next.write_saver);
+  D1_METER.guardLoadedMs = Date.now();
+  return next;
+}
+
+export async function flushD1Usage(rawDb, { force = false } = {}) {
+  const db = rawDb?.__raw || rawDb;
+  if (!db) return;
+  const today = utcTodayIso();
+  const dr = D1_METER.utcDay === today ? D1_METER.pendingReads : 0;
+  const dw = D1_METER.utcDay === today ? D1_METER.pendingWrites : 0;
+  const sz = D1_METER.lastSizeBytes || 0;
+  if (!force && dr < 2500 && dw < 80 && Date.now() - D1_METER.lastFlushMs < 60_000) return;
+  if (dr === 0 && dw === 0 && !force) return;
+
+  // Reset local buffer before await to avoid double-counting concurrent requests
+  D1_METER.pendingReads = 0;
+  D1_METER.pendingWrites = 0;
+  D1_METER.lastFlushMs = Date.now();
+
+  try {
+    const key = `d1_usage:${today}`;
+    const row = await db.prepare("SELECT data FROM so_states_v1 WHERE key = ?").bind(key).first();
+    const cur = row ? parseJson(row.data, {}) : {};
+    const next = {
+      utc_day: today,
+      rows_read: Number(cur.rows_read || 0) + dr,
+      rows_written: Number(cur.rows_written || 0) + dw,
+      size_bytes: Math.max(Number(cur.size_bytes || 0), sz),
+      updated_at: formatIctTimestamp(),
+    };
+    await db
+      .prepare("INSERT INTO so_states_v1 (key, data) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET data = excluded.data")
+      .bind(key, JSON.stringify(next))
+      .run();
+  } catch {
+    // Metering must never break user requests or fail when quota is already exhausted
+  }
+}
+
+export async function getD1QuotaSnapshot(rawDb, { fallbackStorageMb = 0 } = {}) {
+  const db = rawDb?.__raw || rawDb;
+  await flushD1Usage(db, { force: true });
+  const today = utcTodayIso();
+  const [usageRow, guardRow] = await Promise.all([
+    db.prepare("SELECT data FROM so_states_v1 WHERE key = ?").bind(`d1_usage:${today}`).first(),
+    db.prepare("SELECT data FROM so_states_v1 WHERE key = ?").bind(`d1_quota_guard:${today}`).first(),
+  ]);
+  const u = usageRow ? parseJson(usageRow.data, {}) : {};
+  const g = guardRow ? parseJson(guardRow.data, {}) : {};
+
+  const rowsRead = Number(u.rows_read || 0);
+  const rowsWritten = Number(u.rows_written || 0);
+  const sizeBytes = Math.max(Number(u.size_bytes || 0), D1_METER.lastSizeBytes || 0);
+  const storageMb = sizeBytes > 0 ? Number((sizeBytes / (1024 * 1024)).toFixed(2)) : Number(fallbackStorageMb || 0);
+  const dayOfMonth = Math.max(1, new Date().getUTCDate());
+  const meteredMbMo = Number(((storageMb * dayOfMonth) / 30).toFixed(2));
+
+  const dbsPct = Number(((1 / D1_FREE_LIMITS.databases) * 100).toFixed(1));
+  const readsPct = Number(((rowsRead / D1_FREE_LIMITS.rows_read) * 100).toFixed(2));
+  const writesPct = Number(((rowsWritten / D1_FREE_LIMITS.rows_written) * 100).toFixed(2));
+  const storagePct = Number(((storageMb / D1_FREE_LIMITS.storage_mb) * 100).toFixed(2));
+
+  return {
+    utc_day: today,
+    total_databases: 1,
+    limit_databases: D1_FREE_LIMITS.databases,
+    databases_pct: dbsPct,
+    rows_read: rowsRead,
+    limit_reads: D1_FREE_LIMITS.rows_read,
+    reads_pct: readsPct,
+    rows_written: rowsWritten,
+    limit_writes: D1_FREE_LIMITS.rows_written,
+    writes_pct: writesPct,
+    storage_mb: storageMb,
+    limit_storage_mb: D1_FREE_LIMITS.storage_mb,
+    storage_pct: storagePct,
+    metered_storage_mb_mo: meteredMbMo,
+    guard: {
+      read_saver: Boolean(g.read_saver),
+      write_saver: Boolean(g.write_saver),
+      auto_purged_at: g.auto_purged_at || null,
+      triggered: Array.isArray(g.triggered) ? g.triggered : [],
+    },
+    max_pct: Math.max(dbsPct, readsPct, writesPct, storagePct),
+  };
+}

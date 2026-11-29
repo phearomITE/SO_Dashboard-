@@ -9,10 +9,12 @@ import {
   getBotControl,
   getCentralChatId,
   getCentralTopicId,
+  getD1QuotaSnapshot,
   getQuestionSettings,
   getState,
   isAutomationEnabled,
   isTestGroup,
+  isWriteSaverActive,
   nowIctDate,
   parseJson,
   putState,
@@ -569,20 +571,42 @@ async function handleCommand(env, msg, text, atTs) {
     return reply(`✅ Cleared today's (${today}) missing alert records for this group.`);
   }
   if (cmd === "db_size" || cmd === "server_status") {
-    const st = await getD1StorageReport(db);
-    const dot = st.is_critical ? "🔴" : st.is_warning ? "🟡" : "🟢";
+    const [st, q] = await Promise.all([
+      getD1StorageReport(db),
+      getD1QuotaSnapshot(env.RAW_DB || db),
+    ]);
+    const storageMb = q.storage_mb > 0 ? q.storage_mb : st.total_mb;
+    const storagePct = Number(((storageMb / 5000) * 100).toFixed(2));
+    const peakPct = Math.max(q.databases_pct, q.reads_pct, q.writes_pct, storagePct);
+    const dot = peakPct >= 95 ? "🔴" : peakPct >= 80 ? "🟡" : "🟢";
+    const rDot = q.reads_pct >= 95 ? "🔴" : q.reads_pct >= 80 ? "🟡" : "🟢";
+    const wDot = q.writes_pct >= 95 ? "🔴" : q.writes_pct >= 80 ? "🟡" : "🟢";
+    const sDot = storagePct >= 95 ? "🔴" : storagePct >= 80 ? "🟡" : "🟢";
+    const guardFlags = [
+      q.guard.read_saver ? "Read Saver ON" : "",
+      q.guard.write_saver ? "Write Saver ON" : "",
+      q.guard.auto_purged_at ? "Auto-Purged" : "",
+    ].filter(Boolean);
+    const guardStatus = guardFlags.length ? `⚡ ${guardFlags.join(" · ")}` : "Normal (Auto-Protect >= 80%)";
     const topLines = st.top_tables
       .map((t) => `• <code>${escapeHtml(t.name)}</code>: ${t.mb.toFixed(3)} MB (${t.rows} rows)`)
       .join("\n");
     const msgText =
       `${dot} <b>ទំហំ Database &amp; Server Resources</b>\n` +
-      `ទំហំប្រើប្រាស់ (DB Used): <b>${st.total_mb.toFixed(2)} MB / 5,000 MB (${st.used_pct.toFixed(2)}%)</b>\n` +
+      `ទំហំប្រើប្រាស់ (DB Used): <b>${storageMb.toFixed(2)} MB / 5,000 MB (${storagePct.toFixed(2)}%)</b>\n` +
       `ប្រភេទ Database: <b>Cloudflare D1 (APAC)</b> · Tables: <b>${st.total_tables_count}</b>\n\n` +
+      `<b>Cloudflare D1 Quota &amp; Usage (Daily UTC):</b>\n` +
+      `🟢 Total databases: <b>${q.total_databases} / ${q.limit_databases}</b> (${q.databases_pct}%)\n` +
+      `${rDot} Rows read: <b>${q.rows_read.toLocaleString()} / 5,000,000</b> (${q.reads_pct}%)\n` +
+      `${wDot} Rows written: <b>${q.rows_written.toLocaleString()} / 100,000</b> (${q.writes_pct}%)\n` +
+      `${sDot} Total storage: <b>${storageMb.toFixed(2)} MB / 5 GB</b> (${storagePct}%)\n` +
+      `🟢 Metered storage: <b>${q.metered_storage_mb_mo.toFixed(2)} MB-mo</b>\n` +
+      `🛡️ Hermes Quota Guard: <b>${guardStatus}</b>\n\n` +
       `<b>ធនធាន Server (Cloudflare Workers Edge):</b>\n` +
       `🟢 Runtime: <b>Cloudflare Workers (Serverless · 0ms Cold Start)</b>\n` +
       `🟢 Plan: <b>Free Tier ($0/mo · 100k req/day · 5 GB D1)</b>\n` +
       `🟢 Webhook &amp; Cron: <b>Active (24/7 Edge)</b>\n` +
-      `🟢 Hermes AI: <b>Active (5-min Audit · Auto-Heal · Bilingual EN/KM)</b>\n\n` +
+      `🟢 Hermes AI: <b>Active (5-min Audit · Auto-Heal · Auto-Protect >= 80%)</b>\n\n` +
       `<b>តារាងធំបំផុត (Top Tables):</b>\n` +
       `${topLines}\n\n` +
       `✅ គ្មានតារាងដែលមិនប្រើប្រាស់ទេ (0 unused tables).\n\n` +
@@ -713,6 +737,10 @@ export async function handleTelegramWebhook(request, env, ctx) {
           data.geo = geo;
           if (route.distance_km) data.route = route;
         } else if (hasPhoto) {
+          // Hermes Write Saver (>= 80% daily writes): skip saving extra captionless duplicate album photos
+          if (isWriteSaverActive() && !text && msg.media_group_id) {
+            return;
+          }
           kind = "photo";
           const bestPhoto = Array.isArray(msg.photo) ? msg.photo[msg.photo.length - 1] : msg.document;
           if (bestPhoto?.file_id) data.file_id = bestPhoto.file_id;

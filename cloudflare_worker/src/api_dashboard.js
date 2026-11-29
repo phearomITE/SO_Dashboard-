@@ -10,6 +10,7 @@ import {
   getState,
   getStatesByPrefix,
   isAutoAlActive,
+  isReadSaverActive,
   isTestGroup,
   nowIctDate,
   parseIctTimestamp,
@@ -67,7 +68,7 @@ export async function handleDashboardSnapshot(request, env) {
   const selected = winEnd;
 
   const cacheKey = `${winStart}:${winEnd}:${todayIso}`;
-  const cacheTtlMs = winEnd >= todayIso ? 30_000 : 120_000;
+  const cacheTtlMs = isReadSaverActive() ? 300_000 : winEnd >= todayIso ? 30_000 : 120_000;
   const cached = SNAPSHOT_CACHE.get(cacheKey);
   if (cached && Date.now() - cached.ts < cacheTtlMs) {
     return new Response(cached.body, {
