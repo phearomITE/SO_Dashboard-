@@ -6,6 +6,7 @@ import DashboardErrorBoundary from './DashboardErrorBoundary.jsx';
 import GPReport from './GPReport.jsx';
 import HistoryRecoveryCard from './HistoryRecoveryCard.jsx';
 import HermesAgentCard from './HermesAgentCard.jsx';
+import CctvMapPage from './CctvMapPage.jsx';
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
@@ -33,6 +34,7 @@ import {
   List,
   X,
   Check,
+  VideoCamera,
 } from "@phosphor-icons/react";
 import {
   ResponsiveContainer,
@@ -99,6 +101,7 @@ const dealers = Object.entries(dealerGroups).flatMap(([region, list]) =>
 );
 const nav = [
   ["Live Map Check In", MapPin],
+  ["CCTV Map", VideoCamera],
   ["Performance", ChartBar],
   ["Master Sale", Stack],
   ["Plan Sale", CalendarBlank],
@@ -2300,6 +2303,8 @@ export default function App() {
   const content =
     page === "Live Map Check In" ? (
       <LiveMap target={mapTarget} />
+    ) : page === "CCTV Map" ? (
+      <CctvMapPage />
     ) : page === "Performance" ? (
       <Performance />
     ) : page === "Master Sale" ? (

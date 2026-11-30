@@ -1,0 +1,1994 @@
+[
+  {
+    "region": "R1",
+    "dealer": "CA1",
+    "employee": "90026071",
+    "name": "MOEUN Ratana",
+    "position": "SO",
+    "uid": 621498173
+  },
+  {
+    "region": "R1",
+    "dealer": "CA1",
+    "employee": "90028416",
+    "name": "HON Narin",
+    "position": "SO",
+    "uid": 6667478172
+  },
+  {
+    "region": "R1",
+    "dealer": "CA1",
+    "employee": "90025497",
+    "name": "Phai Makara",
+    "position": "SO",
+    "uid": 911545922
+  },
+  {
+    "region": "R1",
+    "dealer": "CA2",
+    "employee": "90021759",
+    "name": "OL Nan",
+    "position": "SO",
+    "uid": 7791580455
+  },
+  {
+    "region": "R1",
+    "dealer": "CA2",
+    "employee": "90026527",
+    "name": "PHAN Sophanet",
+    "position": "SO",
+    "uid": 993972124
+  },
+  {
+    "region": "R1",
+    "dealer": "CA2",
+    "employee": "90018884",
+    "name": "THEN Lida",
+    "position": "SO",
+    "uid": 6494820680
+  },
+  {
+    "region": "R1",
+    "dealer": "CA2",
+    "employee": "90027954",
+    "name": "YOUNG Vantha",
+    "position": "SO",
+    "uid": 8887000093
+  },
+  {
+    "region": "R1",
+    "dealer": "CA3",
+    "employee": "90028415",
+    "name": "BORN Kimchhay",
+    "position": "SO",
+    "uid": 1014246261
+  },
+  {
+    "region": "R1",
+    "dealer": "CA3",
+    "employee": "90018975",
+    "name": "Chheng Sopheak",
+    "position": "SO",
+    "uid": 8292028033
+  },
+  {
+    "region": "R1",
+    "dealer": "CA3",
+    "employee": "90015390",
+    "name": "SROY Leangsreng",
+    "position": "SO",
+    "uid": 470067554
+  },
+  {
+    "region": "R1",
+    "dealer": "CA4",
+    "employee": "90021466",
+    "name": "MITH Sopheak",
+    "position": "SO",
+    "uid": 8809888434
+  },
+  {
+    "region": "R1",
+    "dealer": "CA4",
+    "employee": "90022054",
+    "name": "SOK Ratanak",
+    "position": "SO",
+    "uid": 7548719125
+  },
+  {
+    "region": "R1",
+    "dealer": "CA4",
+    "employee": "90027955",
+    "name": "NHOL Pichponleu",
+    "position": "SO",
+    "uid": 5852817747
+  },
+  {
+    "region": "R1",
+    "dealer": "CA4",
+    "employee": "90019795",
+    "name": "YANN Panhapich",
+    "position": "SO",
+    "uid": 8543477661
+  },
+  {
+    "region": "R1",
+    "dealer": "CA5",
+    "employee": "90021468",
+    "name": "LY Mengey",
+    "position": "SO",
+    "uid": 864689269
+  },
+  {
+    "region": "R1",
+    "dealer": "CA5",
+    "employee": "90019798",
+    "name": "PO Bora",
+    "position": "SO",
+    "uid": 7242739250
+  },
+  {
+    "region": "R1",
+    "dealer": "CA5",
+    "employee": "90020050",
+    "name": "UNG Socheat",
+    "position": "SO",
+    "uid": 5676574309
+  },
+  {
+    "region": "R1",
+    "dealer": "CA6",
+    "employee": "90015123",
+    "name": "LANG Sokhak",
+    "position": "SO",
+    "uid": 679483012
+  },
+  {
+    "region": "R1",
+    "dealer": "CA6",
+    "employee": "90019935",
+    "name": "SREANG Kimsrou",
+    "position": "SO",
+    "uid": 7090118458
+  },
+  {
+    "region": "R1",
+    "dealer": "CA6",
+    "employee": "90028129",
+    "name": "LUN Sophalin",
+    "position": "SO",
+    "uid": 5530031629
+  },
+  {
+    "region": "R1",
+    "dealer": "CA7",
+    "employee": "90020165",
+    "name": "BOEURN Pov",
+    "position": "SO",
+    "uid": 5398696552
+  },
+  {
+    "region": "R1",
+    "dealer": "CA7",
+    "employee": "90022056",
+    "name": "LIM Longdy",
+    "position": "SO",
+    "uid": 1486922370
+  },
+  {
+    "region": "R1",
+    "dealer": "CA8",
+    "employee": "90022864",
+    "name": "KENG Kimhong",
+    "position": "SO",
+    "uid": 8343448736
+  },
+  {
+    "region": "R1",
+    "dealer": "CA8",
+    "employee": "90019933",
+    "name": "Keo Lea",
+    "position": "SO",
+    "uid": 1482523655
+  },
+  {
+    "region": "R1",
+    "dealer": "CA9",
+    "employee": "90020631",
+    "name": "PHAT Sopha",
+    "position": "SO",
+    "uid": 7616815144
+  },
+  {
+    "region": "R1",
+    "dealer": "CA9",
+    "employee": "90018960",
+    "name": "SRENG Chomnith",
+    "position": "SO",
+    "uid": 5320831026
+  },
+  {
+    "region": "R1",
+    "dealer": "PTM6",
+    "employee": "90012101",
+    "name": "CHHOUN Chhem",
+    "position": "SO",
+    "uid": 876401425
+  },
+  {
+    "region": "R1",
+    "dealer": "PTM6",
+    "employee": "90027766",
+    "name": "THUN Vannet",
+    "position": "SO",
+    "uid": 8446675332
+  },
+  {
+    "region": "R1",
+    "dealer": "PTM6",
+    "employee": "90012253",
+    "name": "YEAN Theara",
+    "position": "SO",
+    "uid": 8103685845
+  },
+  {
+    "region": "R2",
+    "dealer": "BTI6",
+    "employee": "90021653",
+    "name": "DUONG Sobon",
+    "position": "SO",
+    "uid": 591117527
+  },
+  {
+    "region": "R2",
+    "dealer": "BTI6",
+    "employee": "90024509",
+    "name": "LY Soklin",
+    "position": "SO",
+    "uid": 8408779504
+  },
+  {
+    "region": "R2",
+    "dealer": "BTI6",
+    "employee": "90027482",
+    "name": "Sim Khong",
+    "position": "SO",
+    "uid": 1095635274
+  },
+  {
+    "region": "R2",
+    "dealer": "CPH2",
+    "employee": "90012717",
+    "name": "CHHEA Chhean",
+    "position": "SO",
+    "uid": 1292493119
+  },
+  {
+    "region": "R2",
+    "dealer": "CPH2",
+    "employee": "90020840",
+    "name": "CHHOEM Yuth",
+    "position": "SO",
+    "uid": 1059340268
+  },
+  {
+    "region": "R2",
+    "dealer": "KDL1",
+    "employee": "90015673",
+    "name": "LIB Rasy",
+    "position": "SO",
+    "uid": 5493992266
+  },
+  {
+    "region": "R2",
+    "dealer": "KDL1",
+    "employee": "90022178",
+    "name": "LOK David",
+    "position": "SO",
+    "uid": 702599489
+  },
+  {
+    "region": "R2",
+    "dealer": "KDL1",
+    "employee": "90024508",
+    "name": "Sar Piseth",
+    "position": "SO",
+    "uid": 5750742293
+  },
+  {
+    "region": "R2",
+    "dealer": "KDL1",
+    "employee": "90028178",
+    "name": "CHEA Sovanchanveasna",
+    "position": "SO",
+    "uid": 7329091830
+  },
+  {
+    "region": "R2",
+    "dealer": "KHT3",
+    "employee": "90019441",
+    "name": "SOTH Narin",
+    "position": "SO",
+    "uid": 7387204684
+  },
+  {
+    "region": "R2",
+    "dealer": "KRV5",
+    "employee": "90007505",
+    "name": "KIN Pheakdey",
+    "position": "SO",
+    "uid": 418921332
+  },
+  {
+    "region": "R2",
+    "dealer": "KRV5",
+    "employee": "90021881",
+    "name": "PUTH Tola",
+    "position": "SO",
+    "uid": 991821312
+  },
+  {
+    "region": "R2",
+    "dealer": "KSV5",
+    "employee": "90016622",
+    "name": "YEA Chhuny",
+    "position": "SO",
+    "uid": 5720950178
+  },
+  {
+    "region": "R2",
+    "dealer": "KSV5",
+    "employee": "90020052",
+    "name": "SENG Pisith",
+    "position": "SO",
+    "uid": 7416720284
+  },
+  {
+    "region": "R2",
+    "dealer": "KTB1",
+    "employee": "90015824",
+    "name": "MI Mony",
+    "position": "SO",
+    "uid": 859770352
+  },
+  {
+    "region": "R2",
+    "dealer": "KTB1",
+    "employee": "90015826",
+    "name": "PHORL Phanny",
+    "position": "SO",
+    "uid": 5482655746
+  },
+  {
+    "region": "R2",
+    "dealer": "PKB4",
+    "employee": "90015389",
+    "name": "DY Sopha",
+    "position": "SO",
+    "uid": 824634131
+  },
+  {
+    "region": "R2",
+    "dealer": "PKB4",
+    "employee": "90019458",
+    "name": "PHAN Vy",
+    "position": "SO",
+    "uid": 7223314852
+  },
+  {
+    "region": "R2",
+    "dealer": "PMR5",
+    "employee": "90010121",
+    "name": "I Phalla",
+    "position": "SO",
+    "uid": 318577765
+  },
+  {
+    "region": "R2",
+    "dealer": "PMR5",
+    "employee": "90022057",
+    "name": "SOUN Vitu",
+    "position": "SO",
+    "uid": 2022764085
+  },
+  {
+    "region": "R2",
+    "dealer": "SVA7",
+    "employee": "90008162",
+    "name": "CHHEANG Saran",
+    "position": "SO",
+    "uid": 8555761185
+  },
+  {
+    "region": "R2",
+    "dealer": "SVA7",
+    "employee": "90010791",
+    "name": "LEANG Panha",
+    "position": "SO",
+    "uid": 1022174615
+  },
+  {
+    "region": "R2",
+    "dealer": "SVA7",
+    "employee": "90015741",
+    "name": "NGOK Thy",
+    "position": "SO",
+    "uid": 7593370726
+  },
+  {
+    "region": "R2",
+    "dealer": "SVA7",
+    "employee": "90007876",
+    "name": "VORNG Manh",
+    "position": "SO",
+    "uid": 448017254
+  },
+  {
+    "region": "R2",
+    "dealer": "SVR4",
+    "employee": "90021758",
+    "name": "LONG Sovan Rae Dry",
+    "position": "SO",
+    "uid": 598504060
+  },
+  {
+    "region": "R2",
+    "dealer": "SVR4",
+    "employee": "90022175",
+    "name": "MOM Dara",
+    "position": "SO",
+    "uid": 1670176916
+  },
+  {
+    "region": "R2",
+    "dealer": "SVR4",
+    "employee": "90022176",
+    "name": "SDOEUNG Sokchamroeun",
+    "position": "SO",
+    "uid": 763816336
+  },
+  {
+    "region": "R2",
+    "dealer": "SVR4",
+    "employee": "90020045",
+    "name": "SIM Sophara",
+    "position": "SO",
+    "uid": 8367105133
+  },
+  {
+    "region": "R2",
+    "dealer": "TAK2",
+    "employee": "90020565",
+    "name": "BUN Banndith",
+    "position": "SO",
+    "uid": 7652603272
+  },
+  {
+    "region": "R2",
+    "dealer": "TAK2",
+    "employee": "90007961",
+    "name": "LORN Phearom",
+    "position": "SO",
+    "uid": 419407489
+  },
+  {
+    "region": "R2",
+    "dealer": "TAK2",
+    "employee": "90007941",
+    "name": "SUN Thou",
+    "position": "SO",
+    "uid": 446164593
+  },
+  {
+    "region": "R3",
+    "dealer": "CUK7",
+    "employee": "90021780",
+    "name": "BO Vannoy",
+    "position": "SO",
+    "uid": 8598460480
+  },
+  {
+    "region": "R3",
+    "dealer": "CUK7",
+    "employee": "90023291",
+    "name": "NGET Phors",
+    "position": "SO",
+    "uid": 2116047173
+  },
+  {
+    "region": "R3",
+    "dealer": "KKG3",
+    "employee": "90027771",
+    "name": "CHHORN Ly",
+    "position": "SO",
+    "uid": 936201522
+  },
+  {
+    "region": "R3",
+    "dealer": "KKG3",
+    "employee": "90010221",
+    "name": "EM Khemmara",
+    "position": "SO",
+    "uid": 429735328
+  },
+  {
+    "region": "R3",
+    "dealer": "KKG3",
+    "employee": "90012146",
+    "name": "PHAT Phally",
+    "position": "SO",
+    "uid": 1356289479
+  },
+  {
+    "region": "R3",
+    "dealer": "KKG3",
+    "employee": "90021654",
+    "name": "SARIM Simon",
+    "position": "SO",
+    "uid": 1228347014
+  },
+  {
+    "region": "R3",
+    "dealer": "KPS7",
+    "employee": "90020135",
+    "name": "CHHOEM Vanna",
+    "position": "SO",
+    "uid": 1425486214
+  },
+  {
+    "region": "R3",
+    "dealer": "KPS7",
+    "employee": "90010877",
+    "name": "OEM Raren",
+    "position": "SO",
+    "uid": 984925637
+  },
+  {
+    "region": "R3",
+    "dealer": "KPS7",
+    "employee": "90015566",
+    "name": "SIM Vandy",
+    "position": "SO",
+    "uid": 5472531334
+  },
+  {
+    "region": "R3",
+    "dealer": "KPT2",
+    "employee": "90019521",
+    "name": "RATH Channborith",
+    "position": "SO",
+    "uid": 1059504201
+  },
+  {
+    "region": "R3",
+    "dealer": "KPT2",
+    "employee": "90015820",
+    "name": "SOK Ravuth",
+    "position": "SO",
+    "uid": 7695186555
+  },
+  {
+    "region": "R3",
+    "dealer": "KPT2",
+    "employee": "90025511",
+    "name": "Trye Houn",
+    "position": "SO",
+    "uid": 1105881665
+  },
+  {
+    "region": "R3",
+    "dealer": "KSM1",
+    "employee": "90008568",
+    "name": "CHHUN Chansochea",
+    "position": "SO",
+    "uid": 553190663
+  },
+  {
+    "region": "R3",
+    "dealer": "KSM1",
+    "employee": "90025169",
+    "name": "SOY Phearom",
+    "position": "SO",
+    "uid": 965498482
+  },
+  {
+    "region": "R3",
+    "dealer": "KSM1",
+    "employee": "90023639",
+    "name": "HOEURN Lyta",
+    "position": "SO",
+    "uid": 6643012398
+  },
+  {
+    "region": "R3",
+    "dealer": "KSP3",
+    "employee": "90008102",
+    "name": "KEA Sokhen",
+    "position": "SO",
+    "uid": 454340276
+  },
+  {
+    "region": "R3",
+    "dealer": "KSP3",
+    "employee": "90020266",
+    "name": "PEAN Chandavid",
+    "position": "SO",
+    "uid": 5485169381
+  },
+  {
+    "region": "R3",
+    "dealer": "KSP3",
+    "employee": "90013241",
+    "name": "UY Chan Art",
+    "position": "SO",
+    "uid": 1360794490
+  },
+  {
+    "region": "R3",
+    "dealer": "KSP3",
+    "employee": "90022059",
+    "name": "REN Chandara",
+    "position": "SO",
+    "uid": 1323881384
+  },
+  {
+    "region": "R3",
+    "dealer": "KTR4",
+    "employee": "90016159",
+    "name": "EM Vannoeun",
+    "position": "SO",
+    "uid": 5642453547
+  },
+  {
+    "region": "R3",
+    "dealer": "KTR4",
+    "employee": "90027972",
+    "name": "Vuon Bunthoeun",
+    "position": "SO",
+    "uid": 415416800
+  },
+  {
+    "region": "R3",
+    "dealer": "KTR4",
+    "employee": "90020633",
+    "name": "PES Sopheaktra",
+    "position": "SO",
+    "uid": 785358068
+  },
+  {
+    "region": "R3",
+    "dealer": "KTR4",
+    "employee": "90023515",
+    "name": "ING Linchea",
+    "position": "SO",
+    "uid": 1106016521
+  },
+  {
+    "region": "R3",
+    "dealer": "PNP6",
+    "employee": "90027484",
+    "name": "Hean Yaung",
+    "position": "SO",
+    "uid": 1116388684
+  },
+  {
+    "region": "R3",
+    "dealer": "SRA5",
+    "employee": "90016313",
+    "name": "CHHUN Sopheartith",
+    "position": "SO",
+    "uid": 5406350834
+  },
+  {
+    "region": "R3",
+    "dealer": "SRA5",
+    "employee": "90023516",
+    "name": "HORN Huyseang",
+    "position": "SO",
+    "uid": 7541711157
+  },
+  {
+    "region": "R3",
+    "dealer": "SRA5",
+    "employee": "90025078",
+    "name": "RON Songha",
+    "position": "SO",
+    "uid": 936168128
+  },
+  {
+    "region": "R3",
+    "dealer": "TPG2",
+    "employee": "90021883",
+    "name": "ORK Kry",
+    "position": "SO",
+    "uid": 5687353756
+  },
+  {
+    "region": "R3",
+    "dealer": "TPG2",
+    "employee": "90024746",
+    "name": "SIN Sopheara",
+    "position": "SO",
+    "uid": 1094686478
+  },
+  {
+    "region": "R3",
+    "dealer": "TPG2",
+    "employee": "90027768",
+    "name": "Nhel Buntha",
+    "position": "SO",
+    "uid": 1097328737
+  },
+  {
+    "region": "R4",
+    "dealer": "BTB1",
+    "employee": "90027420",
+    "name": "Chhon Dara",
+    "position": "SO",
+    "uid": 1693537313
+  },
+  {
+    "region": "R4",
+    "dealer": "BTB1",
+    "employee": "90025510",
+    "name": "Prom Makara",
+    "position": "SO",
+    "uid": 5305323018
+  },
+  {
+    "region": "R4",
+    "dealer": "BTB1",
+    "employee": "90028554",
+    "name": "Heng Haytheng",
+    "position": "SO",
+    "uid": 680672115
+  },
+  {
+    "region": "R4",
+    "dealer": "BTB1",
+    "employee": "90018123",
+    "name": "CHHA Chhaiya",
+    "position": "SO",
+    "uid": 1788287587
+  },
+  {
+    "region": "R4",
+    "dealer": "BVL6",
+    "employee": "90022179",
+    "name": "MOEUY Lala",
+    "position": "SO",
+    "uid": 5073030608
+  },
+  {
+    "region": "R4",
+    "dealer": "BVL6",
+    "employee": "90026039",
+    "name": "PHAN Chanrith",
+    "position": "SO",
+    "uid": 1696852458
+  },
+  {
+    "region": "R4",
+    "dealer": "BVL6",
+    "employee": "90008655",
+    "name": "SAMBAT Ponleu",
+    "position": "SO",
+    "uid": 695123851
+  },
+  {
+    "region": "R4",
+    "dealer": "KCG4",
+    "employee": "90007522",
+    "name": "BEN By",
+    "position": "SO",
+    "uid": 428907805
+  },
+  {
+    "region": "R4",
+    "dealer": "KCG4",
+    "employee": "90008021",
+    "name": "MOEUN Keun",
+    "position": "SO",
+    "uid": 469902506
+  },
+  {
+    "region": "R4",
+    "dealer": "KCG4",
+    "employee": "90007906",
+    "name": "PHOM Phea",
+    "position": "SO",
+    "uid": 357721509
+  },
+  {
+    "region": "R4",
+    "dealer": "KCG4",
+    "employee": "90020126",
+    "name": "RONG Rithyvirak",
+    "position": "SO",
+    "uid": 1322344382
+  },
+  {
+    "region": "R4",
+    "dealer": "KTL6",
+    "employee": "90023891",
+    "name": "KET Ieng",
+    "position": "SO",
+    "uid": 1414522247
+  },
+  {
+    "region": "R4",
+    "dealer": "MRS5",
+    "employee": "90023892",
+    "name": "ROEURN Daro",
+    "position": "SO",
+    "uid": 1631425216
+  },
+  {
+    "region": "R4",
+    "dealer": "MRS5",
+    "employee": "90018885",
+    "name": "SOEUN Sith",
+    "position": "SO",
+    "uid": 945938045
+  },
+  {
+    "region": "R4",
+    "dealer": "MRS5",
+    "employee": "90022325",
+    "name": "THORN Ravuth",
+    "position": "SO",
+    "uid": 850884514
+  },
+  {
+    "region": "R4",
+    "dealer": "MRS5",
+    "employee": "90028407",
+    "name": "NUON Rathak",
+    "position": "SO",
+    "uid": 5986019602
+  },
+  {
+    "region": "R4",
+    "dealer": "PLN4",
+    "employee": "90019408",
+    "name": "SENG Chomrong",
+    "position": "SO",
+    "uid": 7205371420
+  },
+  {
+    "region": "R4",
+    "dealer": "PLN4",
+    "employee": "90021757",
+    "name": "TROUERNG Ramit",
+    "position": "SO",
+    "uid": 1600693248
+  },
+  {
+    "region": "R4",
+    "dealer": "PLN4",
+    "employee": "90027753",
+    "name": "Him Sopheaktra",
+    "position": "SO",
+    "uid": 1466377756
+  },
+  {
+    "region": "R4",
+    "dealer": "PUS5",
+    "employee": "90024672",
+    "name": "DEIT Yat",
+    "position": "SO",
+    "uid": 1295283501
+  },
+  {
+    "region": "R4",
+    "dealer": "PUS5",
+    "employee": "90027491",
+    "name": "Sok Rysa",
+    "position": "SO",
+    "uid": 1633570758
+  },
+  {
+    "region": "R4",
+    "dealer": "PUS5",
+    "employee": "90021652",
+    "name": "VANN Kimvang",
+    "position": "SO",
+    "uid": 1056951543
+  },
+  {
+    "region": "R4",
+    "dealer": "VVG1",
+    "employee": "90022792",
+    "name": "BUON Sovanrith",
+    "position": "SO",
+    "uid": 823159970
+  },
+  {
+    "region": "R4",
+    "dealer": "VVG1",
+    "employee": "90022185",
+    "name": "CHHAN Vanchheav",
+    "position": "SO",
+    "uid": 1396970214
+  },
+  {
+    "region": "R5",
+    "dealer": "BMC2",
+    "employee": "90008087",
+    "name": "CHOEM Kama",
+    "position": "SO",
+    "uid": 503550414
+  },
+  {
+    "region": "R5",
+    "dealer": "BMC2",
+    "employee": "90019806",
+    "name": "KAO Chamrong",
+    "position": "SO",
+    "uid": 5035546077
+  },
+  {
+    "region": "R5",
+    "dealer": "BMC2",
+    "employee": "90008046",
+    "name": "UOM Vathana",
+    "position": "SO",
+    "uid": 7739767267
+  },
+  {
+    "region": "R5",
+    "dealer": "BMC2",
+    "employee": "90015582",
+    "name": "YA Bovannak",
+    "position": "SO",
+    "uid": 5732135580
+  },
+  {
+    "region": "R5",
+    "dealer": "CHK6",
+    "employee": "90026965",
+    "name": "MAI Amom",
+    "position": "SO",
+    "uid": 8920076523
+  },
+  {
+    "region": "R5",
+    "dealer": "CHK6",
+    "employee": "90007760",
+    "name": "MON Phroek",
+    "position": "SO",
+    "uid": 359843880
+  },
+  {
+    "region": "R5",
+    "dealer": "KRG7",
+    "employee": "90008203",
+    "name": "BENG Vireak",
+    "position": "SO",
+    "uid": 584012185
+  },
+  {
+    "region": "R5",
+    "dealer": "KRG7",
+    "employee": "90007450",
+    "name": "CHUM Savoeun",
+    "position": "SO",
+    "uid": 401454278
+  },
+  {
+    "region": "R5",
+    "dealer": "KRG7",
+    "employee": "90023640",
+    "name": "VUN Sokcheat",
+    "position": "SO",
+    "uid": 8149764943
+  },
+  {
+    "region": "R5",
+    "dealer": "KTH2",
+    "employee": "90019464",
+    "name": "CHHENG Bun Chhen",
+    "position": "SO",
+    "uid": 2078814046
+  },
+  {
+    "region": "R5",
+    "dealer": "KTH2",
+    "employee": "90009828",
+    "name": "Keo CHRIK",
+    "position": "SO",
+    "uid": 425635776
+  },
+  {
+    "region": "R5",
+    "dealer": "KTH2",
+    "employee": "90007768",
+    "name": "KOEM Sopha",
+    "position": "SO",
+    "uid": 426705134
+  },
+  {
+    "region": "R5",
+    "dealer": "KTH2",
+    "employee": "90007891",
+    "name": "MUT Meta",
+    "position": "SO",
+    "uid": 522340700
+  },
+  {
+    "region": "R5",
+    "dealer": "KTH2",
+    "employee": "90007789",
+    "name": "UN Sothea",
+    "position": "SO",
+    "uid": 403871080
+  },
+  {
+    "region": "R5",
+    "dealer": "KTM8",
+    "employee": "90019106",
+    "name": "CHHOM Theng",
+    "position": "SO",
+    "uid": 5224563281
+  },
+  {
+    "region": "R5",
+    "dealer": "KTM8",
+    "employee": "90007804",
+    "name": "NAO Chhoeun",
+    "position": "SO",
+    "uid": 438984119
+  },
+  {
+    "region": "R5",
+    "dealer": "KTM8",
+    "employee": "90019416",
+    "name": "SOUE Vansoa",
+    "position": "SO",
+    "uid": 1094041457
+  },
+  {
+    "region": "R5",
+    "dealer": "PPR8",
+    "employee": "90024920",
+    "name": "NEM Mao",
+    "position": "SO",
+    "uid": 8182374756
+  },
+  {
+    "region": "R5",
+    "dealer": "PPR8",
+    "employee": "90024916",
+    "name": "VIN Kiat",
+    "position": "SO",
+    "uid": 7694873751
+  },
+  {
+    "region": "R5",
+    "dealer": "PPT3",
+    "employee": "90008075",
+    "name": "CHIM Chamnab",
+    "position": "SO",
+    "uid": 474681546
+  },
+  {
+    "region": "R5",
+    "dealer": "PPT3",
+    "employee": "90011988",
+    "name": "METH Veasna",
+    "position": "SO",
+    "uid": 361796795
+  },
+  {
+    "region": "R5",
+    "dealer": "PPT3",
+    "employee": "90024137",
+    "name": "YI Prinya",
+    "position": "SO",
+    "uid": 1205214605
+  },
+  {
+    "region": "R5",
+    "dealer": "PUK7",
+    "employee": "90009336",
+    "name": "TAM Kosall",
+    "position": "SO",
+    "uid": 796179019
+  },
+  {
+    "region": "R5",
+    "dealer": "PUK7",
+    "employee": "90019084",
+    "name": "CHUON Dorn",
+    "position": "SO",
+    "uid": 6516793138
+  },
+  {
+    "region": "R5",
+    "dealer": "PUK7",
+    "employee": "90010131",
+    "name": "NHOV Bunnoeun",
+    "position": "SO",
+    "uid": 726497186
+  },
+  {
+    "region": "R5",
+    "dealer": "PUK7",
+    "employee": "90024206",
+    "name": "VOENG Thiv",
+    "position": "SO",
+    "uid": 946873984
+  },
+  {
+    "region": "R5",
+    "dealer": "SRP1",
+    "employee": "90014794",
+    "name": "CHEA Sinin",
+    "position": "SO",
+    "uid": 5277153242
+  },
+  {
+    "region": "R5",
+    "dealer": "SRP1",
+    "employee": "90008815",
+    "name": "CHUM Socheat",
+    "position": "SO",
+    "uid": 5823379422
+  },
+  {
+    "region": "R5",
+    "dealer": "SRP1",
+    "employee": "90007761",
+    "name": "DOKK Chheangly",
+    "position": "SO",
+    "uid": 435326099
+  },
+  {
+    "region": "R5",
+    "dealer": "SRP1",
+    "employee": "90007875",
+    "name": "KAO Kakrouna",
+    "position": "SO",
+    "uid": 348461882
+  },
+  {
+    "region": "R5",
+    "dealer": "SRP1",
+    "employee": "90010224",
+    "name": "KHAM Vireaksa",
+    "position": "SO",
+    "uid": 704711281
+  },
+  {
+    "region": "R5",
+    "dealer": "SRP1",
+    "employee": "90008164",
+    "name": "KHUN Veasna",
+    "position": "SO",
+    "uid": 415991374
+  },
+  {
+    "region": "R6",
+    "dealer": "BTY8",
+    "employee": "90007482",
+    "name": "KHATH Khemara",
+    "position": "SO",
+    "uid": 318260074
+  },
+  {
+    "region": "R6",
+    "dealer": "BTY8",
+    "employee": "90027422",
+    "name": "MAO Hay",
+    "position": "SO",
+    "uid": 7696012660
+  },
+  {
+    "region": "R6",
+    "dealer": "BTY8",
+    "employee": "90024675",
+    "name": "PHORN Sotheara",
+    "position": "SO",
+    "uid": 630664354
+  },
+  {
+    "region": "R6",
+    "dealer": "KCM1",
+    "employee": "90028179",
+    "name": "VANG Sovannak",
+    "position": "SO",
+    "uid": 7057118261
+  },
+  {
+    "region": "R6",
+    "dealer": "KCM1",
+    "employee": "90019959",
+    "name": "DUK Raty",
+    "position": "SO",
+    "uid": 822179143
+  },
+  {
+    "region": "R6",
+    "dealer": "KCM1",
+    "employee": "90026083",
+    "name": "Hun Chhorvorn",
+    "position": "SO",
+    "uid": 5002042052
+  },
+  {
+    "region": "R6",
+    "dealer": "KCM1",
+    "employee": "90007480",
+    "name": "CHRIN Chheanghouy",
+    "position": "SO",
+    "uid": 8627667556
+  },
+  {
+    "region": "R6",
+    "dealer": "MMT3",
+    "employee": "90019484",
+    "name": "Mok Boren",
+    "position": "SO",
+    "uid": 7299151158
+  },
+  {
+    "region": "R6",
+    "dealer": "MMT3",
+    "employee": "90019107",
+    "name": "MAO Mab",
+    "position": "SO",
+    "uid": 6945582925
+  },
+  {
+    "region": "R6",
+    "dealer": "STT4",
+    "employee": "90015825",
+    "name": "MOM Saoeurn",
+    "position": "SO",
+    "uid": 5384501803
+  },
+  {
+    "region": "R6",
+    "dealer": "STT4",
+    "employee": "90007557",
+    "name": "PHON Piseth",
+    "position": "SO",
+    "uid": 417679293
+  },
+  {
+    "region": "R6",
+    "dealer": "TKM2",
+    "employee": "90014969",
+    "name": "SOEM Chhuy",
+    "position": "SO",
+    "uid": 5175133403
+  },
+  {
+    "region": "R6",
+    "dealer": "TKM2",
+    "employee": "90023893",
+    "name": "MONG Veacha",
+    "position": "SO",
+    "uid": 904690499
+  },
+  {
+    "region": "R6",
+    "dealer": "TKM2",
+    "employee": "90010128",
+    "name": "BOUR Doeun",
+    "position": "SO",
+    "uid": 7942016508
+  },
+  {
+    "region": "R6",
+    "dealer": "TKM2",
+    "employee": "90027755",
+    "name": "SIN Sophea",
+    "position": "SO",
+    "uid": 1046128579
+  },
+  {
+    "region": "R6",
+    "dealer": "TKM2",
+    "employee": "90025514",
+    "name": "Morn Mun",
+    "position": "SO",
+    "uid": 669964400
+  },
+  {
+    "region": "R7",
+    "dealer": "BKE7",
+    "employee": "90025878",
+    "name": "Choum Veha",
+    "position": "SO",
+    "uid": 1910578190
+  },
+  {
+    "region": "R7",
+    "dealer": "BKE7",
+    "employee": "90015173",
+    "name": "VEANG Sochhoeth",
+    "position": "SO",
+    "uid": 486303982
+  },
+  {
+    "region": "R7",
+    "dealer": "KRT1",
+    "employee": "90014310",
+    "name": "AN Tharin",
+    "position": "SO",
+    "uid": 5069928131
+  },
+  {
+    "region": "R7",
+    "dealer": "KRT1",
+    "employee": "90013045",
+    "name": "MEAS Ratha",
+    "position": "SO",
+    "uid": 7680339101
+  },
+  {
+    "region": "R7",
+    "dealer": "KRT1",
+    "employee": "90019214",
+    "name": "PECH Meas",
+    "position": "SO",
+    "uid": 6994548536
+  },
+  {
+    "region": "R7",
+    "dealer": "KRT1",
+    "employee": "90012142",
+    "name": "VAN Panha",
+    "position": "SO",
+    "uid": 1379798425
+  },
+  {
+    "region": "R7",
+    "dealer": "KSA5",
+    "employee": "90007931",
+    "name": "VANN Sophan",
+    "position": "SO",
+    "uid": 446810798
+  },
+  {
+    "region": "R7",
+    "dealer": "MDK2",
+    "employee": "90027596",
+    "name": "Tang Hongkuoy",
+    "position": "SO",
+    "uid": 1294509359
+  },
+  {
+    "region": "R7",
+    "dealer": "MDK2",
+    "employee": "90027974",
+    "name": "TING Donnu",
+    "position": "SO",
+    "uid": 1234984269
+  },
+  {
+    "region": "R7",
+    "dealer": "MDK2",
+    "employee": "90007985",
+    "name": "KEO Khanbounnet",
+    "position": "SO",
+    "uid": 357973371
+  },
+  {
+    "region": "R7",
+    "dealer": "RTK4",
+    "employee": "90007524",
+    "name": "HIN Senhout",
+    "position": "SO",
+    "uid": 395320776
+  },
+  {
+    "region": "R7",
+    "dealer": "RTK4",
+    "employee": "90008077",
+    "name": "PICH Chanroth",
+    "position": "SO",
+    "uid": 465110423
+  },
+  {
+    "region": "R7",
+    "dealer": "RTK4",
+    "employee": "90015569",
+    "name": "POTH Gnorn",
+    "position": "SO",
+    "uid": 5576338912
+  },
+  {
+    "region": "R7",
+    "dealer": "SNL6",
+    "employee": "90022415",
+    "name": "PHON Minea",
+    "position": "SO",
+    "uid": 6231933490
+  },
+  {
+    "region": "R7",
+    "dealer": "STR3",
+    "employee": "90007607",
+    "name": "CHEANG Paulin",
+    "position": "SO",
+    "uid": 470607869
+  },
+  {
+    "region": "R7",
+    "dealer": "STR3",
+    "employee": "90022582",
+    "name": "Toch Vichhaka",
+    "position": "SO",
+    "uid": 5027887475
+  },
+  {
+    "region": "R8",
+    "dealer": "AVG4",
+    "employee": "90008051",
+    "name": "KHAN Lach",
+    "position": "SO",
+    "uid": 669860822
+  },
+  {
+    "region": "R8",
+    "dealer": "AVG4",
+    "employee": "90013243",
+    "name": "NOEURY Leas",
+    "position": "SO",
+    "uid": 964435885
+  },
+  {
+    "region": "R8",
+    "dealer": "CKS1",
+    "employee": "90009080",
+    "name": "KHY Chandea",
+    "position": "SO",
+    "uid": 487569098
+  },
+  {
+    "region": "R8",
+    "dealer": "PVH3",
+    "employee": "90007842",
+    "name": "PEOV Rimonydert",
+    "position": "SO",
+    "uid": 553505474
+  },
+  {
+    "region": "R8",
+    "dealer": "PVH3",
+    "employee": "90008950",
+    "name": "NOURN Thona",
+    "position": "SO",
+    "uid": 435932012
+  },
+  {
+    "region": "R8",
+    "dealer": "PVH3",
+    "employee": "90007940",
+    "name": "BOTHSI Kosal",
+    "position": "SO",
+    "uid": 395712981
+  },
+  {
+    "region": "R8",
+    "dealer": "PVH3",
+    "employee": "90020115",
+    "name": "Vuth Seyhak",
+    "position": "SO",
+    "uid": 8781315503
+  },
+  {
+    "region": "R8",
+    "dealer": "SMR5",
+    "employee": "90019460",
+    "name": "DEAM Songhakborey",
+    "position": "SO",
+    "uid": 419271090
+  },
+  {
+    "region": "R8",
+    "dealer": "SMR5",
+    "employee": "90018210",
+    "name": "NIET Noy",
+    "position": "SO",
+    "uid": 1969556693
+  },
+  {
+    "region": "R8",
+    "dealer": "SMR5",
+    "employee": "90021658",
+    "name": "SOK Veasna",
+    "position": "SO",
+    "uid": 5997943102
+  },
+  {
+    "region": "R1",
+    "dealer": "CA1",
+    "employee": "90010313",
+    "name": "UN Cheat",
+    "position": "SS",
+    "uid": 636032685
+  },
+  {
+    "region": "R1",
+    "dealer": "CA2",
+    "employee": "90015129",
+    "name": "LONG Mengtheang",
+    "position": "SS",
+    "uid": 5126257558
+  },
+  {
+    "region": "R1",
+    "dealer": "CA3",
+    "employee": "90015717",
+    "name": "TUN Lina",
+    "position": "SS",
+    "uid": 5563107012
+  },
+  {
+    "region": "R1",
+    "dealer": "CA4",
+    "employee": "90007934",
+    "name": "Bun Kimsour",
+    "position": "SS",
+    "uid": 438091780
+  },
+  {
+    "region": "R1",
+    "dealer": "CA5",
+    "employee": "90007933",
+    "name": "MOCH Cheaheng",
+    "position": "SS",
+    "uid": 8027289958
+  },
+  {
+    "region": "R1",
+    "dealer": "CA6",
+    "employee": "90008122",
+    "name": "SEAN Rout",
+    "position": "SS",
+    "uid": 533808838
+  },
+  {
+    "region": "R1",
+    "dealer": "CA7",
+    "employee": "90008105",
+    "name": "LANG Darith",
+    "position": "SS",
+    "uid": 430921137
+  },
+  {
+    "region": "R1",
+    "dealer": "CA8",
+    "employee": "90016337",
+    "name": "THIEN Chantola",
+    "position": "SS",
+    "uid": 5587527779
+  },
+  {
+    "region": "R1",
+    "dealer": "CA9",
+    "employee": "90010127",
+    "name": "KHO Kimtheng",
+    "position": "SS",
+    "uid": 951256334
+  },
+  {
+    "region": "R1",
+    "dealer": "PTM6",
+    "employee": "90015592",
+    "name": "SUN Nimol",
+    "position": "SS",
+    "uid": 1114201811
+  },
+  {
+    "region": "R2",
+    "dealer": "BTI6",
+    "employee": "90013593",
+    "name": "LIB Raseth",
+    "position": "SS",
+    "uid": 994337913
+  },
+  {
+    "region": "R2",
+    "dealer": "CPH2",
+    "employee": "90015257",
+    "name": "LY Phallai",
+    "position": "SS",
+    "uid": 8527613097
+  },
+  {
+    "region": "R2",
+    "dealer": "KDL1",
+    "employee": "90010427",
+    "name": "MEAKH Pholla",
+    "position": "SS",
+    "uid": 964397132
+  },
+  {
+    "region": "R2",
+    "dealer": "KHT3",
+    "employee": "90010354",
+    "name": "LY Phearum",
+    "position": "SS",
+    "uid": 535523722
+  },
+  {
+    "region": "R2",
+    "dealer": "KRV5",
+    "employee": "90007709",
+    "name": "NOU Phirum",
+    "position": "SS",
+    "uid": 490555664
+  },
+  {
+    "region": "R2",
+    "dealer": "KSV5",
+    "employee": "90007725",
+    "name": "SOTH Chanthorn",
+    "position": "SS",
+    "uid": 554094882
+  },
+  {
+    "region": "R2",
+    "dealer": "KTB1",
+    "employee": "90007752",
+    "name": "HOENG Tola",
+    "position": "SS",
+    "uid": 330173452
+  },
+  {
+    "region": "R2",
+    "dealer": "PKB4",
+    "employee": "90011138",
+    "name": "YIN Cheatay",
+    "position": "SS",
+    "uid": 908213307
+  },
+  {
+    "region": "R2",
+    "dealer": "PMR5",
+    "employee": "90015103",
+    "name": "MAB Vayuk",
+    "position": "SS",
+    "uid": 711024290
+  },
+  {
+    "region": "R2",
+    "dealer": "SVA7",
+    "employee": "90007724",
+    "name": "CHHEANG Sinat",
+    "position": "SS",
+    "uid": 339590199
+  },
+  {
+    "region": "R2",
+    "dealer": "SVR4",
+    "employee": "90008023",
+    "name": "KIM Sokkhai",
+    "position": "SS",
+    "uid": 396709866
+  },
+  {
+    "region": "R2",
+    "dealer": "TAK2",
+    "employee": "90018731",
+    "name": "KANG David",
+    "position": "SS",
+    "uid": 8044823145
+  },
+  {
+    "region": "R3",
+    "dealer": "CUK7",
+    "employee": "90012098",
+    "name": "PORT Puthearum",
+    "position": "SS",
+    "uid": 920400766
+  },
+  {
+    "region": "R3",
+    "dealer": "KKG3",
+    "employee": "90008091",
+    "name": "HEM Piseth",
+    "position": "SS",
+    "uid": 467520395
+  },
+  {
+    "region": "R3",
+    "dealer": "KPT2",
+    "employee": "90008775",
+    "name": "NAM Kundarat",
+    "position": "SS",
+    "uid": 556065812
+  },
+  {
+    "region": "R3",
+    "dealer": "KSM1",
+    "employee": "90009532",
+    "name": "NORN Sophaneth",
+    "position": "SS",
+    "uid": 762852683
+  },
+  {
+    "region": "R3",
+    "dealer": "KSP3",
+    "employee": "90007742",
+    "name": "MONO Mesa",
+    "position": "SS",
+    "uid": 417757641
+  },
+  {
+    "region": "R3",
+    "dealer": "KTR4",
+    "employee": "90018879",
+    "name": "KHEM Tola",
+    "position": "SS",
+    "uid": 6826630175
+  },
+  {
+    "region": "R3",
+    "dealer": "PNP6",
+    "employee": "90009710",
+    "name": "HEAN Piseth",
+    "position": "SS",
+    "uid": 1073669506
+  },
+  {
+    "region": "R3",
+    "dealer": "TPG2",
+    "employee": "90007911",
+    "name": "AB Tech Earv",
+    "position": "SS",
+    "uid": 465307529
+  },
+  {
+    "region": "R4",
+    "dealer": "BTB1",
+    "employee": "90007647",
+    "name": "CHHAY Peng",
+    "position": "SS",
+    "uid": 433646039
+  },
+  {
+    "region": "R4",
+    "dealer": "BVL6",
+    "employee": "90007904",
+    "name": "SIV Bunsunly",
+    "position": "SS",
+    "uid": 360481997
+  },
+  {
+    "region": "R4",
+    "dealer": "KCG4",
+    "employee": "90007614",
+    "name": "SAO Lida",
+    "position": "SS",
+    "uid": 384215989
+  },
+  {
+    "region": "R4",
+    "dealer": "KTL6",
+    "employee": "90007950",
+    "name": "PHENG Sophea",
+    "position": "SS",
+    "uid": 410896523
+  },
+  {
+    "region": "R4",
+    "dealer": "MRS5",
+    "employee": "90019253",
+    "name": "NOB Phearom",
+    "position": "SS",
+    "uid": 6921136460
+  },
+  {
+    "region": "R4",
+    "dealer": "PLN4",
+    "employee": "90011986",
+    "name": "CHHOM Sarathy",
+    "position": "SS",
+    "uid": 396680247
+  },
+  {
+    "region": "R4",
+    "dealer": "PUS5",
+    "employee": "90010129",
+    "name": "CHOEUNG Vuthy",
+    "position": "SS",
+    "uid": 465390693
+  },
+  {
+    "region": "R4",
+    "dealer": "VVG1",
+    "employee": "90007523",
+    "name": "KHAM Chetra",
+    "position": "SS",
+    "uid": 326483297
+  },
+  {
+    "region": "R5",
+    "dealer": "PPT3",
+    "employee": "90007907",
+    "name": "LAM Pally",
+    "position": "SS",
+    "uid": 383991995
+  },
+  {
+    "region": "R5",
+    "dealer": "BMC2",
+    "employee": "90008883",
+    "name": "BO Kosal",
+    "position": "SS",
+    "uid": 669098455
+  },
+  {
+    "region": "R5",
+    "dealer": "CHK6",
+    "employee": "90008069",
+    "name": "PEN Vicheth",
+    "position": "SS",
+    "uid": 585947380
+  },
+  {
+    "region": "R5",
+    "dealer": "KRG7",
+    "employee": "90008773",
+    "name": "CHETH Visal",
+    "position": "SS",
+    "uid": 356835270
+  },
+  {
+    "region": "R5",
+    "dealer": "KTH2",
+    "employee": "90007417",
+    "name": "HUN Dara",
+    "position": "SS",
+    "uid": 388073075
+  },
+  {
+    "region": "R5",
+    "dealer": "KTM8",
+    "employee": "90011108",
+    "name": "HUT Ratha",
+    "position": "SS",
+    "uid": 704970323
+  },
+  {
+    "region": "R5",
+    "dealer": "PPR8",
+    "employee": "90014532",
+    "name": "CHHIE Soukimsor",
+    "position": "SS",
+    "uid": 5199774388
+  },
+  {
+    "region": "R5",
+    "dealer": "PUK7",
+    "employee": "90015273",
+    "name": "THANN Petou",
+    "position": "SS",
+    "uid": 5363903959
+  },
+  {
+    "region": "R5",
+    "dealer": "SRP1",
+    "employee": "90007726",
+    "name": "SAMRET Rim",
+    "position": "SS",
+    "uid": 449046319
+  },
+  {
+    "region": "R6",
+    "dealer": "BTY8",
+    "employee": "90007928",
+    "name": "HUN Tevin",
+    "position": "SS",
+    "uid": 440875638
+  },
+  {
+    "region": "R6",
+    "dealer": "KCM1",
+    "employee": "90008005",
+    "name": "HENG Bunnat",
+    "position": "SS",
+    "uid": 6527640622
+  },
+  {
+    "region": "R6",
+    "dealer": "MMT3",
+    "employee": "90014227",
+    "name": "TITH Bunnoeun",
+    "position": "SS",
+    "uid": 1035788474
+  },
+  {
+    "region": "R6",
+    "dealer": "STT4",
+    "employee": "90007877",
+    "name": "BOU Thary",
+    "position": "SS",
+    "uid": 393570303
+  },
+  {
+    "region": "R6",
+    "dealer": "TKM2",
+    "employee": "90008116",
+    "name": "PEL Sokkea",
+    "position": "SS",
+    "uid": 501256885
+  },
+  {
+    "region": "R7",
+    "dealer": "BKE7",
+    "employee": "90012456",
+    "name": "PHANPHA Oka",
+    "position": "SS",
+    "uid": 1355613696
+  },
+  {
+    "region": "R7",
+    "dealer": "KRT1",
+    "employee": "90009005",
+    "name": "HONG Veasna",
+    "position": "SS",
+    "uid": 1013449614
+  },
+  {
+    "region": "R7",
+    "dealer": "KSA5",
+    "employee": "90007680",
+    "name": "YEANG Sokunthy",
+    "position": "SS",
+    "uid": 353683614
+  },
+  {
+    "region": "R7",
+    "dealer": "SNL6",
+    "employee": "90007751",
+    "name": "SAN Ros",
+    "position": "SS",
+    "uid": 5109713950
+  },
+  {
+    "region": "R7",
+    "dealer": "STR3",
+    "employee": "90020272",
+    "name": "MAO Dyna",
+    "position": "SS",
+    "uid": 7619651872
+  },
+  {
+    "region": "R8",
+    "dealer": "AVG4",
+    "employee": "90007416",
+    "name": "PEN Kimpou",
+    "position": "SS",
+    "uid": 8361386188
+  },
+  {
+    "region": "R8",
+    "dealer": "CKS1",
+    "employee": "90010223",
+    "name": "CHOUN Pisal",
+    "position": "SS",
+    "uid": 957398954
+  },
+  {
+    "region": "R8",
+    "dealer": "PVH3",
+    "employee": "90007790",
+    "name": "HONG Thourt",
+    "position": "SS",
+    "uid": 8011491385
+  },
+  {
+    "region": "R8",
+    "dealer": "SMR5",
+    "employee": "90015743",
+    "name": "MOEURT Sokong",
+    "position": "SS",
+    "uid": 6026345229
+  }
+]

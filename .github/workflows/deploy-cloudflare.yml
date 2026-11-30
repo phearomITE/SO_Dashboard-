@@ -38,6 +38,9 @@ jobs:
           cp app/static/dashboard.html cloudflare_worker/public/static/
           cp app/static/dashboard-*.css cloudflare_worker/public/static/
           cp app/static/chip_mong_foodbev* cloudflare_worker/public/static/ || true
+          cp app/static/cctv-master.json cloudflare_worker/public/static/ || true
+          cp app/static/cambodia-areas.geojson cloudflare_worker/public/static/ || true
+          cp data/master_so_roster.json cloudflare_worker/public/static/master-so-roster.json || true
           cp cloudflare_worker/public/assets/cmfb-logo.png cloudflare_worker/public/favicon.ico || true
 
       - name: Deploy Cloudflare Worker

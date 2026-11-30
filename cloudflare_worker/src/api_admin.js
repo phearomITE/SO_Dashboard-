@@ -1110,6 +1110,67 @@ export async function handleAdminRoutes(request, env, path) {
 
   // Roster
   if (path === "/api/v1/admin/roster" && method === "GET") return handleGetRoster(env);
+  if (path === "/api/v1/admin/roster/sync-master" && method === "POST") {
+    const body = await request.json().catch(() => ({}));
+    let items = Array.isArray(body?.items) ? body.items : null;
+    if (!items && env.ASSETS) {
+      const assetUrl = new URL("/static/master-so-roster.json", request.url);
+      const res = await env.ASSETS.fetch(new Request(assetUrl));
+      if (res.ok) items = await res.json().catch(() => null);
+    }
+    if (!Array.isArray(items) || !items.length) return errResp("No master roster items found.", 422);
+    const empIds = [];
+    let upserted = 0;
+    const stmts = [];
+    for (const row of items) {
+      const emp = String(row.employee || row.employee_id || "").trim();
+      const name = String(row.name || row.real_name || "").trim();
+      if (!emp && !name) continue;
+      const key = emp || `NOEMP-${name.toUpperCase().replace(/\s+/g, "_")}`;
+      const reg = String(row.region || "").trim().toUpperCase();
+      const dlr = String(row.dealer || "").trim().toUpperCase();
+      const pos = String(row.position || "SO").trim().toUpperCase();
+      const uid = row.uid ? Number(row.uid) : null;
+      empIds.push(key);
+      stmts.push(
+        db
+          .prepare(
+            `INSERT INTO so_roster_v1 (employee, uid, name, username, region, dealer, position, active, source)
+             VALUES (?, ?, ?, '', ?, ?, ?, 1, 'excel')
+             ON CONFLICT(employee) DO UPDATE SET
+               uid = COALESCE(excluded.uid, so_roster_v1.uid),
+               name = excluded.name,
+               region = excluded.region,
+               dealer = excluded.dealer,
+               position = excluded.position,
+               active = 1,
+               source = 'excel'`
+          )
+          .bind(key, uid, name, reg, dlr, POSITIONS.has(pos) ? pos : "SO")
+      );
+      upserted += 1;
+    }
+    // Execute in batches of 50 to respect D1 batch limits
+    for (let i = 0; i < stmts.length; i += 50) {
+      await db.batch(stmts.slice(i, i + 50));
+    }
+    // Deactivate stale rows not in the updated master list
+    const existingRes = await db.prepare("SELECT employee FROM so_roster_v1 WHERE active = 1").all();
+    const keepSet = new Set(empIds);
+    const deactivateStmts = [];
+    for (const r of existingRes.results || []) {
+      const e = String(r.employee || "");
+      if (e && !keepSet.has(e)) {
+        deactivateStmts.push(db.prepare("UPDATE so_roster_v1 SET active = 0 WHERE employee = ?").bind(e));
+      }
+    }
+    for (let i = 0; i < deactivateStmts.length; i += 50) {
+      await db.batch(deactivateStmts.slice(i, i + 50));
+    }
+    await putState(db, "roster_master_employee_ids", { employee_ids: empIds, updated_at: formatIctIso() });
+    await writeAudit(db, actor, "sync_master", "roster", "master_so_roster", null, { upserted, deactivated: deactivateStmts.length });
+    return jsonResp({ ok: true, upserted, deactivated: deactivateStmts.length });
+  }
   if (path === "/api/v1/admin/roster" && method === "POST") {
     const body = await request.json().catch(() => null);
     if (!body?.employee_id || !body?.real_name) return errResp("employee_id and real_name required", 422);
@@ -1472,6 +1533,53 @@ export async function handleAdminRoutes(request, env, path) {
   }
   if (path === "/api/v1/admin/history-recovery/status") {
     return jsonResp({ configured: false, auto_enabled: false, status: "Cloudflare Edge webhook active (zero missed messages)", last_run: null });
+  }
+
+  // CCTV Master Map Data (0 D1 reads/writes — stored in KV + static asset fallback)
+  if (path === "/api/v1/admin/cctv/data" && method === "GET") {
+    if (env.SO_CACHE) {
+      const cached = await env.SO_CACHE.get("cctv_master_override_v1");
+      if (cached) {
+        return new Response(cached, {
+          status: 200,
+          headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "public, max-age=60" },
+        });
+      }
+    }
+    if (env.ASSETS) {
+      const assetUrl = new URL("/static/cctv-master.json", request.url);
+      const res = await env.ASSETS.fetch(new Request(assetUrl));
+      if (res.ok) {
+        return new Response(res.body, {
+          status: 200,
+          headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "public, max-age=300" },
+        });
+      }
+    }
+    return jsonResp({ updated_at: null, source: "none", total: 0, items: [] });
+  }
+  if (path === "/api/v1/admin/cctv/upload" && method === "POST") {
+    const body = await request.json().catch(() => null);
+    if (!body || !Array.isArray(body.items) || !body.items.length) {
+      return errResp("Invalid CCTV dataset payload (items array required).", 422);
+    }
+    const payload = {
+      updated_at: formatIctIso(),
+      source: String(body.source || "Uploaded CCTV Master"),
+      total: body.items.length,
+      items: body.items,
+    };
+    const serialized = JSON.stringify(payload);
+    if (env.SO_CACHE) {
+      await env.SO_CACHE.put("cctv_master_override_v1", serialized);
+    }
+    return jsonResp({ ok: true, total: payload.total, updated_at: payload.updated_at, source: payload.source });
+  }
+  if (path === "/api/v1/admin/cctv/reset" && method === "POST") {
+    if (env.SO_CACHE) {
+      await env.SO_CACHE.delete("cctv_master_override_v1");
+    }
+    return jsonResp({ ok: true, reset: true });
   }
 
   // Audit Log
