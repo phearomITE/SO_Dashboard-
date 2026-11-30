@@ -68,13 +68,31 @@ export async function handleDashboardSnapshot(request, env) {
   const selected = winEnd;
 
   const cacheKey = `${winStart}:${winEnd}:${todayIso}`;
-  const cacheTtlMs = isReadSaverActive() ? 300_000 : winEnd >= todayIso ? 30_000 : 120_000;
+  const cacheTtlSec = isReadSaverActive() ? 300 : winEnd >= todayIso ? 90 : 600;
+  const cacheTtlMs = cacheTtlSec * 1000;
   const cached = SNAPSHOT_CACHE.get(cacheKey);
   if (cached && Date.now() - cached.ts < cacheTtlMs) {
     return new Response(cached.body, {
       status: 200,
-      headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Snapshot-Cache": "HIT" },
+      headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Snapshot-Cache": "HIT-MEM" },
     });
+  }
+
+  // L2: Cloudflare Edge Cache (shared across ALL Worker isolates, ignores &_=<ts> bust param)
+  const edgeCacheKey = new Request(`${url.origin}${url.pathname}?start=${encodeURIComponent(winStart)}&end=${encodeURIComponent(winEnd)}&d=${encodeURIComponent(todayIso)}`, { method: "GET" });
+  try {
+    const edgeHit = await caches.default.match(edgeCacheKey);
+    if (edgeHit) {
+      const hitBody = await edgeHit.text();
+      if (SNAPSHOT_CACHE.size >= 8) SNAPSHOT_CACHE.clear();
+      SNAPSHOT_CACHE.set(cacheKey, { ts: Date.now(), body: hitBody });
+      return new Response(hitBody, {
+        status: 200,
+        headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Snapshot-Cache": "HIT-EDGE" },
+      });
+    }
+  } catch {
+    // Non-fatal if Cache API unavailable
   }
 
   const startTs = `${winStart} 00:00:00`;
@@ -421,6 +439,17 @@ export async function handleDashboardSnapshot(request, env) {
   const bodyStr = JSON.stringify(payload);
   if (SNAPSHOT_CACHE.size >= 8) SNAPSHOT_CACHE.clear();
   SNAPSHOT_CACHE.set(cacheKey, { ts: Date.now(), body: bodyStr });
+  try {
+    await caches.default.put(
+      edgeCacheKey,
+      new Response(bodyStr, {
+        status: 200,
+        headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": `public, max-age=${cacheTtlSec}` },
+      })
+    );
+  } catch {
+    // Non-fatal
+  }
   return new Response(bodyStr, {
     status: 200,
     headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Snapshot-Cache": "MISS" },

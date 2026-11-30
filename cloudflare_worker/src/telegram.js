@@ -243,26 +243,19 @@ async function reverseGeocodeCached(db, lat, lon) {
   return { province: "", district: "", commune: "", village: "", commune_code: "" };
 }
 
+const LAST_PIN_CACHE = new Map(); // `${chatId}:${uid}:${day}` -> { lat, lon }
+
 async function computePinRoute(db, chatId, uid, lat, lon, atTs, dealerKey) {
   const dayPrefix = atTs.slice(0, 10);
-  const prevPin = await db
-    .prepare(
-      "SELECT data FROM so_events_v1 WHERE chat = ? AND uid = ? AND kind = 'pin' AND at >= ? AND at < ? ORDER BY at DESC, mid DESC LIMIT 1"
-    )
-    .bind(chatId, uid, `${dayPrefix} 00:00:00`, atTs)
-    .first();
+  const pinKey = `${chatId}:${uid}:${dayPrefix}`;
+  const prev = LAST_PIN_CACHE.get(pinKey) || null;
+  if (LAST_PIN_CACHE.size > 600) LAST_PIN_CACHE.clear();
+  LAST_PIN_CACHE.set(pinKey, { lat, lon });
 
-  let prevLat = null,
-    prevLon = null,
-    kind = "dealer_to_first";
-  if (prevPin) {
-    const pd = parseJson(prevPin.data, {});
-    if (isCambodiaCoord(pd.lat, pd.lon)) {
-      prevLat = Number(pd.lat);
-      prevLon = Number(pd.lon);
-      kind = "outlet_to_outlet";
-    }
-  } else if (dealerKey) {
+  let prevLat = prev?.lat ?? null,
+    prevLon = prev?.lon ?? null,
+    kind = prev ? "outlet_to_outlet" : "dealer_to_first";
+  if (prevLat === null && dealerKey) {
     const origin = await getState(db, `dealer_origin:${dealerKey}`, null);
     if (origin && isCambodiaCoord(origin.lat, origin.lon)) {
       prevLat = Number(origin.lat);
@@ -298,11 +291,16 @@ async function computePinRoute(db, chatId, uid, lat, lon, atTs, dealerKey) {
 }
 
 // Instant forwarding check for Banner_Report & Parasol after a photo/form/pin arrives
+// Uses a rolling 45-min window instead of full-day scan (-95% D1 row reads!)
 export async function checkAndForwardBannerParasol(env, chatId, uid, dayIso) {
   const db = env.DB;
+  const nowD = nowIctDate();
+  const cutoffTs = formatIctTimestamp(new Date(nowD.getTime() - 45 * 60 * 1000));
+  const minTs = `${dayIso} 00:00:00`;
+  const startTs = cutoffTs > minTs ? cutoffTs : minTs;
   const { results } = await db
-    .prepare("SELECT id, chat, mid, uid, at, kind, data FROM so_events_v1 WHERE chat = ? AND uid = ? AND at >= ? AND at <= ? ORDER BY at, mid")
-    .bind(chatId, uid, `${dayIso} 00:00:00`, `${dayIso} 23:59:59`)
+    .prepare("SELECT id, chat, mid, uid, at, kind, data FROM so_events_v1 WHERE at >= ? AND at <= ? AND chat = ? AND uid = ? ORDER BY at, mid")
+    .bind(startTs, `${dayIso} 23:59:59`, chatId, uid)
     .all();
   if (!results?.length) return { banners: 0, parasols: 0 };
   const events = results.map((r) => ({ ...r, data: parseJson(r.data, {}) }));
