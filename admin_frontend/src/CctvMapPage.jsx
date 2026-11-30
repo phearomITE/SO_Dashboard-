@@ -186,13 +186,16 @@ export default function CctvMapPage() {
   const [uploading, setUploading] = useState(false);
   const [notice, setNotice] = useState(null);
 
-  // 6 Required Filters
+  // 9 Filters (Date, Status, BU, Sub-Location, Asset Code, Inspected by + Province, District, Commune)
   const [dateFilter, setDateFilter] = useState("ALL");
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [buFilter, setBuFilter] = useState("ALL");
   const [subLocationFilter, setSubLocationFilter] = useState("ALL");
   const [assetCodeFilter, setAssetCodeFilter] = useState("");
   const [inspectedByFilter, setInspectedByFilter] = useState("ALL");
+  const [provinceFilter, setProvinceFilter] = useState("ALL");
+  const [districtFilter, setDistrictFilter] = useState("ALL");
+  const [communeFilter, setCommuneFilter] = useState("ALL");
 
   // Map & Table UI state
   const [basemap, setBasemap] = useState("satellite");
@@ -237,13 +240,16 @@ export default function CctvMapPage() {
     };
   }, []);
 
-  // Derived filter options
+  // Derived filter options (including cascading Province -> District -> Commune)
   const filterOptions = useMemo(() => {
     const dates = new Set();
     const statuses = new Set();
     const bus = new Set();
     const subLocs = new Map();
     const inspectors = new Set();
+    const provinces = new Set();
+    const districts = new Set();
+    const communes = new Set();
 
     for (const it of items) {
       if (it._date_norm) dates.add(it._date_norm);
@@ -253,6 +259,17 @@ export default function CctvMapPage() {
       if (it.sub_location && (buFilter === "ALL" || it.bu === buFilter)) {
         subLocs.set(it.sub_location, (subLocs.get(it.sub_location) || 0) + 1);
       }
+      if (it.province) provinces.add(it.province);
+      if (it.district && (provinceFilter === "ALL" || it.province === provinceFilter)) {
+        districts.add(it.district);
+      }
+      if (
+        it.commune &&
+        (provinceFilter === "ALL" || it.province === provinceFilter) &&
+        (districtFilter === "ALL" || it.district === districtFilter)
+      ) {
+        communes.add(it.commune);
+      }
     }
     return {
       dates: [...dates].sort((a, b) => b.localeCompare(a)),
@@ -260,16 +277,31 @@ export default function CctvMapPage() {
       bus: [...bus].sort(),
       subLocations: [...subLocs.entries()].sort((a, b) => a[0].localeCompare(b[0])),
       inspectors: [...inspectors].sort(),
+      provinces: [...provinces].sort(),
+      districts: [...districts].sort(),
+      communes: [...communes].sort(),
     };
-  }, [items, buFilter]);
+  }, [items, buFilter, provinceFilter, districtFilter]);
 
-  // Reset Sub-Location if selected BU changes and current Sub-Location isn't in that BU
+  // Reset cascading dropdowns if parent selection changes
   useEffect(() => {
     if (subLocationFilter !== "ALL") {
       const exists = filterOptions.subLocations.some(([s]) => s === subLocationFilter);
       if (!exists) setSubLocationFilter("ALL");
     }
   }, [buFilter, filterOptions.subLocations, subLocationFilter]);
+
+  useEffect(() => {
+    if (districtFilter !== "ALL" && !filterOptions.districts.includes(districtFilter)) {
+      setDistrictFilter("ALL");
+    }
+  }, [provinceFilter, filterOptions.districts, districtFilter]);
+
+  useEffect(() => {
+    if (communeFilter !== "ALL" && !filterOptions.communes.includes(communeFilter)) {
+      setCommuneFilter("ALL");
+    }
+  }, [provinceFilter, districtFilter, filterOptions.communes, communeFilter]);
 
   // Filtered CCTV items
   const filtered = useMemo(() => {
@@ -280,19 +312,22 @@ export default function CctvMapPage() {
       if (buFilter !== "ALL" && it.bu !== buFilter) return false;
       if (subLocationFilter !== "ALL" && it.sub_location !== subLocationFilter) return false;
       if (inspectedByFilter !== "ALL" && it.inspected_by !== inspectedByFilter) return false;
+      if (provinceFilter !== "ALL" && it.province !== provinceFilter) return false;
+      if (districtFilter !== "ALL" && it.district !== districtFilter) return false;
+      if (communeFilter !== "ALL" && it.commune !== communeFilter) return false;
       if (q) {
-        const hay = `${it.asset_code} ${it.physical_location} ${it.sub_location} ${it.location} ${it.brand} ${it.remarks}`.toLowerCase();
+        const hay = `${it.asset_code} ${it.physical_location} ${it.sub_location} ${it.location} ${it.brand} ${it.remarks} ${it.province || ""} ${it.district || ""} ${it.commune || ""}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [items, dateFilter, statusFilter, buFilter, subLocationFilter, inspectedByFilter, assetCodeFilter]);
+  }, [items, dateFilter, statusFilter, buFilter, subLocationFilter, inspectedByFilter, provinceFilter, districtFilter, communeFilter, assetCodeFilter]);
 
   // Reset pagination when filters change
   useEffect(() => {
     setPageIdx(1);
     setSelectedSiteKey(null);
-  }, [dateFilter, statusFilter, buFilter, subLocationFilter, inspectedByFilter, assetCodeFilter]);
+  }, [dateFilter, statusFilter, buFilter, subLocationFilter, inspectedByFilter, provinceFilter, districtFilter, communeFilter, assetCodeFilter]);
 
   // KPI summary
   const kpis = useMemo(() => {
@@ -327,6 +362,9 @@ export default function CctvMapPage() {
           location: it.location,
           sub_location: it.sub_location,
           location_class: it.location_class,
+          province: it.province || "",
+          district: it.district || "",
+          commune: it.commune || "",
           total: 0,
           working: 0,
           notWorking: 0,
@@ -418,13 +456,16 @@ export default function CctvMapPage() {
       const inspectorStr = [...site.inspectors].join(", ") || "—";
       const gmapsUrl = `https://www.google.com/maps?q=${site.lat},${site.lon}`;
       const popupHtml = `
-        <div style="font-family:'DM Sans',sans-serif;min-width:230px;line-height:1.45;">
+        <div style="font-family:'DM Sans',sans-serif;min-width:240px;line-height:1.45;">
           <div style="font-weight:800;font-size:14px;color:#0f2b46;border-bottom:1px solid #e2e8f0;padding-bottom:6px;margin-bottom:6px;">
             ${escapeHtml(site.sub_location || site.location || "CCTV Site")}
           </div>
           <div style="display:grid;grid-template-columns:92px 1fr;gap:4px;font-size:12px;">
             <span style="color:#64748b;">BU:</span><b>${escapeHtml(site.bu)}</b>
             <span style="color:#64748b;">Location:</span><span>${escapeHtml(site.location || "—")}</span>
+            <span style="color:#64748b;">Province:</span><b>${escapeHtml(site.province || "—")}</b>
+            <span style="color:#64748b;">District:</span><span>${escapeHtml(site.district || "—")}</span>
+            <span style="color:#64748b;">Commune:</span><span>${escapeHtml(site.commune || "—")}</span>
             <span style="color:#64748b;">Cameras:</span><span><b style="color:#15803d;">${site.working} Working</b> · <b style="color:#dc2626;">${site.notWorking} Not Working</b> (${site.total})</span>
             <span style="color:#64748b;">Inspected by:</span><span>${escapeHtml(inspectorStr)}</span>
             <span style="color:#64748b;">Latest Date:</span><span>${escapeHtml(latestDate)}</span>
@@ -477,6 +518,9 @@ export default function CctvMapPage() {
     setSubLocationFilter("ALL");
     setAssetCodeFilter("");
     setInspectedByFilter("ALL");
+    setProvinceFilter("ALL");
+    setDistrictFilter("ALL");
+    setCommuneFilter("ALL");
     setSelectedSiteKey(null);
   }
 
@@ -546,6 +590,9 @@ export default function CctvMapPage() {
       "Inspection Date",
       "Inspected by",
       "Status",
+      "Province",
+      "District",
+      "Commune",
       "Map",
       "Remarks",
     ];
@@ -569,6 +616,9 @@ export default function CctvMapPage() {
           it.inspection_date,
           it.inspected_by,
           it.status,
+          it.province || "",
+          it.district || "",
+          it.commune || "",
           it.map_raw || (it.lat != null ? `${it.lat}, ${it.lon}` : ""),
           it.remarks,
         ]
@@ -611,14 +661,14 @@ export default function CctvMapPage() {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-      {/* Compact Single-Row Filter Bar (matching Live Map Check In) */}
+      {/* Compact Single-Row Filter Bar (Date, Status, BU, Sub-Location, Asset Code, Inspected by, Province, District, Commune) */}
       <div
         style={{
           ...cardStyle,
-          padding: "8px 10px",
+          padding: "7px 9px",
           display: "grid",
-          gridTemplateColumns: "repeat(6, minmax(115px, 1fr)) auto",
-          gap: 8,
+          gridTemplateColumns: "repeat(9, minmax(88px, 1fr)) auto",
+          gap: 6,
           alignItems: "end",
         }}
       >
@@ -665,7 +715,7 @@ export default function CctvMapPage() {
             value={subLocationFilter}
             onChange={(e) => setSubLocationFilter(e.target.value)}
           >
-            <option value="ALL">All Sub-Locations ({filterOptions.subLocations.length})</option>
+            <option value="ALL">All Sub-Loc ({filterOptions.subLocations.length})</option>
             {filterOptions.subLocations.map(([loc, cnt]) => (
               <option key={loc} value={loc}>
                 {loc} ({cnt})
@@ -678,16 +728,16 @@ export default function CctvMapPage() {
           <label style={labelStyle}>Asset Code</label>
           <div style={{ position: "relative" }}>
             <MagnifyingGlass
-              size={13}
+              size={12}
               color="#64748b"
-              style={{ position: "absolute", left: 8, top: "50%", transform: "translateY(-50%)" }}
+              style={{ position: "absolute", left: 7, top: "50%", transform: "translateY(-50%)" }}
             />
             <input
               type="text"
-              placeholder="Asset Code / Location..."
+              placeholder="Asset Code..."
               value={assetCodeFilter}
               onChange={(e) => setAssetCodeFilter(e.target.value)}
-              style={{ ...inputStyle, paddingLeft: 25 }}
+              style={{ ...inputStyle, paddingLeft: 23 }}
             />
           </div>
         </div>
@@ -699,10 +749,58 @@ export default function CctvMapPage() {
             value={inspectedByFilter}
             onChange={(e) => setInspectedByFilter(e.target.value)}
           >
-            <option value="ALL">All Inspectors ({filterOptions.inspectors.length})</option>
+            <option value="ALL">All Insp ({filterOptions.inspectors.length})</option>
             {filterOptions.inspectors.map((ins) => (
               <option key={ins} value={ins}>
                 {ins}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label style={labelStyle}>Province</label>
+          <select
+            style={inputStyle}
+            value={provinceFilter}
+            onChange={(e) => setProvinceFilter(e.target.value)}
+          >
+            <option value="ALL">All Prov ({filterOptions.provinces.length})</option>
+            {filterOptions.provinces.map((p) => (
+              <option key={p} value={p}>
+                {p}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label style={labelStyle}>District</label>
+          <select
+            style={inputStyle}
+            value={districtFilter}
+            onChange={(e) => setDistrictFilter(e.target.value)}
+          >
+            <option value="ALL">All Dist ({filterOptions.districts.length})</option>
+            {filterOptions.districts.map((d) => (
+              <option key={d} value={d}>
+                {d}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label style={labelStyle}>Commune</label>
+          <select
+            style={inputStyle}
+            value={communeFilter}
+            onChange={(e) => setCommuneFilter(e.target.value)}
+          >
+            <option value="ALL">All Comm ({filterOptions.communes.length})</option>
+            {filterOptions.communes.map((c) => (
+              <option key={c} value={c}>
+                {c}
               </option>
             ))}
           </select>
@@ -871,11 +969,11 @@ export default function CctvMapPage() {
         })}
       </div>
 
-      {/* Side-by-Side Workspace: Map (Left) + Inventory Table (Right), matching Live Map Check In */}
+      {/* Side-by-Side Workspace: Wide Map (Left) + Slim Inventory Panel (Right) */}
       <div
         style={{
           display: "grid",
-          gridTemplateColumns: "minmax(0, 1.45fr) minmax(380px, 1fr)",
+          gridTemplateColumns: "minmax(0, 1fr) 315px",
           gap: 10,
           height: "calc(100vh - 196px)",
           minHeight: 480,
@@ -1069,27 +1167,25 @@ export default function CctvMapPage() {
           </div>
 
           <div style={{ flex: 1, overflow: "auto", minHeight: 0 }}>
-            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 11.5 }}>
+            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 11 }}>
               <thead style={{ position: "sticky", top: 0, zIndex: 2 }}>
                 <tr style={{ background: "#f8fafc", textAlign: "left", color: "#475569" }}>
-                  <th style={{ padding: "6px 8px", borderBottom: "1px solid #e4ebf4" }}>Asset Code</th>
-                  <th style={{ padding: "6px 6px", borderBottom: "1px solid #e4ebf4" }}>BU / Sub-Location</th>
-                  <th style={{ padding: "6px 6px", borderBottom: "1px solid #e4ebf4" }}>Date / Inspector</th>
-                  <th style={{ padding: "6px 6px", borderBottom: "1px solid #e4ebf4" }}>Status</th>
-                  <th style={{ padding: "6px 6px", borderBottom: "1px solid #e4ebf4" }}>Map</th>
+                  <th style={{ padding: "5px 7px", borderBottom: "1px solid #e4ebf4" }}>Asset / Location</th>
+                  <th style={{ padding: "5px 5px", borderBottom: "1px solid #e4ebf4" }}>Status</th>
+                  <th style={{ padding: "5px 5px", borderBottom: "1px solid #e4ebf4", textAlign: "right" }}>Map</th>
                 </tr>
               </thead>
               <tbody>
                 {loading ? (
                   <tr>
-                    <td colSpan={5} style={{ padding: 20, textAlign: "center", color: "#64748b" }}>
+                    <td colSpan={3} style={{ padding: 20, textAlign: "center", color: "#64748b" }}>
                       Loading CCTV Master Data...
                     </td>
                   </tr>
                 ) : pagedItems.length === 0 ? (
                   <tr>
-                    <td colSpan={5} style={{ padding: 20, textAlign: "center", color: "#64748b" }}>
-                      No CCTV cameras match the selected filters.
+                    <td colSpan={3} style={{ padding: 20, textAlign: "center", color: "#64748b" }}>
+                      No CCTV cameras match filters.
                     </td>
                   </tr>
                 ) : (
@@ -1097,33 +1193,24 @@ export default function CctvMapPage() {
                     const isWorking = cam._status_norm.toLowerCase() === "working";
                     return (
                       <tr key={`${cam.sno}-${cam.asset_code}-${idx}`} style={{ borderBottom: "1px solid #eef2f7" }}>
-                        <td style={{ padding: "6px 8px", verticalAlign: "top" }}>
-                          <div style={{ fontWeight: 700, color: "#0f2b46", whiteSpace: "nowrap" }}>
-                            {cam.asset_code || "—"}
+                        <td style={{ padding: "5px 7px", verticalAlign: "top", maxWidth: 175 }}>
+                          <div style={{ fontWeight: 700, color: "#0f2b46", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                            {cam.asset_code || "—"} <span style={{ color: "#156454", fontWeight: 700 }}>· {cam.bu}</span>
                           </div>
-                          <div style={{ fontSize: 10.5, color: "#64748b" }}>
-                            {cam.brand || "—"} {cam.camera_type ? `· ${cam.camera_type}` : ""}
+                          <div style={{ fontSize: 10, color: "#475569", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={`${cam.sub_location} · ${cam.physical_location}`}>
+                            {cam.sub_location || "—"} · {cam.physical_location || ""}
                           </div>
-                        </td>
-                        <td style={{ padding: "6px 6px", verticalAlign: "top" }}>
-                          <div style={{ fontWeight: 700, color: "#156454" }}>
-                            {cam.bu || "—"} · <span style={{ color: "#0f2b46", fontWeight: 600 }}>{cam.sub_location || "—"}</span>
-                          </div>
-                          <div style={{ fontSize: 10.5, color: "#64748b" }}>
-                            {cam.physical_location || cam.location || "—"}
+                          <div style={{ fontSize: 9.5, color: "#64748b", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                            {[cam.province, cam.district, cam.commune].filter(Boolean).join(" / ") || cam.inspected_by || "—"}
                           </div>
                         </td>
-                        <td style={{ padding: "6px 6px", verticalAlign: "top", whiteSpace: "nowrap" }}>
-                          <div style={{ color: "#0f2b46" }}>{cam._date_norm || "—"}</div>
-                          <div style={{ fontSize: 10.5, color: "#64748b" }}>{cam.inspected_by || "—"}</div>
-                        </td>
-                        <td style={{ padding: "6px 6px", verticalAlign: "top", whiteSpace: "nowrap" }}>
+                        <td style={{ padding: "5px 5px", verticalAlign: "top", whiteSpace: "nowrap" }}>
                           <span
                             style={{
                               display: "inline-block",
-                              padding: "1px 7px",
+                              padding: "1px 6px",
                               borderRadius: 999,
-                              fontSize: 10.5,
+                              fontSize: 10,
                               fontWeight: 700,
                               background: isWorking ? "#ecfdf5" : "#fef2f2",
                               color: isWorking ? "#15803d" : "#dc2626",
@@ -1131,13 +1218,9 @@ export default function CctvMapPage() {
                           >
                             {cam._status_norm}
                           </span>
-                          {cam.remarks ? (
-                            <div style={{ fontSize: 10, color: "#64748b", maxWidth: 110, overflow: "hidden", textOverflow: "ellipsis" }} title={cam.remarks}>
-                              {cam.remarks}
-                            </div>
-                          ) : null}
+                          <div style={{ fontSize: 9.5, color: "#64748b", marginTop: 2 }}>{cam._date_norm || "—"}</div>
                         </td>
-                        <td style={{ padding: "6px 6px", verticalAlign: "top", whiteSpace: "nowrap" }}>
+                        <td style={{ padding: "5px 6px", verticalAlign: "top", whiteSpace: "nowrap", textAlign: "right" }}>
                           {cam.lat != null && cam.lon != null ? (
                             <button
                               type="button"
@@ -1145,18 +1228,18 @@ export default function CctvMapPage() {
                               style={{
                                 display: "inline-flex",
                                 alignItems: "center",
-                                gap: 3,
-                                padding: "3px 7px",
+                                gap: 2,
+                                padding: "2px 6px",
                                 borderRadius: 6,
                                 border: "1px solid #cbd5e1",
                                 background: "#fff",
                                 color: "#156454",
                                 fontWeight: 700,
-                                fontSize: 10.5,
+                                fontSize: 10,
                                 cursor: "pointer",
                               }}
                             >
-                              <Crosshair size={11} />
+                              <Crosshair size={10} />
                               Pin
                             </button>
                           ) : (
