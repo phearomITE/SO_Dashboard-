@@ -353,8 +353,9 @@ export default function CctvMapPage() {
     const m = L.map(mapContainerRef.current, {
       center: [11.5564, 104.9282],
       zoom: 11,
-      zoomControl: true,
+      zoomControl: false,
     });
+    L.control.zoom({ position: "topright" }).addTo(m);
     const sat = L.tileLayer(
       "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
       { maxZoom: 19, attribution: "Esri World Imagery" }
@@ -586,171 +587,43 @@ export default function CctvMapPage() {
   const cardStyle = {
     background: "#fff",
     border: "1px solid #e4ebf4",
-    borderRadius: 14,
-    boxShadow: "0 4px 16px rgba(22,48,82,.05)",
+    borderRadius: 11,
+    boxShadow: "0 2px 8px rgba(22,48,82,.04)",
   };
   const inputStyle = {
     width: "100%",
-    height: 38,
+    height: 30,
     border: "1px solid #d5e0ec",
-    borderRadius: 9,
-    padding: "0 10px",
-    fontSize: 13,
+    borderRadius: 7,
+    padding: "0 8px",
+    fontSize: 12,
     background: "#fff",
     color: "#0f2b46",
   };
   const labelStyle = {
     display: "block",
-    fontSize: 11,
+    fontSize: 10,
     fontWeight: 700,
-    color: "#5b7088",
-    marginBottom: 4,
-    textTransform: "uppercase",
-    letterSpacing: "0.03em",
+    color: "#64748b",
+    marginBottom: 3,
+    letterSpacing: "0.01em",
   };
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-      {/* Top Toolbar */}
+    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+      {/* Compact Single-Row Filter Bar (matching Live Map Check In) */}
       <div
         style={{
           ...cardStyle,
-          padding: "14px 16px",
-          display: "flex",
-          flexWrap: "wrap",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 12,
-        }}
-      >
-        <div>
-          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <VideoCamera size={22} weight="duotone" color="#156454" />
-            <h2 style={{ margin: 0, fontSize: 18, fontWeight: 800, color: "#0f2b46" }}>
-              CCTV Master Location Map
-            </h2>
-            <span
-              style={{
-                fontSize: 11,
-                fontWeight: 700,
-                padding: "3px 9px",
-                borderRadius: 999,
-                background: "#e7f5f0",
-                color: "#156454",
-              }}
-            >
-              {items.length.toLocaleString()} Cameras · 0 D1 Quota
-            </span>
-          </div>
-          <div style={{ fontSize: 12, color: "#64748b", marginTop: 3 }}>
-            Source: <b>{meta.source}</b>
-            {meta.updated_at ? ` · Updated ${String(meta.updated_at).slice(0, 16).replace("T", " ")}` : ""}
-          </div>
-        </div>
-
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".xlsx,.xls,.csv"
-            style={{ display: "none" }}
-            onChange={handleFileUpload}
-          />
-          <button
-            type="button"
-            disabled={uploading}
-            onClick={() => fileInputRef.current?.click()}
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 6,
-              height: 36,
-              padding: "0 13px",
-              borderRadius: 9,
-              border: "none",
-              background: "#156454",
-              color: "#fff",
-              fontWeight: 700,
-              fontSize: 12.5,
-              cursor: uploading ? "wait" : "pointer",
-            }}
-          >
-            <UploadSimple size={16} weight="bold" />
-            {uploading ? "Uploading..." : "Upload CCTV Excel / CSV"}
-          </button>
-          <button
-            type="button"
-            onClick={exportFilteredCsv}
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 6,
-              height: 36,
-              padding: "0 12px",
-              borderRadius: 9,
-              border: "1px solid #d5e0ec",
-              background: "#fff",
-              color: "#0f2b46",
-              fontWeight: 700,
-              fontSize: 12.5,
-              cursor: "pointer",
-            }}
-          >
-            <DownloadSimple size={16} />
-            Export CSV ({tableItems.length})
-          </button>
-          <button
-            type="button"
-            onClick={clearFilters}
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 5,
-              height: 36,
-              padding: "0 11px",
-              borderRadius: 9,
-              border: "1px solid #d5e0ec",
-              background: "#f8fafc",
-              color: "#475569",
-              fontWeight: 600,
-              fontSize: 12.5,
-              cursor: "pointer",
-            }}
-          >
-            <ArrowCounterClockwise size={15} />
-            Reset
-          </button>
-        </div>
-      </div>
-
-      {notice && (
-        <div
-          style={{
-            padding: "10px 14px",
-            borderRadius: 10,
-            fontSize: 13,
-            fontWeight: 600,
-            background: notice.type === "error" ? "#fef2f2" : "#ecfdf5",
-            color: notice.type === "error" ? "#b91c1c" : "#065f46",
-            border: `1px solid ${notice.type === "error" ? "#fecaca" : "#a7f3d0"}`,
-          }}
-        >
-          {notice.text}
-        </div>
-      )}
-
-      {/* 6 Required Filters */}
-      <div
-        style={{
-          ...cardStyle,
-          padding: "14px 16px",
+          padding: "8px 10px",
           display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(175px, 1fr))",
-          gap: 12,
+          gridTemplateColumns: "repeat(6, minmax(115px, 1fr)) auto",
+          gap: 8,
+          alignItems: "end",
         }}
       >
         <div>
-          <label style={labelStyle}>Date (Inspection)</label>
+          <label style={labelStyle}>Date</label>
           <select style={inputStyle} value={dateFilter} onChange={(e) => setDateFilter(e.target.value)}>
             <option value="ALL">All Dates ({filterOptions.dates.length})</option>
             {filterOptions.dates.map((d) => (
@@ -805,16 +678,16 @@ export default function CctvMapPage() {
           <label style={labelStyle}>Asset Code</label>
           <div style={{ position: "relative" }}>
             <MagnifyingGlass
-              size={15}
+              size={13}
               color="#64748b"
-              style={{ position: "absolute", left: 10, top: "50%", transform: "translateY(-50%)" }}
+              style={{ position: "absolute", left: 8, top: "50%", transform: "translateY(-50%)" }}
             />
             <input
               type="text"
-              placeholder="Search Asset Code / Location..."
+              placeholder="Asset Code / Location..."
               value={assetCodeFilter}
               onChange={(e) => setAssetCodeFilter(e.target.value)}
-              style={{ ...inputStyle, paddingLeft: 30 }}
+              style={{ ...inputStyle, paddingLeft: 25 }}
             />
           </div>
         </div>
@@ -834,30 +707,138 @@ export default function CctvMapPage() {
             ))}
           </select>
         </div>
+
+        <div style={{ display: "flex", gap: 5, alignItems: "center" }}>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".xlsx,.xls,.csv"
+            style={{ display: "none" }}
+            onChange={handleFileUpload}
+          />
+          <button
+            type="button"
+            disabled={uploading}
+            onClick={() => fileInputRef.current?.click()}
+            title="Upload CCTV Excel or CSV"
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 4,
+              height: 30,
+              padding: "0 9px",
+              borderRadius: 7,
+              border: "none",
+              background: "#156454",
+              color: "#fff",
+              fontWeight: 700,
+              fontSize: 11.5,
+              whiteSpace: "nowrap",
+              cursor: uploading ? "wait" : "pointer",
+            }}
+          >
+            <UploadSimple size={13} weight="bold" />
+            {uploading ? "..." : "Upload"}
+          </button>
+          <button
+            type="button"
+            onClick={exportFilteredCsv}
+            title="Export filtered cameras to CSV"
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 4,
+              height: 30,
+              padding: "0 8px",
+              borderRadius: 7,
+              border: "1px solid #d5e0ec",
+              background: "#fff",
+              color: "#0f2b46",
+              fontWeight: 600,
+              fontSize: 11.5,
+              whiteSpace: "nowrap",
+              cursor: "pointer",
+            }}
+          >
+            <DownloadSimple size={13} />
+            CSV
+          </button>
+          <button
+            type="button"
+            onClick={clearFilters}
+            title="Clear all filters"
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 4,
+              height: 30,
+              padding: "0 8px",
+              borderRadius: 7,
+              border: "1px solid #d5e0ec",
+              background: "#f8fafc",
+              color: "#475569",
+              fontWeight: 600,
+              fontSize: 11.5,
+              whiteSpace: "nowrap",
+              cursor: "pointer",
+            }}
+          >
+            <ArrowCounterClockwise size={12} />
+            Clear
+          </button>
+        </div>
       </div>
 
-      {/* KPI Cards */}
+      {notice && (
+        <div
+          style={{
+            padding: "6px 12px",
+            borderRadius: 8,
+            fontSize: 12,
+            fontWeight: 600,
+            background: notice.type === "error" ? "#fef2f2" : "#ecfdf5",
+            color: notice.type === "error" ? "#b91c1c" : "#065f46",
+            border: `1px solid ${notice.type === "error" ? "#fecaca" : "#a7f3d0"}`,
+          }}
+        >
+          {notice.text}
+        </div>
+      )}
+
+      {/* Compact KPI Strip (matching Live Map Check In) */}
       <div
         style={{
           display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))",
-          gap: 12,
+          gridTemplateColumns: "repeat(6, minmax(0, 1fr))",
+          gap: 8,
         }}
       >
         {[
-          { label: "Total CCTV", value: kpis.total.toLocaleString(), sub: `${siteClusters.length} GPS sites`, color: "#0f2b46", bg: "#eef5ff", icon: VideoCamera },
-          { label: "Working", value: kpis.working.toLocaleString(), sub: `${kpis.pct}% uptime`, color: "#15803d", bg: "#ecfdf5", icon: CheckCircle },
-          { label: "Not Working", value: kpis.notWorking.toLocaleString(), sub: kpis.notWorking ? "Needs maintenance" : "All operational", color: "#dc2626", bg: "#fef2f2", icon: WarningCircle },
-          { label: "Sub-Locations", value: kpis.sites.toLocaleString(), sub: `${kpis.bus} Business Units`, color: "#156454", bg: "#e7f5f0", icon: Buildings },
+          { label: "Total CCTV", value: kpis.total.toLocaleString(), color: "#0f2b46", bg: "#eef5ff", icon: VideoCamera },
+          { label: `Working (${kpis.pct}%)`, value: kpis.working.toLocaleString(), color: "#15803d", bg: "#ecfdf5", icon: CheckCircle },
+          { label: "Not Working", value: kpis.notWorking.toLocaleString(), color: "#dc2626", bg: "#fef2f2", icon: WarningCircle },
+          { label: "GPS Sites", value: siteClusters.length.toLocaleString(), color: "#0369a1", bg: "#f0f9ff", icon: MapPin },
+          { label: "Sub-Locations", value: kpis.sites.toLocaleString(), color: "#156454", bg: "#e7f5f0", icon: Buildings },
+          { label: "Business Units", value: kpis.bus.toLocaleString(), color: "#4338ca", bg: "#eef2ff", icon: Buildings },
         ].map((k) => {
           const Icon = k.icon;
           return (
-            <div key={k.label} style={{ ...cardStyle, padding: "13px 15px", display: "flex", alignItems: "center", gap: 12 }}>
+            <div
+              key={k.label}
+              style={{
+                ...cardStyle,
+                padding: "7px 10px",
+                display: "flex",
+                alignItems: "center",
+                gap: 8,
+                minHeight: 46,
+              }}
+            >
               <div
                 style={{
-                  width: 42,
-                  height: 42,
-                  borderRadius: 11,
+                  width: 26,
+                  height: 26,
+                  borderRadius: 7,
                   background: k.bg,
                   color: k.color,
                   display: "grid",
@@ -865,253 +846,330 @@ export default function CctvMapPage() {
                   flexShrink: 0,
                 }}
               >
-                <Icon size={22} weight="duotone" />
+                <Icon size={14} weight="duotone" />
               </div>
-              <div>
-                <div style={{ fontSize: 11.5, fontWeight: 700, color: "#64748b" }}>{k.label}</div>
-                <div style={{ fontSize: 22, fontWeight: 800, color: k.color, lineHeight: 1.15 }}>{k.value}</div>
-                <div style={{ fontSize: 11, color: "#64748b", marginTop: 1 }}>{k.sub}</div>
+              <div style={{ minWidth: 0 }}>
+                <div
+                  style={{
+                    fontSize: 10.5,
+                    fontWeight: 600,
+                    color: "#64748b",
+                    lineHeight: 1.15,
+                    whiteSpace: "nowrap",
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                  }}
+                >
+                  {k.label}
+                </div>
+                <div style={{ fontSize: 15, fontWeight: 800, color: k.color, lineHeight: 1.2 }}>
+                  {k.value}
+                </div>
               </div>
             </div>
           );
         })}
       </div>
 
-      {/* Interactive Map */}
-      <div style={{ ...cardStyle, overflow: "hidden", position: "relative" }}>
+      {/* Side-by-Side Workspace: Map (Left) + Inventory Table (Right), matching Live Map Check In */}
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "minmax(0, 1.45fr) minmax(380px, 1fr)",
+          gap: 10,
+          height: "calc(100vh - 196px)",
+          minHeight: 480,
+        }}
+      >
+        {/* Left: Compact CCTV Map Card */}
         <div
           style={{
-            position: "absolute",
-            top: 12,
-            right: 12,
-            zIndex: 500,
+            ...cardStyle,
             display: "flex",
-            gap: 6,
-            background: "rgba(255,255,255,0.95)",
-            padding: 4,
-            borderRadius: 10,
-            boxShadow: "0 2px 10px rgba(0,0,0,.18)",
+            flexDirection: "column",
+            overflow: "hidden",
+            position: "relative",
           }}
         >
-          {["satellite", "street"].map((mode) => (
-            <button
-              key={mode}
-              type="button"
-              onClick={() => setBasemap(mode)}
+          <div
+            style={{
+              height: 36,
+              padding: "0 12px",
+              borderBottom: "1px solid #e4ebf4",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              flexShrink: 0,
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, fontWeight: 800, color: "#0f2b46" }}>
+              <MapPin size={15} weight="duotone" color="#156454" />
+              <span>CCTV map</span>
+              <span style={{ fontSize: 11, fontWeight: 600, color: "#64748b" }}>
+                · {meta.source}
+              </span>
+            </div>
+            <span
               style={{
-                border: "none",
-                borderRadius: 7,
-                padding: "5px 11px",
-                fontSize: 12,
+                fontSize: 11,
                 fontWeight: 700,
-                cursor: "pointer",
-                background: basemap === mode ? "#156454" : "transparent",
-                color: basemap === mode ? "#fff" : "#334155",
+                padding: "2px 8px",
+                borderRadius: 999,
+                background: "#e7f5f0",
+                color: "#156454",
               }}
             >
-              {mode === "satellite" ? "Satellite" : "Street"}
-            </button>
-          ))}
+              ● {siteClusters.length} Sites
+            </span>
+          </div>
+
+          <div style={{ position: "relative", flex: 1, minHeight: 0 }}>
+            {/* Street | Satellite Switcher (top-left, like Live Map Check In) */}
+            <div
+              style={{
+                position: "absolute",
+                top: 10,
+                left: 10,
+                zIndex: 500,
+                display: "flex",
+                gap: 4,
+                background: "rgba(255,255,255,0.96)",
+                padding: 3,
+                borderRadius: 8,
+                boxShadow: "0 2px 8px rgba(0,0,0,.16)",
+              }}
+            >
+              {["street", "satellite"].map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => setBasemap(mode)}
+                  style={{
+                    border: "none",
+                    borderRadius: 6,
+                    padding: "4px 10px",
+                    fontSize: 11.5,
+                    fontWeight: 700,
+                    cursor: "pointer",
+                    background: basemap === mode ? "#e7f5f0" : "transparent",
+                    color: basemap === mode ? "#156454" : "#475569",
+                  }}
+                >
+                  {mode === "satellite" ? "Satellite" : "Street"}
+                </button>
+              ))}
+            </div>
+
+            {/* Compact Map Legend */}
+            <div
+              style={{
+                position: "absolute",
+                bottom: 10,
+                left: 10,
+                zIndex: 500,
+                background: "rgba(255,255,255,0.94)",
+                padding: "5px 10px",
+                borderRadius: 8,
+                fontSize: 11,
+                fontWeight: 600,
+                color: "#1e293b",
+                display: "flex",
+                gap: 10,
+                boxShadow: "0 2px 8px rgba(0,0,0,.14)",
+              }}
+            >
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                <i style={{ width: 9, height: 9, borderRadius: "50%", background: "#15803d", display: "inline-block" }} />
+                Working
+              </span>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                <i style={{ width: 9, height: 9, borderRadius: "50%", background: "#d97706", display: "inline-block" }} />
+                Mixed
+              </span>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                <i style={{ width: 9, height: 9, borderRadius: "50%", background: "#dc2626", display: "inline-block" }} />
+                Not Working
+              </span>
+            </div>
+
+            <div ref={mapContainerRef} style={{ width: "100%", height: "100%", background: "#d8e6ee" }} />
+          </div>
         </div>
 
-        {/* Map Legend */}
-        <div
-          style={{
-            position: "absolute",
-            bottom: 12,
-            left: 12,
-            zIndex: 500,
-            background: "rgba(255,255,255,0.94)",
-            padding: "8px 12px",
-            borderRadius: 10,
-            fontSize: 11.5,
-            fontWeight: 600,
-            color: "#1e293b",
-            display: "flex",
-            gap: 14,
-            boxShadow: "0 2px 10px rgba(0,0,0,.15)",
-          }}
-        >
-          <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
-            <i style={{ width: 11, height: 11, borderRadius: "50%", background: "#15803d", display: "inline-block" }} />
-            100% Working
-          </span>
-          <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
-            <i style={{ width: 11, height: 11, borderRadius: "50%", background: "#d97706", display: "inline-block" }} />
-            Mixed Status
-          </span>
-          <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
-            <i style={{ width: 11, height: 11, borderRadius: "50%", background: "#dc2626", display: "inline-block" }} />
-            Not Working
-          </span>
-        </div>
-
-        <div ref={mapContainerRef} style={{ width: "100%", height: 500, background: "#d8e6ee" }} />
-      </div>
-
-      {/* Camera Inventory Table */}
-      <div style={{ ...cardStyle, overflow: "hidden" }}>
-        <div
-          style={{
-            padding: "12px 16px",
-            borderBottom: "1px solid #e4ebf4",
-            display: "flex",
-            flexWrap: "wrap",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: 8,
-          }}
-        >
-          <div style={{ fontSize: 14, fontWeight: 800, color: "#0f2b46" }}>
-            CCTV Inventory ({tableItems.length.toLocaleString()} records)
-            {selectedSiteKey && (
+        {/* Right: Compact Scrollable CCTV Inventory Panel */}
+        <div style={{ ...cardStyle, display: "flex", flexDirection: "column", overflow: "hidden", minHeight: 0 }}>
+          <div
+            style={{
+              height: 36,
+              padding: "0 10px",
+              borderBottom: "1px solid #e4ebf4",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 6,
+              flexShrink: 0,
+            }}
+          >
+            <div style={{ fontSize: 12.5, fontWeight: 800, color: "#0f2b46", display: "flex", alignItems: "center", gap: 6 }}>
+              <span>CCTV Inventory ({tableItems.length.toLocaleString()})</span>
+              {selectedSiteKey && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedSiteKey(null)}
+                  style={{
+                    border: "1px solid #cbd5e1",
+                    borderRadius: 999,
+                    background: "#f1f5f9",
+                    color: "#0f2b46",
+                    fontSize: 10.5,
+                    fontWeight: 700,
+                    padding: "1px 7px",
+                    cursor: "pointer",
+                  }}
+                >
+                  All ×
+                </button>
+              )}
+            </div>
+            <div style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 11 }}>
               <button
                 type="button"
-                onClick={() => setSelectedSiteKey(null)}
+                disabled={pageIdx <= 1}
+                onClick={() => setPageIdx((p) => Math.max(1, p - 1))}
                 style={{
-                  marginLeft: 10,
-                  border: "1px solid #cbd5e1",
-                  borderRadius: 999,
-                  background: "#f1f5f9",
-                  color: "#0f2b46",
-                  fontSize: 11.5,
-                  fontWeight: 700,
-                  padding: "3px 10px",
-                  cursor: "pointer",
+                  padding: "2px 7px",
+                  borderRadius: 5,
+                  border: "1px solid #d5e0ec",
+                  background: "#fff",
+                  fontSize: 11,
+                  cursor: pageIdx <= 1 ? "not-allowed" : "pointer",
                 }}
               >
-                Show All Filtered Sites ×
+                Prev
               </button>
-            )}
+              <span style={{ color: "#475569", fontWeight: 600 }}>
+                {pageIdx}/{totalPages}
+              </span>
+              <button
+                type="button"
+                disabled={pageIdx >= totalPages}
+                onClick={() => setPageIdx((p) => Math.min(totalPages, p + 1))}
+                style={{
+                  padding: "2px 7px",
+                  borderRadius: 5,
+                  border: "1px solid #d5e0ec",
+                  background: "#fff",
+                  fontSize: 11,
+                  cursor: pageIdx >= totalPages ? "not-allowed" : "pointer",
+                }}
+              >
+                Next
+              </button>
+            </div>
           </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12.5 }}>
-            <button
-              type="button"
-              disabled={pageIdx <= 1}
-              onClick={() => setPageIdx((p) => Math.max(1, p - 1))}
-              style={{
-                padding: "4px 10px",
-                borderRadius: 7,
-                border: "1px solid #d5e0ec",
-                background: "#fff",
-                cursor: pageIdx <= 1 ? "not-allowed" : "pointer",
-              }}
-            >
-              Prev
-            </button>
-            <span style={{ color: "#475569", fontWeight: 600 }}>
-              Page {pageIdx} / {totalPages}
-            </span>
-            <button
-              type="button"
-              disabled={pageIdx >= totalPages}
-              onClick={() => setPageIdx((p) => Math.min(totalPages, p + 1))}
-              style={{
-                padding: "4px 10px",
-                borderRadius: 7,
-                border: "1px solid #d5e0ec",
-                background: "#fff",
-                cursor: pageIdx >= totalPages ? "not-allowed" : "pointer",
-              }}
-            >
-              Next
-            </button>
-          </div>
-        </div>
 
-        <div style={{ overflowX: "auto" }}>
-          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12.5 }}>
-            <thead>
-              <tr style={{ background: "#f8fafc", textAlign: "left", color: "#475569" }}>
-                <th style={{ padding: "9px 12px", borderBottom: "1px solid #e4ebf4" }}>Asset Code</th>
-                <th style={{ padding: "9px 10px", borderBottom: "1px solid #e4ebf4" }}>BU</th>
-                <th style={{ padding: "9px 10px", borderBottom: "1px solid #e4ebf4" }}>Sub-Location</th>
-                <th style={{ padding: "9px 10px", borderBottom: "1px solid #e4ebf4" }}>Physical Location</th>
-                <th style={{ padding: "9px 10px", borderBottom: "1px solid #e4ebf4" }}>Brand / Type</th>
-                <th style={{ padding: "9px 10px", borderBottom: "1px solid #e4ebf4" }}>Inspection Date</th>
-                <th style={{ padding: "9px 10px", borderBottom: "1px solid #e4ebf4" }}>Inspected by</th>
-                <th style={{ padding: "9px 10px", borderBottom: "1px solid #e4ebf4" }}>Status</th>
-                <th style={{ padding: "9px 10px", borderBottom: "1px solid #e4ebf4" }}>Remarks</th>
-                <th style={{ padding: "9px 10px", borderBottom: "1px solid #e4ebf4" }}>Map</th>
-              </tr>
-            </thead>
-            <tbody>
-              {loading ? (
-                <tr>
-                  <td colSpan={10} style={{ padding: 28, textAlign: "center", color: "#64748b" }}>
-                    Loading CCTV Master Data...
-                  </td>
+          <div style={{ flex: 1, overflow: "auto", minHeight: 0 }}>
+            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 11.5 }}>
+              <thead style={{ position: "sticky", top: 0, zIndex: 2 }}>
+                <tr style={{ background: "#f8fafc", textAlign: "left", color: "#475569" }}>
+                  <th style={{ padding: "6px 8px", borderBottom: "1px solid #e4ebf4" }}>Asset Code</th>
+                  <th style={{ padding: "6px 6px", borderBottom: "1px solid #e4ebf4" }}>BU / Sub-Location</th>
+                  <th style={{ padding: "6px 6px", borderBottom: "1px solid #e4ebf4" }}>Date / Inspector</th>
+                  <th style={{ padding: "6px 6px", borderBottom: "1px solid #e4ebf4" }}>Status</th>
+                  <th style={{ padding: "6px 6px", borderBottom: "1px solid #e4ebf4" }}>Map</th>
                 </tr>
-              ) : pagedItems.length === 0 ? (
-                <tr>
-                  <td colSpan={10} style={{ padding: 28, textAlign: "center", color: "#64748b" }}>
-                    No CCTV cameras match the selected filters.
-                  </td>
-                </tr>
-              ) : (
-                pagedItems.map((cam, idx) => {
-                  const isWorking = cam._status_norm.toLowerCase() === "working";
-                  return (
-                    <tr key={`${cam.sno}-${cam.asset_code}-${idx}`} style={{ borderBottom: "1px solid #eef2f7" }}>
-                      <td style={{ padding: "8px 12px", fontWeight: 700, color: "#0f2b46", whiteSpace: "nowrap" }}>
-                        {cam.asset_code || "—"}
-                      </td>
-                      <td style={{ padding: "8px 10px", fontWeight: 700, color: "#156454" }}>{cam.bu || "—"}</td>
-                      <td style={{ padding: "8px 10px" }}>{cam.sub_location || "—"}</td>
-                      <td style={{ padding: "8px 10px", color: "#475569" }}>{cam.physical_location || "—"}</td>
-                      <td style={{ padding: "8px 10px", whiteSpace: "nowrap" }}>
-                        {cam.brand || "—"} {cam.camera_type ? `· ${cam.camera_type}` : ""}
-                      </td>
-                      <td style={{ padding: "8px 10px", whiteSpace: "nowrap" }}>{cam._date_norm || "—"}</td>
-                      <td style={{ padding: "8px 10px", whiteSpace: "nowrap" }}>{cam.inspected_by || "—"}</td>
-                      <td style={{ padding: "8px 10px", whiteSpace: "nowrap" }}>
-                        <span
-                          style={{
-                            display: "inline-block",
-                            padding: "2px 9px",
-                            borderRadius: 999,
-                            fontSize: 11.5,
-                            fontWeight: 700,
-                            background: isWorking ? "#ecfdf5" : "#fef2f2",
-                            color: isWorking ? "#15803d" : "#dc2626",
-                          }}
-                        >
-                          {cam._status_norm}
-                        </span>
-                      </td>
-                      <td style={{ padding: "8px 10px", color: "#64748b", maxWidth: 180 }}>{cam.remarks || "—"}</td>
-                      <td style={{ padding: "8px 10px", whiteSpace: "nowrap" }}>
-                        {cam.lat != null && cam.lon != null ? (
-                          <button
-                            type="button"
-                            onClick={() => locateCamera(cam)}
+              </thead>
+              <tbody>
+                {loading ? (
+                  <tr>
+                    <td colSpan={5} style={{ padding: 20, textAlign: "center", color: "#64748b" }}>
+                      Loading CCTV Master Data...
+                    </td>
+                  </tr>
+                ) : pagedItems.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} style={{ padding: 20, textAlign: "center", color: "#64748b" }}>
+                      No CCTV cameras match the selected filters.
+                    </td>
+                  </tr>
+                ) : (
+                  pagedItems.map((cam, idx) => {
+                    const isWorking = cam._status_norm.toLowerCase() === "working";
+                    return (
+                      <tr key={`${cam.sno}-${cam.asset_code}-${idx}`} style={{ borderBottom: "1px solid #eef2f7" }}>
+                        <td style={{ padding: "6px 8px", verticalAlign: "top" }}>
+                          <div style={{ fontWeight: 700, color: "#0f2b46", whiteSpace: "nowrap" }}>
+                            {cam.asset_code || "—"}
+                          </div>
+                          <div style={{ fontSize: 10.5, color: "#64748b" }}>
+                            {cam.brand || "—"} {cam.camera_type ? `· ${cam.camera_type}` : ""}
+                          </div>
+                        </td>
+                        <td style={{ padding: "6px 6px", verticalAlign: "top" }}>
+                          <div style={{ fontWeight: 700, color: "#156454" }}>
+                            {cam.bu || "—"} · <span style={{ color: "#0f2b46", fontWeight: 600 }}>{cam.sub_location || "—"}</span>
+                          </div>
+                          <div style={{ fontSize: 10.5, color: "#64748b" }}>
+                            {cam.physical_location || cam.location || "—"}
+                          </div>
+                        </td>
+                        <td style={{ padding: "6px 6px", verticalAlign: "top", whiteSpace: "nowrap" }}>
+                          <div style={{ color: "#0f2b46" }}>{cam._date_norm || "—"}</div>
+                          <div style={{ fontSize: 10.5, color: "#64748b" }}>{cam.inspected_by || "—"}</div>
+                        </td>
+                        <td style={{ padding: "6px 6px", verticalAlign: "top", whiteSpace: "nowrap" }}>
+                          <span
                             style={{
-                              display: "inline-flex",
-                              alignItems: "center",
-                              gap: 4,
-                              padding: "4px 9px",
-                              borderRadius: 7,
-                              border: "1px solid #cbd5e1",
-                              background: "#fff",
-                              color: "#156454",
+                              display: "inline-block",
+                              padding: "1px 7px",
+                              borderRadius: 999,
+                              fontSize: 10.5,
                               fontWeight: 700,
-                              fontSize: 11.5,
-                              cursor: "pointer",
+                              background: isWorking ? "#ecfdf5" : "#fef2f2",
+                              color: isWorking ? "#15803d" : "#dc2626",
                             }}
                           >
-                            <Crosshair size={13} />
-                            Locate
-                          </button>
-                        ) : (
-                          "—"
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
+                            {cam._status_norm}
+                          </span>
+                          {cam.remarks ? (
+                            <div style={{ fontSize: 10, color: "#64748b", maxWidth: 110, overflow: "hidden", textOverflow: "ellipsis" }} title={cam.remarks}>
+                              {cam.remarks}
+                            </div>
+                          ) : null}
+                        </td>
+                        <td style={{ padding: "6px 6px", verticalAlign: "top", whiteSpace: "nowrap" }}>
+                          {cam.lat != null && cam.lon != null ? (
+                            <button
+                              type="button"
+                              onClick={() => locateCamera(cam)}
+                              style={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: 3,
+                                padding: "3px 7px",
+                                borderRadius: 6,
+                                border: "1px solid #cbd5e1",
+                                background: "#fff",
+                                color: "#156454",
+                                fontWeight: 700,
+                                fontSize: 10.5,
+                                cursor: "pointer",
+                              }}
+                            >
+                              <Crosshair size={11} />
+                              Pin
+                            </button>
+                          ) : (
+                            "—"
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
       </div>
     </div>
