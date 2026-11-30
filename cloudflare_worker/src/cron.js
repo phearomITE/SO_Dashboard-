@@ -844,6 +844,75 @@ export async function sendDailyHermesSummary(env, targetDayIso = null) {
   };
 }
 
+const MASTER_SO_TARGET_VERSION = "2026-11-30-249";
+const VALID_ROSTER_POS = new Set(["SO", "SS", "SA", "SL", "ASM", "HOS"]);
+
+async function syncPendingMasterRoster(env) {
+  if (!env.SO_CACHE || !env.DB) return;
+  try {
+    const done = await env.SO_CACHE.get("master_so_synced_v1");
+    if (done === MASTER_SO_TARGET_VERSION) return;
+    const raw = await env.SO_CACHE.get("asset:/static/master-so-roster.json");
+    if (!raw) return;
+    const items = JSON.parse(raw);
+    if (!Array.isArray(items) || !items.length) return;
+    const db = env.DB;
+    // Quick check that D1 is writable/unlocked
+    await db.prepare("SELECT 1").first();
+    const empIds = [];
+    const stmts = [];
+    for (const row of items) {
+      const emp = String(row.employee || "").trim();
+      const name = String(row.name || "").trim();
+      if (!emp && !name) continue;
+      const key = emp || `NOEMP-${name.toUpperCase().replace(/\s+/g, "_")}`;
+      const reg = String(row.region || "").trim().toUpperCase();
+      const dlr = String(row.dealer || "").trim().toUpperCase();
+      const pos = String(row.position || "SO").trim().toUpperCase();
+      const uid = row.uid ? Number(row.uid) : null;
+      empIds.push(key);
+      stmts.push(
+        db
+          .prepare(
+            `INSERT INTO so_roster_v1 (employee, uid, name, username, region, dealer, position, active, source)
+             VALUES (?, ?, ?, '', ?, ?, ?, 1, 'excel')
+             ON CONFLICT(employee) DO UPDATE SET
+               uid = COALESCE(excluded.uid, so_roster_v1.uid),
+               name = excluded.name,
+               region = excluded.region,
+               dealer = excluded.dealer,
+               position = excluded.position,
+               active = 1,
+               source = 'excel'`
+          )
+          .bind(key, uid, name, reg, dlr, VALID_ROSTER_POS.has(pos) ? pos : "SO")
+      );
+    }
+    for (let i = 0; i < stmts.length; i += 50) {
+      await db.batch(stmts.slice(i, i + 50));
+    }
+    const existingRes = await db.prepare("SELECT employee FROM so_roster_v1").all();
+    const keepSet = new Set(empIds);
+    const deactivateStmts = [];
+    const removedIds = [];
+    for (const r of existingRes.results || []) {
+      const e = String(r.employee || "");
+      if (e && !keepSet.has(e)) {
+        deactivateStmts.push(db.prepare("UPDATE so_roster_v1 SET active = 0 WHERE employee = ?").bind(e));
+        removedIds.push(e);
+      }
+    }
+    for (let i = 0; i < deactivateStmts.length; i += 50) {
+      await db.batch(deactivateStmts.slice(i, i + 50));
+    }
+    await putState(db, "roster_dashboard_deleted_ids", { employee_ids: removedIds.sort(), updated_at: formatIctIso() });
+    await putState(db, "roster_master_employee_ids", { employee_ids: empIds, updated_at: formatIctIso() });
+    await env.SO_CACHE.put("master_so_synced_v1", MASTER_SO_TARGET_VERSION);
+  } catch (err) {
+    console.warn("syncPendingMasterRoster deferred:", err?.message);
+  }
+}
+
 export async function handleScheduled(event, env, ctx) {
   const cron = event.cron || "*/5 * * * *";
   if (cron === "0 9 * * 1-5") {
@@ -858,6 +927,7 @@ export async function handleScheduled(event, env, ctx) {
   ctx.waitUntil(
     (async () => {
       const hr = nowIctDate().getUTCHours();
+      await syncPendingMasterRoster(env);
       await runHermesQuotaGuard(env);
       await enforceHolidayPauseGuard(env);
       if (hr >= 7 && hr <= 19) {
