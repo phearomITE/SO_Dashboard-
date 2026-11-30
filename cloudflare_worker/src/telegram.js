@@ -427,12 +427,40 @@ async function handleMorningTalk(env, msg, uid, text, atTs, group) {
     if (r.employee) byEmp.set(normalizedEmployeeId(r.employee), r);
     if (r.name) byName.set(normalizedPersonName(r.name), r);
   }
+  const gCode = String(group?.code || "").toUpperCase();
+  const groupRoster = gCode
+    ? (rosterRows || []).filter((x) => `${String(x.region || "").toUpperCase()}-${String(x.dealer || "").toUpperCase()}` === gCode)
+    : [];
+  const bigramSim = (a, b) => {
+    if (!a || !b) return 0;
+    if (a === b) return 1;
+    const sa = new Set();
+    for (let i = 0; i < a.length - 1; i++) sa.add(a.slice(i, i + 2));
+    let hit = 0;
+    const lenB = Math.max(1, b.length - 1);
+    for (let i = 0; i < b.length - 1; i++) if (sa.has(b.slice(i, i + 2))) hit++;
+    return (2 * hit) / (sa.size + lenB);
+  };
   const dayStart = `${dayIso} 00:00:00`;
   const dayEnd = `${addDaysIso(dayIso, 1)} 00:00:00`;
   for (const entry of entries) {
-    const r =
+    const normTarget = entry.name ? normalizedPersonName(entry.name) : "";
+    let r =
       (entry.employee_id ? byEmp.get(normalizedEmployeeId(entry.employee_id)) : null) ||
-      (entry.name ? byName.get(normalizedPersonName(entry.name)) : null);
+      (normTarget ? byName.get(normTarget) : null);
+    // Fuzzy fallback inside the same dealer group (e.g. "Kao Kakrona" -> "KAO Kakrouna")
+    if (!r && normTarget && groupRoster.length) {
+      let best = null,
+        bestScore = 0;
+      for (const cand of groupRoster) {
+        const score = bigramSim(normTarget, normalizedPersonName(cand.name || ""));
+        if (score > bestScore) {
+          bestScore = score;
+          best = cand;
+        }
+      }
+      if (best && bestScore >= 0.78) r = best;
+    }
     if (!r || !r.uid) continue;
     await db
       .prepare(
@@ -547,6 +575,17 @@ async function handleCommand(env, msg, text, atTs) {
     const until = formatIctTimestamp(nowIctDate(Date.now() + hrs * 3600 * 1000));
     await putState(db, "bot_automation_v1", { enabled: true, paused_until: until, changed_by: uid, changed_at: atTs });
     return reply(`⏸️ Automatic alerts paused for ${hrs}h until ${until} ICT.`);
+  }
+  if (cmd === "stop_miss" || cmd === "stop_alert_miss" || cmd === "stop_miss_report" || cmd === "start_miss" || cmd === "start_alert_miss" || cmd === "start_miss_report") {
+    const q = await getQuestionSettings(db);
+    const turnOn = cmd.startsWith("start_");
+    q.missing_report_alerts = turnOn;
+    await putState(db, "question_settings_v1", { ...q, changed_by: uid });
+    return reply(
+      turnOn
+        ? "▶️ Miss Report alerts resumed (ON)."
+        : "⏸️ Miss Report alerts stopped (OFF). GPS tracking, Live Map, Banner_Report & Parasol remain active 24/7."
+    );
   }
   if (cmd === "stop_ask" || cmd === "start_ask") {
     const q = await getQuestionSettings(db);

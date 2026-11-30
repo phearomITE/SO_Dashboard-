@@ -215,7 +215,9 @@ export function morningTalkFullDayLeaveEntries(text) {
     if (!numbered) continue;
     const value = numbered[1].trim();
     if (/\bhalf[ -]?(?:morning|afternoon|day)\b|\b(?:morning|afternoon)\s+(?:AL|A\/L)\b/i.test(value)) continue;
-    const m = value.match(/^(.*?)\s*(?:[:៖=\-]\s*)?(?:No\s*\(\s*A\s*\/?\s*L\s*\)|\(?\s*A\s*\/?\s*L\s*\)?)\s*[.!。]*\s*$/i);
+    const m = value.match(
+      /^(.*?)\s*(?:[:៖=\-]\s*)?(?:No\s*\(\s*A\s*\/?\s*L\s*\)|\(?\s*(?:A\s*\/?\s*L|Annual\s*Leave|Sick\s*Leave|Compensator(?:y|ies)?(?:\s+[^,.;]+)?|Compensat(?:e|ion)(?:\s+[^,.;]+)?|Comp\s*(?:leave|day|off)|Holl?y\s*day|Holiday|Day\s*off|Public\s*Holiday|សម្រាក)\s*\)?)\s*[.!。]*\s*$/i
+    );
     if (!m) continue;
     const identity = m[1].replace(/\s*\([^)]*\)\s*$/, "").replace(/^[\s:៖=\-]+|[\s:៖=\-]+$/g, "");
     let employee_id = "";

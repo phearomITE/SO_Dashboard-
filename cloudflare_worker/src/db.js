@@ -67,6 +67,7 @@ export const QUESTION_DEFAULTS = {
   over_10km: true,
   reason_acknowledgement: true,
   missing_report_followup: true,
+  missing_report_alerts: true,
 };
 
 export const TOPIC_CATEGORIES = [

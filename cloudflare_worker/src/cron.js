@@ -87,6 +87,8 @@ function buildMissingText(group, win, entries, ctrlText) {
 export async function runMissReportTick(env) {
   const db = env.DB;
   if (!(await isAutomationEnabled(db))) return { skipped: "automation_paused" };
+  const qSettings = await getQuestionSettings(db);
+  if (qSettings.missing_report_alerts === false) return { skipped: "missing_report_alerts_off" };
 
   const nowD = nowIctDate();
   const nowMs = nowD.getTime();
@@ -178,6 +180,7 @@ export async function runMissReportTick(env) {
         }
 
         const seenUids = new Set();
+        const seenNames = new Set();
         const groupMissing = [];
         for (const r of roster) {
           const uid = Number(r.uid);
@@ -191,7 +194,10 @@ export async function runMissReportTick(env) {
             continue;
           }
           if (exclStates[`excluded:${gid}:${uid}`]?.yes) continue;
+          const normName = String(r.name || "").trim().toLowerCase().replace(/\s+/g, " ");
+          if (normName && seenNames.has(normName)) continue;
           seenUids.add(uid);
+          if (normName) seenNames.add(normName);
 
           if (submitted.has(uid)) continue;
           if (leavePairs.has(`${gid}:${uid}`)) continue;

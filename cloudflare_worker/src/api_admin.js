@@ -1361,7 +1361,7 @@ export async function handleAdminRoutes(request, env, path) {
     if (body.khmer_holidays_pause !== undefined && body.khmer_holidays_pause !== null) {
       await putState(db, "khmer_holidays_v1", { pause_on_holidays: Boolean(body.khmer_holidays_pause), changed_by: adminUid, changed_at: nowIso });
     }
-    const qKeys = ["wrong_plan", "over_10km", "reason_acknowledgement", "missing_report_followup"];
+    const qKeys = ["wrong_plan", "over_10km", "reason_acknowledgement", "missing_report_followup", "missing_report_alerts"];
     if (qKeys.some((k) => body[k] !== undefined)) {
       const q = await getQuestionSettings(db);
       for (const k of qKeys) if (body[k] !== undefined && body[k] !== null) q[k] = Boolean(body[k]);

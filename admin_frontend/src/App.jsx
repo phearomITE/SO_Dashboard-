@@ -1522,6 +1522,11 @@ function SettingsPage() {
             "Alert dealer-to-first and check-in-to-check-in exceptions.",
           ],
           [
+            "missing_report_alerts",
+            "Miss Report alerts",
+            "Send scheduled Miss Report alerts to SO groups & General topic (or use /stop_miss and /start_miss in Telegram). GPS tracking & forwarding stay active when off.",
+          ],
+          [
             "missing_report_followup",
             "Missing Report follow-up question",
             "Ask non-reporting SOs for a reason 5 min after alert (\"បងមានបញ្ហាអ្វីបានមិនទាន់ទម្លាក់Report?…\"). Toggle ON/OFF anytime.",
