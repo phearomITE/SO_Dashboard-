@@ -53,8 +53,6 @@ CREATE TABLE IF NOT EXISTS so_events_v1 (
   UNIQUE(chat, mid)
 );
 CREATE INDEX IF NOT EXISTS idx_events_at ON so_events_v1(at);
-CREATE INDEX IF NOT EXISTS idx_events_chat_at ON so_events_v1(chat, at);
-CREATE INDEX IF NOT EXISTS idx_events_uid_at ON so_events_v1(uid, at);
 CREATE INDEX IF NOT EXISTS idx_events_kind_at ON so_events_v1(kind, at);
 
 CREATE TABLE IF NOT EXISTS so_missing_v1 (

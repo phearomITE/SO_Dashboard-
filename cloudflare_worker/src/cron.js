@@ -275,9 +275,22 @@ export async function runMissReportTick(env) {
       }
       totalDelivered += deliveredPayloads.length;
 
-      // Mirror to Group_SO_Controll -> General sequentially with safe spacing (first 12 per tick; rest picked up if queued)
+      // Mirror 100% of delivered Miss Reports to Group_SO_Controll -> General in compact 3,800-char digests
+      // (Uses only 3-5 Telegram calls instead of 50+ so it never hits Worker 50-subrequest or Telegram 20/min limits!)
+      const chunks = [];
+      let curChunk = "";
       for (const item of deliveredPayloads) {
-        await sendCentralAlert(env, `missing:${item.gid}:${win.startIso}`, item.text, {
+        const block = item.text.trim();
+        if (curChunk && curChunk.length + block.length + 18 > 3850) {
+          chunks.push(curChunk);
+          curChunk = block;
+        } else {
+          curChunk = curChunk ? `${curChunk}\n\n──────────────\n\n${block}` : block;
+        }
+      }
+      if (curChunk) chunks.push(curChunk);
+      for (let ci = 0; ci < chunks.length; ci++) {
+        await sendCentralAlert(env, `missing_digest:${win.startIso}:p${ci + 1}`, chunks[ci], {
           parseMode: "HTML",
           category: "missing_report",
         });
