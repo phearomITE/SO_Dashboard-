@@ -1113,6 +1113,10 @@ export async function handleAdminRoutes(request, env, path) {
   if (path === "/api/v1/admin/roster/sync-master" && method === "POST") {
     const body = await request.json().catch(() => ({}));
     let items = Array.isArray(body?.items) ? body.items : null;
+    if (!items && env.SO_CACHE) {
+      const kvRoster = await env.SO_CACHE.get("asset:/static/master-so-roster.json");
+      if (kvRoster) items = JSON.parse(kvRoster);
+    }
     if (!items && env.ASSETS) {
       const assetUrl = new URL("/static/master-so-roster.json", request.url);
       const res = await env.ASSETS.fetch(new Request(assetUrl));
@@ -1538,7 +1542,7 @@ export async function handleAdminRoutes(request, env, path) {
   // CCTV Master Map Data (0 D1 reads/writes — stored in KV + static asset fallback)
   if (path === "/api/v1/admin/cctv/data" && method === "GET") {
     if (env.SO_CACHE) {
-      const cached = await env.SO_CACHE.get("cctv_master_override_v1");
+      const cached = (await env.SO_CACHE.get("cctv_master_override_v1")) || (await env.SO_CACHE.get("asset:/static/cctv-master.json"));
       if (cached) {
         return new Response(cached, {
           status: 200,
@@ -1580,6 +1584,38 @@ export async function handleAdminRoutes(request, env, path) {
       await env.SO_CACHE.delete("cctv_master_override_v1");
     }
     return jsonResp({ ok: true, reset: true });
+  }
+  if (path === "/api/v1/admin/assets/sync-from-github" && method === "POST") {
+    if (!env.SO_CACHE) return errResp("SO_CACHE KV binding not configured.", 500);
+    const body = await request.json().catch(() => ({}));
+    const ref = String(body?.ref || "main").replace(/[^a-zA-Z0-9._/-]/g, "") || "main";
+    const base = `https://raw.githubusercontent.com/phearomITE/SO_Dashboard-/${ref}`;
+    const idxResp = await fetch(`${base}/app/static/admin/index.html`);
+    if (!idxResp.ok) return errResp(`Failed to fetch index.html from GitHub (${idxResp.status})`, 502);
+    const idxHtml = await idxResp.text();
+    const jsMatch = idxHtml.match(/\/assets\/(index-[A-Za-z0-9_-]+\.js)/);
+    const cssMatch = idxHtml.match(/\/assets\/(index-[A-Za-z0-9_-]+\.css)/);
+    const targets = [
+      { key: "asset:/index.html", text: idxHtml },
+    ];
+    const fetchList = [
+      { key: "asset:/static/cctv-master.json", url: `${base}/app/static/cctv-master.json` },
+      { key: "asset:/static/master-so-roster.json", url: `${base}/data/master_so_roster.json` },
+    ];
+    if (jsMatch) fetchList.push({ key: `asset:/assets/${jsMatch[1]}`, url: `${base}/app/static/admin/assets/${jsMatch[1]}` });
+    if (cssMatch) fetchList.push({ key: `asset:/assets/${cssMatch[1]}`, url: `${base}/app/static/admin/assets/${cssMatch[1]}` });
+    const synced = [];
+    for (const item of fetchList) {
+      const r = await fetch(item.url);
+      if (!r.ok) return errResp(`Failed to fetch ${item.url} (${r.status})`, 502);
+      const txt = await r.text();
+      targets.push({ key: item.key, text: txt });
+    }
+    for (const t of targets) {
+      await env.SO_CACHE.put(t.key, t.text);
+      synced.push({ key: t.key, bytes: t.text.length });
+    }
+    return jsonResp({ ok: true, ref, synced });
   }
 
   // Audit Log

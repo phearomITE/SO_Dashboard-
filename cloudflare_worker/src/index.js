@@ -107,7 +107,36 @@ export default {
         );
       }
 
-      // 7. Static Assets (React Admin Dashboard + Legacy Live Map iframe /static/dashboard.html)
+      // 7. Static Assets (KV-synced latest build + Cloudflare ASSETS fallback)
+      if (meteredEnv.SO_CACHE && (request.method === "GET" || request.method === "HEAD")) {
+        const kvPath = path === "/" ? "/index.html" : path;
+        if (
+          kvPath === "/index.html" ||
+          kvPath.startsWith("/assets/index-") ||
+          kvPath === "/static/cctv-master.json" ||
+          kvPath === "/static/master-so-roster.json"
+        ) {
+          const kvBody = await meteredEnv.SO_CACHE.get(`asset:${kvPath}`);
+          if (kvBody !== null) {
+            const ct = kvPath.endsWith(".html")
+              ? "text/html; charset=utf-8"
+              : kvPath.endsWith(".js")
+              ? "application/javascript; charset=utf-8"
+              : kvPath.endsWith(".css")
+              ? "text/css; charset=utf-8"
+              : "application/json; charset=utf-8";
+            return withSecurityHeaders(
+              new Response(request.method === "HEAD" ? null : kvBody, {
+                status: 200,
+                headers: {
+                  "Content-Type": ct,
+                  "Cache-Control": kvPath === "/index.html" ? "no-cache" : "public, max-age=3600",
+                },
+              })
+            );
+          }
+        }
+      }
       if (meteredEnv.ASSETS) {
         if (path === "/dashboard" || path === "/dashboard.html") {
           const mapUrl = new URL("/static/dashboard.html", url.origin);
