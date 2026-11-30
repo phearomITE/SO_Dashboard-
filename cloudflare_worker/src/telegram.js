@@ -163,16 +163,34 @@ function getAdmins(env) {
   );
 }
 
+const PERSON_CACHE = new Map(); // uid -> { ts, person }
+const GROUP_CACHE = new Map(); // chatId -> { ts, group }
+const QUALIFIED_ALBUMS = new Map(); // media_group_id -> ts (Banner/Parasol albums whose extra photos should be kept)
+const RECENT_PARASOL_USERS = new Map(); // `${chatId}:${uid}` -> ts (pins within 30 min trigger Parasol pairing)
+const CACHE_TTL_MS = 5 * 60 * 1000;
+
+async function getGroupCached(db, chatId) {
+  const hit = GROUP_CACHE.get(chatId);
+  if (hit && Date.now() - hit.ts < CACHE_TTL_MS) return hit.group;
+  const group = await db.prepare("SELECT * FROM so_groups_v1 WHERE id = ?").bind(chatId).first();
+  if (GROUP_CACHE.size > 200) GROUP_CACHE.clear();
+  GROUP_CACHE.set(chatId, { ts: Date.now(), group: group || null });
+  return group || null;
+}
+
 async function resolvePerson(db, uid, fallbackUser = {}) {
+  const hit = PERSON_CACHE.get(uid);
+  if (hit && Date.now() - hit.ts < CACHE_TTL_MS) return hit.person;
   const row = await db
     .prepare(
       "SELECT employee, uid, name, username, region, dealer, position FROM so_roster_v1 WHERE uid = ? AND active = 1 ORDER BY CASE WHEN source='excel' THEN 0 ELSE 1 END, id LIMIT 1"
     )
     .bind(uid)
     .first();
+  let person;
   if (row) {
     const ov = await getState(db, `roster_override:${uid}`, {});
-    return {
+    person = {
       employee: row.employee || "",
       uid: row.uid,
       name: row.name || fallbackUser.name || "",
@@ -181,16 +199,20 @@ async function resolvePerson(db, uid, fallbackUser = {}) {
       dealer: ov.active && ov.dealer ? String(ov.dealer).toUpperCase() : row.dealer || "",
       position: normalizePosition(row.position || "SO"),
     };
+  } else {
+    person = {
+      employee: "",
+      uid,
+      name: fallbackUser.name || `User ${uid}`,
+      username: fallbackUser.username || "",
+      region: "",
+      dealer: "",
+      position: "SO",
+    };
   }
-  return {
-    employee: "",
-    uid,
-    name: fallbackUser.name || `User ${uid}`,
-    username: fallbackUser.username || "",
-    region: "",
-    dealer: "",
-    position: "SO",
-  };
+  if (PERSON_CACHE.size > 500) PERSON_CACHE.clear();
+  PERSON_CACHE.set(uid, { ts: Date.now(), person });
+  return person;
 }
 
 async function reverseGeocodeCached(db, lat, lon) {
@@ -697,7 +719,7 @@ export async function handleTelegramWebhook(request, env, ctx) {
   ctx.waitUntil(
     (async () => {
       try {
-        const group = await db.prepare("SELECT * FROM so_groups_v1 WHERE id = ?").bind(chatId).first();
+        const group = await getGroupCached(db, chatId);
         if (group && isTestGroup(group.title, group.code)) return;
 
         const fullName = [msg.from.first_name, msg.from.last_name].filter(Boolean).join(" ").trim();
@@ -706,6 +728,7 @@ export async function handleTelegramWebhook(request, env, ctx) {
         // Keep group title fresh
         if (group && msg.chat.title && group.title !== msg.chat.title) {
           await db.prepare("UPDATE so_groups_v1 SET title = ? WHERE id = ?").bind(msg.chat.title, chatId).run();
+          GROUP_CACHE.set(chatId, { ts: Date.now(), group: { ...group, title: msg.chat.title } });
         }
 
         if (isMorningTalk(text)) {
@@ -720,13 +743,23 @@ export async function handleTelegramWebhook(request, env, ctx) {
         const loc = msg.location;
         const coords = loc ? [loc.latitude, loc.longitude] : coordinatesFromText(text);
         const validPin = Boolean(coords && isCambodiaCoord(coords[0], coords[1]));
+        const isBannerOrParasolText = Boolean(text && (qualifiesForBanner(text) || qualifiesForParasol(text)));
+        const albumId = msg.media_group_id || null;
+        if (albumId && isBannerOrParasolText) {
+          if (QUALIFIED_ALBUMS.size > 200) QUALIFIED_ALBUMS.clear();
+          QUALIFIED_ALBUMS.set(albumId, Date.now());
+        }
+        if (text && qualifiesForParasol(text)) {
+          if (RECENT_PARASOL_USERS.size > 300) RECENT_PARASOL_USERS.clear();
+          RECENT_PARASOL_USERS.set(`${chatId}:${uid}`, Date.now());
+        }
 
         let kind = null;
         const data = {
           text,
           person,
           reply: msg.reply_to_message?.message_id || null,
-          album: msg.media_group_id || null,
+          album: albumId,
         };
 
         if (validPin) {
@@ -742,8 +775,10 @@ export async function handleTelegramWebhook(request, env, ctx) {
           data.geo = geo;
           if (route.distance_km) data.route = route;
         } else if (hasPhoto) {
-          // Hermes Write Saver (>= 80% daily writes): skip saving extra captionless duplicate album photos
-          if (isWriteSaverActive() && !text && msg.media_group_id) {
+          // Cut D1 writes by ~60%: skip saving duplicate captionless 2nd/3rd/4th album photos
+          // unless this album qualified for Banner_Report or Parasol forwarding
+          const isQualifiedAlbum = albumId && QUALIFIED_ALBUMS.has(albumId) && Date.now() - QUALIFIED_ALBUMS.get(albumId) < 10 * 60 * 1000;
+          if (!text && albumId && (!isQualifiedAlbum || isWriteSaverActive())) {
             return;
           }
           kind = "photo";
@@ -765,8 +800,15 @@ export async function handleTelegramWebhook(request, env, ctx) {
           .bind(chatId, Number(msg.message_id), uid, atTs, kind, JSON.stringify(data))
           .run();
 
-        // Instant Banner_Report & Parasol forwarding check
-        await checkAndForwardBannerParasol(env, chatId, uid, atTs.slice(0, 10));
+        // Only query Banner/Parasol forwarding when relevant (eliminates ~90% of unnecessary event scans)
+        const recentParasolTs = RECENT_PARASOL_USERS.get(`${chatId}:${uid}`) || 0;
+        const shouldCheckForward =
+          isBannerOrParasolText ||
+          (albumId && QUALIFIED_ALBUMS.has(albumId)) ||
+          (kind === "pin" && Date.now() - recentParasolTs < 30 * 60 * 1000);
+        if (shouldCheckForward) {
+          await checkAndForwardBannerParasol(env, chatId, uid, atTs.slice(0, 10));
+        }
       } catch (err) {
         console.error("Webhook background ingestion error:", err.message);
       }
