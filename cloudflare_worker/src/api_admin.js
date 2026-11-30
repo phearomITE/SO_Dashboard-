@@ -125,36 +125,64 @@ function dedupeLines(lines) {
 // --- 1. ROSTER ---
 async function handleGetRoster(env) {
   const db = env.DB;
-  const [rRes, delState, masterState] = await Promise.all([
-    db.prepare("SELECT employee, uid, name, username, region, dealer, position, active, source FROM so_roster_v1 ORDER BY region, dealer, name").all(),
-    getState(db, "roster_dashboard_deleted_ids", {}),
-    getState(db, "roster_master_employee_ids", {}),
-  ]);
-  const removed = new Set((delState.employee_ids || []).map(String));
-  const masterIds = Array.isArray(masterState.employee_ids) ? new Set(masterState.employee_ids.map(String)) : null;
+  try {
+    const [rRes, delState, masterState] = await Promise.all([
+      db.prepare("SELECT employee, uid, name, username, region, dealer, position, active, source FROM so_roster_v1 ORDER BY region, dealer, name").all(),
+      getState(db, "roster_dashboard_deleted_ids", {}),
+      getState(db, "roster_master_employee_ids", {}),
+    ]);
+    const removed = new Set((delState.employee_ids || []).map(String));
+    const masterIds = Array.isArray(masterState.employee_ids) ? new Set(masterState.employee_ids.map(String)) : null;
 
-  const items = [];
-  for (const r of rRes.results || []) {
-    const emp = String(r.employee || "");
-    if (removed.has(emp)) continue;
-    items.push({
-      employee_id: emp,
-      telegram_id: r.uid ? Number(r.uid) : null,
-      real_name: r.name || "",
-      username: r.username || "",
-      region: r.region || "",
-      dealer: r.dealer || "",
-      position: r.position || "SO",
-      active: Boolean(r.active),
-      source: r.source || "",
-      telegram_group: r.region && r.dealer ? `${r.region}-${r.dealer}` : "",
-      last_report_at: null,
-      reported_region: r.region || "",
-      reported_dealer: r.dealer || "",
-      status_master: masterIds ? (masterIds.has(emp) ? "In Master" : "New Join") : r.source === "excel" ? "In Master" : "New Join",
-    });
+    const items = [];
+    for (const r of rRes.results || []) {
+      const emp = String(r.employee || "");
+      if (removed.has(emp)) continue;
+      items.push({
+        employee_id: emp,
+        telegram_id: r.uid ? Number(r.uid) : null,
+        real_name: r.name || "",
+        username: r.username || "",
+        region: r.region || "",
+        dealer: r.dealer || "",
+        position: r.position || "SO",
+        active: Boolean(r.active),
+        source: r.source || "",
+        telegram_group: r.region && r.dealer ? `${r.region}-${r.dealer}` : "",
+        last_report_at: null,
+        reported_region: r.region || "",
+        reported_dealer: r.dealer || "",
+        status_master: masterIds ? (masterIds.has(emp) ? "In Master" : "New Join") : r.source === "excel" ? "In Master" : "New Join",
+      });
+    }
+    return jsonResp({ items });
+  } catch (err) {
+    // Fallback to KV-synced master-so-roster.json when D1 is temporarily unavailable / quota-locked
+    if (env.SO_CACHE) {
+      const kvRoster = await env.SO_CACHE.get("asset:/static/master-so-roster.json");
+      if (kvRoster) {
+        const list = JSON.parse(kvRoster);
+        const items = list.map((r) => ({
+          employee_id: String(r.employee || ""),
+          telegram_id: r.uid ? Number(r.uid) : null,
+          real_name: r.name || "",
+          username: "",
+          region: r.region || "",
+          dealer: r.dealer || "",
+          position: r.position || "SO",
+          active: true,
+          source: "excel",
+          telegram_group: r.region && r.dealer ? `${r.region}-${r.dealer}` : "",
+          last_report_at: null,
+          reported_region: r.region || "",
+          reported_dealer: r.dealer || "",
+          status_master: "In Master",
+        }));
+        return jsonResp({ items, source: "kv_master_fallback" });
+      }
+    }
+    throw err;
   }
-  return jsonResp({ items });
 }
 
 // --- 2. PERFORMANCE ---
@@ -1158,19 +1186,22 @@ export async function handleAdminRoutes(request, env, path) {
     for (let i = 0; i < stmts.length; i += 50) {
       await db.batch(stmts.slice(i, i + 50));
     }
-    // Deactivate stale rows not in the updated master list
-    const existingRes = await db.prepare("SELECT employee FROM so_roster_v1 WHERE active = 1").all();
+    // Deactivate & hide stale/manual rows not in the updated master list
+    const existingRes = await db.prepare("SELECT employee FROM so_roster_v1").all();
     const keepSet = new Set(empIds);
     const deactivateStmts = [];
+    const removedIds = [];
     for (const r of existingRes.results || []) {
       const e = String(r.employee || "");
       if (e && !keepSet.has(e)) {
         deactivateStmts.push(db.prepare("UPDATE so_roster_v1 SET active = 0 WHERE employee = ?").bind(e));
+        removedIds.push(e);
       }
     }
     for (let i = 0; i < deactivateStmts.length; i += 50) {
       await db.batch(deactivateStmts.slice(i, i + 50));
     }
+    await putState(db, "roster_dashboard_deleted_ids", { employee_ids: removedIds.sort(), updated_at: formatIctIso() });
     await putState(db, "roster_master_employee_ids", { employee_ids: empIds, updated_at: formatIctIso() });
     await writeAudit(db, actor, "sync_master", "roster", "master_so_roster", null, { upserted, deactivated: deactivateStmts.length });
     return jsonResp({ ok: true, upserted, deactivated: deactivateStmts.length });
