@@ -17,6 +17,12 @@
       "database_id": "6da3aca9-53e5-4608-8ac8-820f01194882"
     }
   ],
+  "kv_namespaces": [
+    {
+      "binding": "SO_CACHE",
+      "id": "3bc028674cea4399abbb9bcaacc6f33d"
+    }
+  ],
   "assets": {
     "directory": "./public",
     "binding": "ASSETS",

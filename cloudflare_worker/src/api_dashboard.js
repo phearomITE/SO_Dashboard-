@@ -68,7 +68,7 @@ export async function handleDashboardSnapshot(request, env) {
   const selected = winEnd;
 
   const cacheKey = `${winStart}:${winEnd}:${todayIso}`;
-  const cacheTtlSec = isReadSaverActive() ? 300 : winEnd >= todayIso ? 90 : 600;
+  const cacheTtlSec = isReadSaverActive() ? 300 : winEnd >= todayIso ? 120 : 600;
   const cacheTtlMs = cacheTtlSec * 1000;
   const cached = SNAPSHOT_CACHE.get(cacheKey);
   if (cached && Date.now() - cached.ts < cacheTtlMs) {
@@ -78,21 +78,22 @@ export async function handleDashboardSnapshot(request, env) {
     });
   }
 
-  // L2: Cloudflare Edge Cache (shared across ALL Worker isolates, ignores &_=<ts> bust param)
-  const edgeCacheKey = new Request(`${url.origin}${url.pathname}?start=${encodeURIComponent(winStart)}&end=${encodeURIComponent(winEnd)}&d=${encodeURIComponent(todayIso)}`, { method: "GET" });
-  try {
-    const edgeHit = await caches.default.match(edgeCacheKey);
-    if (edgeHit) {
-      const hitBody = await edgeHit.text();
-      if (SNAPSHOT_CACHE.size >= 8) SNAPSHOT_CACHE.clear();
-      SNAPSHOT_CACHE.set(cacheKey, { ts: Date.now(), body: hitBody });
-      return new Response(hitBody, {
-        status: 200,
-        headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Snapshot-Cache": "HIT-EDGE" },
-      });
+  // L2: Cloudflare Workers KV Cache (100% shared across ALL isolates even on *.workers.dev!)
+  const kvCacheKey = `snap:${cacheKey}`;
+  if (env.SO_CACHE) {
+    try {
+      const kvHit = await env.SO_CACHE.get(kvCacheKey);
+      if (kvHit) {
+        if (SNAPSHOT_CACHE.size >= 8) SNAPSHOT_CACHE.clear();
+        SNAPSHOT_CACHE.set(cacheKey, { ts: Date.now(), body: kvHit });
+        return new Response(kvHit, {
+          status: 200,
+          headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Snapshot-Cache": "HIT-KV" },
+        });
+      }
+    } catch {
+      // Non-fatal
     }
-  } catch {
-    // Non-fatal if Cache API unavailable
   }
 
   const startTs = `${winStart} 00:00:00`;
@@ -439,16 +440,12 @@ export async function handleDashboardSnapshot(request, env) {
   const bodyStr = JSON.stringify(payload);
   if (SNAPSHOT_CACHE.size >= 8) SNAPSHOT_CACHE.clear();
   SNAPSHOT_CACHE.set(cacheKey, { ts: Date.now(), body: bodyStr });
-  try {
-    await caches.default.put(
-      edgeCacheKey,
-      new Response(bodyStr, {
-        status: 200,
-        headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": `public, max-age=${cacheTtlSec}` },
-      })
-    );
-  } catch {
-    // Non-fatal
+  if (env.SO_CACHE) {
+    try {
+      await env.SO_CACHE.put(kvCacheKey, bodyStr, { expirationTtl: cacheTtlSec });
+    } catch {
+      // Non-fatal
+    }
   }
   return new Response(bodyStr, {
     status: 200,
