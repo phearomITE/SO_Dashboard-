@@ -671,7 +671,7 @@ export async function handleTelegramWebhook(request, env, ctx) {
 
   const chatId = Number(msg.chat.id);
   const uid = Number(msg.from.id);
-  if (msg.from.is_bot || EXCLUDED_CHAT_IDS.has(chatId) || REMOVED_TELEGRAM_IDS.has(uid)) {
+  if (msg.from.is_bot || REMOVED_TELEGRAM_IDS.has(uid)) {
     return new Response(JSON.stringify({ ok: true }), { headers: { "Content-Type": "application/json" } });
   }
 
@@ -681,6 +681,11 @@ export async function handleTelegramWebhook(request, env, ctx) {
 
   if (text.trim().startsWith("/")) {
     ctx.waitUntil(handleCommand(env, msg, text, atTs));
+    return new Response(JSON.stringify({ ok: true }), { headers: { "Content-Type": "application/json" } });
+  }
+
+  // Never ingest check-in pins/photos/forms from excluded chats (test_so, Group_SO_Controll)
+  if (EXCLUDED_CHAT_IDS.has(chatId)) {
     return new Response(JSON.stringify({ ok: true }), { headers: { "Content-Type": "application/json" } });
   }
 
