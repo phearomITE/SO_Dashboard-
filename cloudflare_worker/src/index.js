@@ -31,6 +31,8 @@ function timingSafeEqualStr(a, b) {
   return diff === 0;
 }
 
+let LAST_HEALTH_OK_TS = 0;
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
@@ -39,11 +41,16 @@ export default {
     const meteredEnv = rawDb ? { ...env, DB: instrumentD1(rawDb), RAW_DB: rawDb } : env;
 
     try {
-      // 1. Health Check
+      // 1. Health Check (60s in-memory cache to avoid D1 polling spam)
       if (path === "/health") {
-        const row = await meteredEnv.DB.prepare("SELECT 1 AS ok").first();
+        let ok = Date.now() - LAST_HEALTH_OK_TS < 60_000;
+        if (!ok) {
+          const row = await meteredEnv.DB.prepare("SELECT 1 AS ok").first();
+          ok = row?.ok === 1;
+          if (ok) LAST_HEALTH_OK_TS = Date.now();
+        }
         return withSecurityHeaders(
-          new Response(JSON.stringify({ status: "ready", database: row?.ok === 1, runtime: "cloudflare-workers-d1" }), {
+          new Response(JSON.stringify({ status: "ready", database: ok, runtime: "cloudflare-workers-d1" }), {
             headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
           })
         );

@@ -68,7 +68,7 @@ export async function handleDashboardSnapshot(request, env) {
   const selected = winEnd;
 
   const cacheKey = `${winStart}:${winEnd}:${todayIso}`;
-  const cacheTtlSec = isReadSaverActive() ? 300 : winEnd >= todayIso ? 120 : 600;
+  const cacheTtlSec = isReadSaverActive() ? 600 : winEnd >= todayIso ? 300 : 1800;
   const cacheTtlMs = cacheTtlSec * 1000;
   const cached = SNAPSHOT_CACHE.get(cacheKey);
   if (cached && Date.now() - cached.ts < cacheTtlMs) {

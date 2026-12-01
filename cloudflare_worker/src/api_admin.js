@@ -868,6 +868,20 @@ async function handleFirstCheckAlerts(env) {
   if (nowTs < lateCutoff) {
     return jsonResp({ date: today, deadline: "09:00 AM", deadline_passed: false, count: 0, items: [] });
   }
+  const kvKey = `fca:${today}`;
+  if (env.SO_CACHE) {
+    try {
+      const hit = await env.SO_CACHE.get(kvKey);
+      if (hit) {
+        return new Response(hit, {
+          status: 200,
+          headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Cache": "HIT-KV" },
+        });
+      }
+    } catch {
+      // non-fatal
+    }
+  }
   const [rosterRes, pinsRes, leavesRes, groupsRes] = await Promise.all([
     db.prepare("SELECT employee, uid, name, region, dealer, position FROM so_roster_v1 WHERE active = 1").all(),
     db.prepare("SELECT chat, uid, at, data FROM so_events_v1 WHERE kind = 'pin' AND at >= ? AND at <= ? ORDER BY at ASC, mid ASC").bind(`${today} 00:00:00`, nowTs).all(),
@@ -908,7 +922,20 @@ async function handleFirstCheckAlerts(env) {
     });
   }
   items.sort((a, b) => b.minutes_late - a.minutes_late);
-  return jsonResp({ date: today, deadline: "09:00 AM", deadline_passed: true, count: items.length, items });
+  const payload = JSON.stringify({ date: today, deadline: "09:00 AM", deadline_passed: true, count: items.length, items });
+  if (env.SO_CACHE) {
+    const hr = nowD.getUTCHours();
+    const ttl = hr >= 10 ? 900 : 300;
+    try {
+      await env.SO_CACHE.put(kvKey, payload, { expirationTtl: ttl });
+    } catch {
+      // non-fatal
+    }
+  }
+  return new Response(payload, {
+    status: 200,
+    headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Cache": "MISS" },
+  });
 }
 
 // --- 6. PLANS & ACTUAL PLAN ---
@@ -1272,8 +1299,21 @@ export async function handleAdminRoutes(request, env, path) {
     return jsonResp({ employee_id: emp, deleted: true, history_retained: true });
   }
 
-  // Performance
-  if (path === "/api/v1/admin/performance" && method === "GET") return handlePerformance(request, env);
+  // Performance (180s KV cache)
+  if (path === "/api/v1/admin/performance" && method === "GET") {
+    const u = new URL(request.url);
+    const kvKey = `perf:${u.searchParams.toString()}`;
+    if (env.SO_CACHE) {
+      const hit = await env.SO_CACHE.get(kvKey).catch(() => null);
+      if (hit) return new Response(hit, { status: 200, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Cache": "HIT-KV" } });
+    }
+    const resp = await handlePerformance(request, env);
+    if (resp.status === 200 && env.SO_CACHE) {
+      const txt = await resp.clone().text();
+      await env.SO_CACHE.put(kvKey, txt, { expirationTtl: 180 }).catch(() => {});
+    }
+    return resp;
+  }
 
   // Plans
   if (path === "/api/v1/admin/plans" && method === "GET") return handleGetPlans(env);
@@ -1394,8 +1434,21 @@ export async function handleAdminRoutes(request, env, path) {
     return jsonResp({ employee_id: person.employee, cleared_rows: res.meta?.changes || 0, start, end: end || null, changed_by: actor });
   }
 
-  // Miss Report & Written Reason
-  if (path === "/api/v1/admin/miss-report" && method === "GET") return handleMissReport(request, env);
+  // Miss Report & Written Reason (120s KV cache)
+  if (path === "/api/v1/admin/miss-report" && method === "GET") {
+    const u = new URL(request.url);
+    const kvKey = `miss:${u.searchParams.toString()}`;
+    if (env.SO_CACHE) {
+      const hit = await env.SO_CACHE.get(kvKey).catch(() => null);
+      if (hit) return new Response(hit, { status: 200, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Cache": "HIT-KV" } });
+    }
+    const resp = await handleMissReport(request, env);
+    if (resp.status === 200 && env.SO_CACHE) {
+      const txt = await resp.clone().text();
+      await env.SO_CACHE.put(kvKey, txt, { expirationTtl: 120 }).catch(() => {});
+    }
+    return resp;
+  }
   if (path.startsWith("/api/v1/admin/miss-report/") && path.endsWith("/reason")) {
     const empId = decodeURIComponent(path.slice("/api/v1/admin/miss-report/".length, -"/reason".length)).trim();
     if (method === "PUT") {
