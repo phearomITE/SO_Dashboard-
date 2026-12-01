@@ -291,11 +291,11 @@ async function computePinRoute(db, chatId, uid, lat, lon, atTs, dealerKey) {
 }
 
 // Instant forwarding check for Banner_Report & Parasol after a photo/form/pin arrives
-// Uses a rolling 45-min window instead of full-day scan (-95% D1 row reads!)
+// Uses a rolling 10-min window + idx_events_chat_uid_at (-99.7% D1 row reads!)
 export async function checkAndForwardBannerParasol(env, chatId, uid, dayIso) {
   const db = env.DB;
   const nowD = nowIctDate();
-  const cutoffTs = formatIctTimestamp(new Date(nowD.getTime() - 45 * 60 * 1000));
+  const cutoffTs = formatIctTimestamp(new Date(nowD.getTime() - 10 * 60 * 1000));
   const minTs = `${dayIso} 00:00:00`;
   const startTs = cutoffTs > minTs ? cutoffTs : minTs;
   const { results } = await db

@@ -913,6 +913,18 @@ async function syncPendingMasterRoster(env) {
   }
 }
 
+async function ensureChatUidAtIndex(env) {
+  if (!env.SO_CACHE || !env.DB) return;
+  try {
+    const done = await env.SO_CACHE.get("idx_chat_uid_at_v1");
+    if (done === "1") return;
+    await env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_events_chat_uid_at ON so_events_v1(chat, uid, at)").run();
+    await env.SO_CACHE.put("idx_chat_uid_at_v1", "1");
+  } catch (err) {
+    console.warn("ensureChatUidAtIndex deferred:", err?.message);
+  }
+}
+
 export async function handleScheduled(event, env, ctx) {
   const cron = event.cron || "*/5 * * * *";
   if (cron === "0 9 * * 1-5") {
@@ -927,6 +939,7 @@ export async function handleScheduled(event, env, ctx) {
   ctx.waitUntil(
     (async () => {
       const hr = nowIctDate().getUTCHours();
+      await ensureChatUidAtIndex(env);
       await syncPendingMasterRoster(env);
       await runHermesQuotaGuard(env);
       await enforceHolidayPauseGuard(env);
