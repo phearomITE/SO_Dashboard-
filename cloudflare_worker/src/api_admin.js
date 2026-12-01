@@ -825,17 +825,32 @@ async function handleMissReport(request, env) {
 
   items.sort((a, b) => b.total_miss - a.total_miss || a.name.localeCompare(b.name));
 
+  const totalVisitAll = items.reduce((n, x) => n + Number(x.total_visit || 0), 0);
+  const soWithMiss = items.filter((x) => x.total_miss > 0).length;
+  const soWritten = items.filter((x) => x.has_written_reason).length;
+  const soNotWritten = items.filter((x) => x.not_written_count > 0).length;
+
   return jsonResp({
     start,
     end,
     date: start,
+    summary: {
+      total_so: items.length,
+      so_miss_report: soWithMiss,
+      total_visit: totalVisitAll,
+      total_miss: totMiss,
+      written_reasons: totWritten,
+      not_written_reasons: totNotWritten,
+      written_so_count: soWritten,
+      not_written_so_count: soNotWritten,
+    },
     totals: {
       total_so: items.length,
       total_miss: totMiss,
       written: totWritten,
       not_written: totNotWritten,
-      so_with_miss: items.filter((x) => x.total_miss > 0).length,
-      so_written: items.filter((x) => x.has_written_reason).length,
+      so_with_miss: soWithMiss,
+      so_written: soWritten,
     },
     controllers: [...allControllers].sort(),
     items,
@@ -1422,6 +1437,58 @@ export async function handleAdminRoutes(request, env, path) {
       needs_review: rows.filter((x) => x.is_reason === null || x.is_reason === undefined).length,
       items: rows,
     });
+  }
+  if (path === "/api/v1/admin/reasons/users" && method === "GET") {
+    const url = new URL(request.url);
+    const today = formatIctDate();
+    const start = url.searchParams.get("start") || url.searchParams.get("day") || today;
+    const end = url.searchParams.get("end") || start;
+    const regF = (url.searchParams.get("region") || "").trim().toUpperCase() || null;
+    const dlrF = (url.searchParams.get("dealer") || "").trim().toUpperCase() || null;
+    const states = await getStatesByPrefix(db, "reason_review:");
+    const byUser = new Map();
+    for (const x of Object.values(states)) {
+      if (!x) continue;
+      const d = String(x.date || "");
+      if (d < start || d > end) continue;
+      const reg = String(x.region || "").trim().toUpperCase();
+      const dlr = String(x.dealer || "").trim().toUpperCase();
+      if (regF && reg !== regF) continue;
+      if (dlrF && dlr !== dlrF) continue;
+      const key = String(x.employee_id || x.telegram_id || x.name || "");
+      if (!key) continue;
+      let cur = byUser.get(key);
+      if (!cur) {
+        cur = {
+          employee_id: x.employee_id || "",
+          telegram_id: x.telegram_id || null,
+          name: x.name || "—",
+          region: reg,
+          dealer: dlr,
+          reply_count: 0,
+          has_reason: false,
+          lines: [],
+        };
+        byUser.set(key, cur);
+      }
+      cur.reply_count += 1;
+      const txt = String(x.text || x.reason || "").trim();
+      if (txt) {
+        cur.has_reason = true;
+        if (!cur.lines.includes(txt)) cur.lines.push(txt);
+      }
+    }
+    const items = [...byUser.values()].map((u) => ({
+      employee_id: u.employee_id,
+      telegram_id: u.telegram_id,
+      name: u.name,
+      region: u.region,
+      dealer: u.dealer,
+      reply_count: u.reply_count,
+      has_reason: u.has_reason,
+      summary: u.lines.join("\n"),
+    }));
+    return jsonResp({ start, end, date: start, count: items.length, items });
   }
 
   // First Check Alerts
