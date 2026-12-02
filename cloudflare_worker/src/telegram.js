@@ -792,17 +792,18 @@ async function handleAuthCallbackQuery(env, cb) {
     label = "❌ Denied / Revoked";
   }
 
-  await kv.put(
-    `auth_perm:${email}`,
-    JSON.stringify({
-      email,
-      status,
-      scope,
-      allowed_pages,
-      updated_by: fromUid,
-      updated_at: formatIctIso(),
-    })
-  );
+  const permPayload = {
+    email,
+    status,
+    scope,
+    allowed_pages,
+    updated_by: fromUid,
+    updated_at: formatIctIso(),
+  };
+  if (env.DB) {
+    await putState(env.DB, `auth_perm:${email}`, permPayload).catch(() => {});
+  }
+  await kv.put(`auth_perm:${email}`, JSON.stringify(permPayload));
 
   await tgCall(env, "answerCallbackQuery", {
     callback_query_id: cb.id,

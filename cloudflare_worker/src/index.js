@@ -68,32 +68,38 @@ function roleForEmail(email) {
   return FULL_ACCESS_EMAILS.has(normalizeEmail(email)) ? "admin" : "user";
 }
 
-async function resolveUserAccess(kv, email) {
+async function resolveUserAccess(env, email) {
   const clean = normalizeEmail(email);
   if (FULL_ACCESS_EMAILS.has(clean)) {
     return { role: "admin", status: "approved", scope: "all", allowed_pages: ALL_PAGES };
   }
-  if (!kv) {
+  let perm = null;
+  if (env.DB) {
+    try {
+      const row = await env.DB.prepare("SELECT data FROM so_states_v1 WHERE key = ?").bind(`auth_perm:${clean}`).first();
+      if (row?.data) perm = JSON.parse(row.data);
+    } catch {
+      // fallback to KV below
+    }
+  }
+  if (!perm && env.SO_CACHE) {
+    const raw = await env.SO_CACHE.get(`auth_perm:${clean}`);
+    if (raw) {
+      try { perm = JSON.parse(raw); } catch {}
+    }
+  }
+  if (!perm) {
     return { role: "user", status: "pending", scope: "none", allowed_pages: [] };
   }
-  const raw = await kv.get(`auth_perm:${clean}`);
-  if (!raw) {
-    return { role: "user", status: "pending", scope: "none", allowed_pages: [] };
-  }
-  try {
-    const perm = JSON.parse(raw);
-    const scope = perm.scope || "none";
-    const status = perm.status || (scope !== "none" ? "approved" : "pending");
-    const allowed = Array.isArray(perm.allowed_pages) && perm.allowed_pages.length ? perm.allowed_pages : pagesForScope(scope);
-    return {
-      role: scope === "all" || scope === "so" ? "admin" : "cctv_viewer",
-      status,
-      scope,
-      allowed_pages: status === "approved" ? allowed : [],
-    };
-  } catch {
-    return { role: "user", status: "pending", scope: "none", allowed_pages: [] };
-  }
+  const scope = perm.scope || "none";
+  const status = perm.status || (scope !== "none" ? "approved" : "pending");
+  const allowed = Array.isArray(perm.allowed_pages) && perm.allowed_pages.length ? perm.allowed_pages : pagesForScope(scope);
+  return {
+    role: scope === "all" || scope === "so" ? "admin" : "cctv_viewer",
+    status,
+    scope,
+    allowed_pages: status === "approved" ? allowed : [],
+  };
 }
 
 async function sendTelegramLoginApprovalAlert(env, email, reqId, existingAccess) {
@@ -226,7 +232,7 @@ async function handleAuthRoutes(request, env, path) {
     try {
       const sess = JSON.parse(raw);
       const email = normalizeEmail(sess.email);
-      const access = await resolveUserAccess(kv, email);
+      const access = await resolveUserAccess(env, email);
       return json({
         authenticated: true,
         email,
@@ -322,7 +328,7 @@ async function handleAuthRoutes(request, env, path) {
 
     await kv.delete(`auth_otp:${email}`);
     const token = randomHex(24);
-    const access = await resolveUserAccess(kv, email);
+    const access = await resolveUserAccess(env, email);
     const expiresAt = new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString();
     await kv.put(`auth_sess:${token}`, JSON.stringify({ email, role: access.role, expires_at: expiresAt }), { expirationTtl: 7 * 24 * 3600 });
 
