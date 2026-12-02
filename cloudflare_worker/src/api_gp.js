@@ -568,6 +568,9 @@ function buildZip(files) {
 }
 
 function buildSheetFromTemplate(payload, isDealer, tplSheet) {
+  const cStr = (ref, v, s = 0) => `<c r="${ref}" t="inlineStr" s="${s}"><is><t>${xmlEsc(v)}</t></is></c>`;
+  const cNum = (ref, v, s = 0) => `<c r="${ref}" s="${s}"><v>${Number(v || 0)}</v></c>`;
+  const cFrm = (ref, f, v, s = 0) => `<c r="${ref}" s="${s}"><f>${xmlEsc(f)}</f><v>${Number(v || 0)}</v></c>`;
   const ds = tplSheet.dataStyles || {};
   const ts = tplSheet.totalStyles || {};
   const sD = (col) => (ds[col] != null ? Number(ds[col]) : 0);
