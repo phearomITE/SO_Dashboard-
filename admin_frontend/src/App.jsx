@@ -1,5 +1,5 @@
 import TelegramConnections from './TelegramConnections.jsx';
-import { sessionFetch } from "./dashboardSession.js";
+import { sessionFetch, restoreSession, logoutSession } from "./dashboardSession.js";
 import ActualPlan from "./ActualPlan.jsx";
 import ReasonSummaryPage from './ReasonSummaryPage.jsx';
 import DashboardErrorBoundary from './DashboardErrorBoundary.jsx';
@@ -7,6 +7,8 @@ import GPReport from './GPReport.jsx';
 import HistoryRecoveryCard from './HistoryRecoveryCard.jsx';
 import HermesAgentCard from './HermesAgentCard.jsx';
 import CctvMapPage from './CctvMapPage.jsx';
+import CctvOverviewPage from './CctvOverviewPage.jsx';
+import LoginPage from './LoginPage.jsx';
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
@@ -35,6 +37,10 @@ import {
   X,
   Check,
   VideoCamera,
+  CaretDown,
+  CaretRight,
+  SignOut,
+  ChartPieSlice,
 } from "@phosphor-icons/react";
 import {
   ResponsiveContainer,
@@ -101,7 +107,7 @@ const dealers = Object.entries(dealerGroups).flatMap(([region, list]) =>
 );
 const nav = [
   ["Live Map Check In", MapPin],
-  ["CCTV Map", VideoCamera],
+  ["CCTV", VideoCamera],
   ["Performance", ChartBar],
   ["Master Sale", Stack],
   ["Plan Sale", CalendarBlank],
@@ -109,6 +115,11 @@ const nav = [
   ["Reason Summary", WarningCircle],
   ["Report GP", CalendarBlank],
   ["Setting", Gear],
+];
+
+const CCTV_SUBPAGES = [
+  ["CCTV Overview", "Overview", ChartPieSlice],
+  ["CCTV Map", "Map", MapPin],
 ];
 
 function cambodiaMapPosition(latitude, longitude) {
@@ -122,7 +133,7 @@ function cambodiaMapPosition(latitude, longitude) {
   };
 }
 
-function Header({ page, apiHealth, onOpenAlert }) {
+function Header({ page, apiHealth, onOpenAlert, isAdmin }) {
   const [now, setNow] = useState(() => new Date());
   const [firstCheckAlerts, setFirstCheckAlerts] = useState(null);
   const [notificationOpen, setNotificationOpen] = useState(false);
@@ -132,6 +143,7 @@ function Header({ page, apiHealth, onOpenAlert }) {
     return () => clearInterval(timer);
   }, []);
   useEffect(() => {
+    if (!isAdmin) return undefined;
     let active = true;
     const refresh = () => adminApi("/api/v1/admin/first-check-alerts")
       .then(result => { if (active) setFirstCheckAlerts(result); })
@@ -139,7 +151,7 @@ function Header({ page, apiHealth, onOpenAlert }) {
     refresh();
     const timer = setInterval(() => { if (!document.hidden) refresh(); }, 120000);
     return () => { active = false; clearInterval(timer); };
-  }, []);
+  }, [isAdmin]);
   useEffect(() => {
     if (!notificationOpen) return undefined;
     const closeOnOutsideClick = event => {
@@ -164,24 +176,26 @@ function Header({ page, apiHealth, onOpenAlert }) {
           <b>●</b>Cambodia Time (ICT) · {timeLabel}
         </span>
         <input className="search" placeholder="Search SO, dealer, location…" />
-        <div className="notification-wrap" ref={notificationRef}>
-          <button className="icon-btn notification-button" aria-label={`${firstCheckAlerts?.count || 0} first-check alerts`}
-            aria-expanded={notificationOpen} onClick={() => setNotificationOpen(value => !value)}>
-            <Bell size={18} />
-            {firstCheckAlerts?.count > 0 && <span className="notification-count">{firstCheckAlerts.count > 99 ? "99+" : firstCheckAlerts.count}</span>}
-          </button>
-          {notificationOpen && <section className="notification-popover" role="dialog" aria-label="First check-in alerts">
-            <div className="notification-heading"><div><b>Late check-ins (after 9:00 AM)</b><small>First check-in 9:01 AM+ · {firstCheckAlerts?.date || "Today"}</small></div>
-              <span className={firstCheckAlerts?.count ? "notification-total is-alert" : "notification-total"}>{firstCheckAlerts?.count || 0}</span></div>
-            {firstCheckAlerts?.error ? <p className="notification-empty">Alerts could not be loaded. Try again shortly.</p> :
-              firstCheckAlerts?.deadline_passed === false ? <p className="notification-empty">Late check-in monitoring starts after 9:00 AM ICT.</p> :
-              firstCheckAlerts?.items?.length ? <div className="notification-list">{firstCheckAlerts.items.map(item => <button type="button" className="notification-item notification-action" key={`${item.employee_id}-${item.telegram_id || ""}`} onClick={() => { onOpenAlert(item); setNotificationOpen(false); }} aria-label={`Show ${item.real_name || item.employee_id} on live map`}>
-                <div className="notification-item-top"><b>{item.real_name || "Sales user"}</b><span className="notification-kind is-late">Late ({item.first_check_time})</span></div>
-                <small>{item.employee_id} · {item.region} / {item.dealer} · {item.telegram_group}</small>
-                <p>First check-in at {item.first_check_time}{item.minutes_late ? ` (${item.minutes_late} min late)` : ""}<span className="notification-open-map">View on map ↗</span></p>
-              </button>)}</div> : <p className="notification-empty">No late check-ins after 9:00 AM.</p>}
-          </section>}
-        </div>
+        {isAdmin && (
+          <div className="notification-wrap" ref={notificationRef}>
+            <button className="icon-btn notification-button" aria-label={`${firstCheckAlerts?.count || 0} first-check alerts`}
+              aria-expanded={notificationOpen} onClick={() => setNotificationOpen(value => !value)}>
+              <Bell size={18} />
+              {firstCheckAlerts?.count > 0 && <span className="notification-count">{firstCheckAlerts.count > 99 ? "99+" : firstCheckAlerts.count}</span>}
+            </button>
+            {notificationOpen && <section className="notification-popover" role="dialog" aria-label="First check-in alerts">
+              <div className="notification-heading"><div><b>Late check-ins (after 9:00 AM)</b><small>First check-in 9:01 AM+ · {firstCheckAlerts?.date || "Today"}</small></div>
+                <span className={firstCheckAlerts?.count ? "notification-total is-alert" : "notification-total"}>{firstCheckAlerts?.count || 0}</span></div>
+              {firstCheckAlerts?.error ? <p className="notification-empty">Alerts could not be loaded. Try again shortly.</p> :
+                firstCheckAlerts?.deadline_passed === false ? <p className="notification-empty">Late check-in monitoring starts after 9:00 AM ICT.</p> :
+                firstCheckAlerts?.items?.length ? <div className="notification-list">{firstCheckAlerts.items.map(item => <button type="button" className="notification-item notification-action" key={`${item.employee_id}-${item.telegram_id || ""}`} onClick={() => { onOpenAlert(item); setNotificationOpen(false); }} aria-label={`Show ${item.real_name || item.employee_id} on live map`}>
+                  <div className="notification-item-top"><b>{item.real_name || "Sales user"}</b><span className="notification-kind is-late">Late ({item.first_check_time})</span></div>
+                  <small>{item.employee_id} · {item.region} / {item.dealer} · {item.telegram_group}</small>
+                  <p>First check-in at {item.first_check_time}{item.minutes_late ? ` (${item.minutes_late} min late)` : ""}<span className="notification-open-map">View on map ↗</span></p>
+                </button>)}</div> : <p className="notification-empty">No late check-ins after 9:00 AM.</p>}
+            </section>}
+          </div>
+        )}
         <span className={`sa-conn-pill ${apiHealth !== "ready" ? "is-warn" : ""}`}>
           <i aria-hidden="true" />
           {apiHealth === "ready" ? "Database connected" : apiHealth === "checking" ? "Checking…" : "Unavailable"}
@@ -190,11 +204,16 @@ function Header({ page, apiHealth, onOpenAlert }) {
     </header>
   );
 }
-function Sidebar({ page, setPage, apiHealth }) {
-  const databaseLabel = apiHealth === "ready" ? "PostgreSQL connected" :
-    apiHealth === "checking" ? "Checking database" : "Database/API error";
-  const workspaceItems = nav.filter(([name]) => name !== "Setting");
-  const managementItems = nav.filter(([name]) => name === "Setting");
+function Sidebar({ page, setPage, apiHealth, session, onLogout }) {
+  const isAdmin = session?.role === "admin";
+  const [cctvOpen, setCctvOpen] = useState(true);
+  const workspaceItems = isAdmin
+    ? nav.filter(([name]) => name !== "Setting")
+    : nav.filter(([name]) => name === "CCTV");
+  const managementItems = isAdmin ? nav.filter(([name]) => name === "Setting") : [];
+  const isCctvActive = page === "CCTV Overview" || page === "CCTV Map";
+  const userInitials = (session?.email || "SO").slice(0, 2).toUpperCase();
+
   return (
     <aside className="sidebar">
       <div className="sa-brand-logo">
@@ -203,48 +222,119 @@ function Sidebar({ page, setPage, apiHealth }) {
       <div className="sa-workspace-card">
         <span className="sa-workspace-icon"><SquaresFour size={18} weight="duotone" /></span>
         <div>
-          <b>SO Alert Bot</b>
-          <small>Operations workspace</small>
+          <b>{isAdmin ? "SO Alert Bot" : "CCTV Monitor"}</b>
+          <small>{isAdmin ? "Operations workspace" : "CCTV workspace"}</small>
         </div>
       </div>
       <nav className="nav" aria-label="Workspace navigation">
         <h2 className="sa-nav-group">WORKSPACE</h2>
-        {workspaceItems.map(([name, Icon]) => (
-          <motion.button
-            whileHover={{ x: 2 }}
-            whileTap={{ scale: 0.99 }}
-            key={name}
-            className={page === name ? "active" : ""}
-            aria-label={name} title={name} aria-current={page === name ? "page" : undefined}
-            onClick={() => setPage(name)}
-          >
-            <Icon size={18} />
-            <span>{name}</span>
-            {page === name && <i className="sa-nav-dot" aria-hidden="true" />}
-          </motion.button>
-        ))}
-        <h2 className="sa-nav-group sa-nav-group-spaced">MANAGEMENT</h2>
-        {managementItems.map(([name, Icon]) => (
-          <motion.button
-            whileHover={{ x: 2 }}
-            whileTap={{ scale: 0.99 }}
-            key={name}
-            className={page === name ? "active" : ""}
-            aria-label={name} title={name} aria-current={page === name ? "page" : undefined}
-            onClick={() => setPage(name)}
-          >
-            <Icon size={18} />
-            <span>{name}</span>
-            {page === name && <i className="sa-nav-dot" aria-hidden="true" />}
-          </motion.button>
-        ))}
+        {workspaceItems.map(([name, Icon]) => {
+          if (name === "CCTV") {
+            return (
+              <div key="CCTV" style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                <motion.button
+                  whileHover={{ x: 2 }}
+                  whileTap={{ scale: 0.99 }}
+                  className={isCctvActive ? "active" : ""}
+                  aria-expanded={cctvOpen}
+                  onClick={() => {
+                    setCctvOpen((v) => !v);
+                    if (!isCctvActive) setPage("CCTV Overview");
+                  }}
+                >
+                  {cctvOpen ? <CaretDown size={14} weight="bold" /> : <CaretRight size={14} weight="bold" />}
+                  <Icon size={18} />
+                  <span>CCTV</span>
+                </motion.button>
+                {cctvOpen && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 2, paddingLeft: 20 }}>
+                    {CCTV_SUBPAGES.map(([pageId, label, SubIcon]) => (
+                      <motion.button
+                        whileHover={{ x: 2 }}
+                        whileTap={{ scale: 0.99 }}
+                        key={pageId}
+                        className={page === pageId ? "active" : ""}
+                        aria-label={label}
+                        title={`CCTV ${label}`}
+                        aria-current={page === pageId ? "page" : undefined}
+                        onClick={() => setPage(pageId)}
+                        style={{ paddingTop: 7, paddingBottom: 7, fontSize: 13 }}
+                      >
+                        <SubIcon size={16} />
+                        <span>{label}</span>
+                        {page === pageId && <i className="sa-nav-dot" aria-hidden="true" />}
+                      </motion.button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          }
+          return (
+            <motion.button
+              whileHover={{ x: 2 }}
+              whileTap={{ scale: 0.99 }}
+              key={name}
+              className={page === name ? "active" : ""}
+              aria-label={name} title={name} aria-current={page === name ? "page" : undefined}
+              onClick={() => setPage(name)}
+            >
+              <Icon size={18} />
+              <span>{name}</span>
+              {page === name && <i className="sa-nav-dot" aria-hidden="true" />}
+            </motion.button>
+          );
+        })}
+        {managementItems.length > 0 && (
+          <>
+            <h2 className="sa-nav-group sa-nav-group-spaced">MANAGEMENT</h2>
+            {managementItems.map(([name, Icon]) => (
+              <motion.button
+                whileHover={{ x: 2 }}
+                whileTap={{ scale: 0.99 }}
+                key={name}
+                className={page === name ? "active" : ""}
+                aria-label={name} title={name} aria-current={page === name ? "page" : undefined}
+                onClick={() => setPage(name)}
+              >
+                <Icon size={18} />
+                <span>{name}</span>
+                {page === name && <i className="sa-nav-dot" aria-hidden="true" />}
+              </motion.button>
+            ))}
+          </>
+        )}
       </nav>
-      <div className="sa-side-footer">
-        <span className="sa-side-avatar">SO</span>
-        <div>
-          <b>Operations Center</b>
-          <small>{databaseLabel}</small>
+      <div className="sa-side-footer" style={{ justifyContent: "space-between", gap: 8 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 9, minWidth: 0 }}>
+          <span className="sa-side-avatar">{userInitials}</span>
+          <div style={{ minWidth: 0 }}>
+            <b style={{ display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: 12 }}>
+              {session?.email || "User"}
+            </b>
+            <small>{isAdmin ? "Full Admin" : "CCTV Access"}</small>
+          </div>
         </div>
+        <button
+          type="button"
+          onClick={onLogout}
+          title="Sign out"
+          aria-label="Sign out"
+          style={{
+            border: "1px solid #d5e0ec",
+            background: "#fff",
+            color: "#475569",
+            borderRadius: 7,
+            width: 30,
+            height: 30,
+            display: "grid",
+            placeItems: "center",
+            cursor: "pointer",
+            flexShrink: 0,
+          }}
+        >
+          <SignOut size={15} />
+        </button>
       </div>
     </aside>
   );
@@ -2282,10 +2372,41 @@ function ALPage() {
 }
 
 export default function App() {
+  const [session, setSession] = useState(null);
+  const [authLoading, setAuthLoading] = useState(true);
   const [page, setPage] = useState("Live Map Check In");
   const [mapTarget, setMapTarget] = useState(null);
   const [apiHealth, setApiHealth] = useState("checking");
+
   useEffect(() => {
+    let active = true;
+    restoreSession()
+      .then((s) => {
+        if (!active) return;
+        if (s?.authenticated) {
+          setSession(s);
+          if (s.role !== "admin") setPage("CCTV Overview");
+        } else {
+          setSession(null);
+        }
+      })
+      .finally(() => {
+        if (active) setAuthLoading(false);
+      });
+    return () => { active = false; };
+  }, []);
+
+  const isAdmin = session?.role === "admin";
+
+  // Enforce RBAC: non-admin emails can only view CCTV Overview & CCTV Map
+  useEffect(() => {
+    if (session?.authenticated && !isAdmin && page !== "CCTV Overview" && page !== "CCTV Map") {
+      setPage("CCTV Overview");
+    }
+  }, [session, isAdmin, page]);
+
+  useEffect(() => {
+    if (!session?.authenticated) return undefined;
     let active = true;
     const checkHealth = async () => {
       try {
@@ -2297,46 +2418,79 @@ export default function App() {
       }
     };
     checkHealth();
-    const timer = setInterval(checkHealth, 30000);
+    const timer = setInterval(checkHealth, 60000);
     return () => { active = false; clearInterval(timer); };
-  }, []);
+  }, [session?.authenticated]);
+
+  async function handleLogout() {
+    await logoutSession();
+    setSession(null);
+  }
+
+  if (authLoading) {
+    return (
+      <div style={{ minHeight: "100vh", display: "grid", placeItems: "center", fontFamily: "'DM Sans', sans-serif", color: "#475569", fontSize: 14 }}>
+        Checking session...
+      </div>
+    );
+  }
+
+  if (!session?.authenticated) {
+    return (
+      <LoginPage
+        onSuccess={(s) => {
+          setSession(s);
+          setPage(s?.role === "admin" ? "Live Map Check In" : "CCTV Overview");
+        }}
+      />
+    );
+  }
+
+  const effectivePage = !isAdmin && page !== "CCTV Overview" && page !== "CCTV Map" ? "CCTV Overview" : page;
   const content =
-    page === "Live Map Check In" ? (
+    effectivePage === "Live Map Check In" ? (
       <LiveMap target={mapTarget} />
-    ) : page === "CCTV Map" ? (
+    ) : effectivePage === "CCTV Overview" ? (
+      <CctvOverviewPage onOpenMap={() => setPage("CCTV Map")} />
+    ) : effectivePage === "CCTV Map" ? (
       <CctvMapPage />
-    ) : page === "Performance" ? (
+    ) : effectivePage === "Performance" ? (
       <Performance />
-    ) : page === "Master Sale" ? (
+    ) : effectivePage === "Master Sale" ? (
       <Master />
-    ) : page === "Plan Sale" ? (
+    ) : effectivePage === "Plan Sale" ? (
       <Plan />
-    ) : page === "AL" ? (
+    ) : effectivePage === "AL" ? (
       <ALPage />
-    ) : page === "Report GP" ? (
+    ) : effectivePage === "Report GP" ? (
       <GPReport api={adminApi} />
-    ) : page === "Reason Summary" ? (
+    ) : effectivePage === "Reason Summary" ? (
       <ReasonSummary />
     ) : (
       <SettingsPage />
     );
   return (
     <div className="app">
-      <Sidebar {...{ page, setPage, apiHealth }} />
+      <Sidebar page={effectivePage} setPage={setPage} apiHealth={apiHealth} session={session} onLogout={handleLogout} />
       <main className="main">
-        <Header page={page} apiHealth={apiHealth} onOpenAlert={item=>{setMapTarget({...item, nonce:Date.now()});setPage("Live Map Check In");}} />
+        <Header
+          page={effectivePage}
+          apiHealth={apiHealth}
+          isAdmin={isAdmin}
+          onOpenAlert={item => { setMapTarget({ ...item, nonce: Date.now() }); setPage("Live Map Check In"); }}
+        />
         <div className="content">
           
           <AnimatePresence mode="wait">
             <motion.div
-              className={`workspace-page page-${page.toLowerCase().replaceAll(' ', '-')}`}
-              key={`${page}:${page === "Live Map Check In" ? mapTarget?.nonce || 0 : 0}`}
+              className={`workspace-page page-${effectivePage.toLowerCase().replaceAll(' ', '-')}`}
+              key={`${effectivePage}:${effectivePage === "Live Map Check In" ? mapTarget?.nonce || 0 : 0}`}
               initial={{ opacity: 0, y: 7 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -5 }}
               transition={{ duration: 0.2 }}
             >
-              <DashboardErrorBoundary resetKey={page}>{content}</DashboardErrorBoundary>
+              <DashboardErrorBoundary resetKey={effectivePage}>{content}</DashboardErrorBoundary>
             </motion.div>
           </AnimatePresence>
         </div>
