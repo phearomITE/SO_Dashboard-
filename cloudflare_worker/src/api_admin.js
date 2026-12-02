@@ -1764,6 +1764,7 @@ export async function handleAdminRoutes(request, env, path) {
     const fetchList = [
       { key: "asset:/static/cctv-master.json", url: `${base}/app/static/cctv-master.json` },
       { key: "asset:/static/master-so-roster.json", url: `${base}/data/master_so_roster.json` },
+      { key: "asset:/static/gp-template-parts.json", url: `${base}/app/static/gp-template-parts.json` },
     ];
     if (jsMatch) fetchList.push({ key: `asset:/assets/${jsMatch[1]}`, url: `${base}/app/static/admin/assets/${jsMatch[1]}` });
     if (cssMatch) fetchList.push({ key: `asset:/assets/${cssMatch[1]}`, url: `${base}/app/static/admin/assets/${cssMatch[1]}` });

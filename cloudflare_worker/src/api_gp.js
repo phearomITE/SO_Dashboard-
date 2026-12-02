@@ -567,7 +567,137 @@ function buildZip(files) {
   return out;
 }
 
-export function buildGpXlsxBytes(payload) {
+function buildSheetFromTemplate(payload, isDealer, tplSheet) {
+  const ds = tplSheet.dataStyles || {};
+  const ts = tplSheet.totalStyles || {};
+  const sD = (col) => (ds[col] != null ? Number(ds[col]) : 0);
+  const sT = (col) => (ts[col] != null ? Number(ts[col]) : 0);
+  const dateLabel = payload.start === payload.end ? formatDateDMY(payload.start).replaceAll("/", ".") : `${formatDateDMY(payload.start).replaceAll("/", ".")} - ${formatDateDMY(payload.end).replaceAll("/", ".")}`;
+  const headerXml = String(tplSheet.headerRows || "").replaceAll("{{DATE_LABEL}}", xmlEsc(dateLabel));
+  const dataAttrs = tplSheet.dataRowAttrs || "";
+  const totalAttrs = tplSheet.totalRowAttrs || "";
+
+  const rows = [headerXml];
+  const dataRows = isDealer ? payload.dealers : payload.regions;
+  dataRows.forEach((item, idx) => {
+    const r = 10 + idx;
+    const cells = [
+      cStr(`B${r}`, item.region, sD("B")),
+      cStr(`C${r}`, isDealer ? item.dealer : "", sD("C")),
+      cFrm(`D${r}`, `E${r}+F${r}`, item.total_all_so, sD("D")),
+      cNum(`E${r}`, item.so, sD("E")),
+      cNum(`F${r}`, item.ss, sD("F")),
+      cFrm(`G${r}`, `MAX(0,D${r}-H${r})`, item.al, sD("G")),
+      cNum(`H${r}`, item.active, sD("H")),
+      cNum(`I${r}`, item.district, sD("I")),
+      cNum(`J${r}`, item.commune, sD("J")),
+      cNum(`K${r}`, item.outlets, sD("K")),
+      cFrm(`L${r}`, `IFERROR(ROUND(K${r}/H${r},0),0)`, item.avg_outlets, sD("L")),
+    ];
+    for (const m of REPORT_METRICS) {
+      OUTLET_TYPES.forEach((ot, i) => {
+        const col = colLetter(m.col + i);
+        cells.push(cNum(`${col}${r}`, item.metrics?.[`${m.key}:${ot}`] || 0, sD(col)));
+      });
+    }
+    cells.push(cStr(`AS${r}`, "", sD("AS")));
+    rows.push(`<row r="${r}"${dataAttrs}>${cells.join("")}</row>`);
+  });
+
+  const totRow = 10 + dataRows.length;
+  const lastRow = totRow - 1;
+  const tot = isDealer ? payload.dealer_total : payload.region_total;
+  const totAvg = tot.active > 0 ? Math.round(tot.outlets / tot.active) : 0;
+  const tCells = [
+    cStr(`B${totRow}`, "Grand Total", sT("B")),
+    cStr(`C${totRow}`, "", sT("C")),
+    cFrm(`D${totRow}`, `SUM(D10:D${lastRow})`, tot.total_all_so, sT("D")),
+    cFrm(`E${totRow}`, `SUM(E10:E${lastRow})`, tot.so, sT("E")),
+    cFrm(`F${totRow}`, `SUM(F10:F${lastRow})`, tot.ss, sT("F")),
+    cFrm(`G${totRow}`, `SUM(G10:G${lastRow})`, tot.al, sT("G")),
+    cFrm(`H${totRow}`, `SUM(H10:H${lastRow})`, tot.active, sT("H")),
+    cFrm(`I${totRow}`, `SUM(I10:I${lastRow})`, tot.district, sT("I")),
+    cFrm(`J${totRow}`, `SUM(J10:J${lastRow})`, tot.commune, sT("J")),
+    cFrm(`K${totRow}`, `SUM(K10:K${lastRow})`, tot.outlets, sT("K")),
+    cFrm(`L${totRow}`, `IFERROR(ROUND(K${totRow}/H${totRow},0),0)`, totAvg, sT("L")),
+  ];
+  for (const m of REPORT_METRICS) {
+    OUTLET_TYPES.forEach((ot, i) => {
+      const col = colLetter(m.col + i);
+      tCells.push(cFrm(`${col}${totRow}`, `SUM(${col}10:${col}${lastRow})`, tot.metrics?.[`${m.key}:${ot}`] || 0, sT(col)));
+    });
+  }
+  tCells.push(cStr(`AS${totRow}`, "", sT("AS")));
+  rows.push(`<row r="${totRow}"${totalAttrs}>${tCells.join("")}</row>`);
+
+  // Ensure B{totRow}:C{totRow} merge matches actual Grand Total row if needed
+  let suffix = String(tplSheet.suffix || "");
+  if (!isDealer) {
+    // Region sheet has B10:C10..B18:C18 merges
+    const extraMerges = [];
+    for (let r = 10; r <= totRow; r++) extraMerges.push(`B${r}:C${r}`);
+    const mMatch = suffix.match(/<mergeCells count="(\d+)">([\s\S]*?)<\/mergeCells>/);
+    if (mMatch) {
+      const existing = mMatch[2];
+      const toAdd = extraMerges.filter((ref) => !existing.includes(`ref="${ref}"`)).map((ref) => `<mergeCell ref="${ref}"/>`).join("");
+      const newCount = Number(mMatch[1]) + extraMerges.filter((ref) => !existing.includes(`ref="${ref}"`)).length;
+      suffix = suffix.replace(mMatch[0], `<mergeCells count="${newCount}">${existing}${toAdd}</mergeCells>`);
+    }
+  }
+
+  return `${tplSheet.prefix}<sheetData>${rows.join("")}</sheetData>${suffix}`;
+}
+
+export function buildGpXlsxBytes(payload, tplParts = null) {
+  if (tplParts && tplParts.stylesXml && tplParts.sheet1 && tplParts.sheet2) {
+    const zipEntries = [
+      [
+        "[Content_Types].xml",
+        `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Default Extension="xml" ContentType="application/xml"/>
+<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+<Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
+${tplParts.themeXml ? '<Override PartName="/xl/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>' : ""}
+</Types>`,
+      ],
+      [
+        "_rels/.rels",
+        `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>`,
+      ],
+      [
+        "xl/workbook.xml",
+        `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+<sheets>
+<sheet name="Report GP" sheetId="1" r:id="rId1"/>
+<sheet name="Report with Dealer" sheetId="2" r:id="rId2"/>
+</sheets>
+</workbook>`,
+      ],
+      [
+        "xl/_rels/workbook.xml.rels",
+        `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>
+<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+${tplParts.themeXml ? '<Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="theme/theme1.xml"/>' : ""}
+</Relationships>`,
+      ],
+      ["xl/styles.xml", tplParts.stylesXml],
+      ...(tplParts.themeXml ? [["xl/theme/theme1.xml", tplParts.themeXml]] : []),
+      ["xl/worksheets/sheet1.xml", buildSheetFromTemplate(payload, false, tplParts.sheet1)],
+      ["xl/worksheets/sheet2.xml", buildSheetFromTemplate(payload, true, tplParts.sheet2)],
+    ];
+    return buildZip(zipEntries);
+  }
   const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
 <fonts count="4">
@@ -655,7 +785,14 @@ export async function handleGpRoutes(request, env, path) {
   }
   if (path === "/api/v1/admin/gp/live-download") {
     const data = await buildLiveGpStructured(env.DB, start, end);
-    const bytes = buildGpXlsxBytes(data);
+    let tplParts = null;
+    if (env.SO_CACHE) {
+      const rawTpl = await env.SO_CACHE.get("asset:/static/gp-template-parts.json").catch(() => null);
+      if (rawTpl) {
+        try { tplParts = JSON.parse(rawTpl); } catch {}
+      }
+    }
+    const bytes = buildGpXlsxBytes(data, tplParts);
     const fname = data.start === data.end ? `report_gp_${data.start}.xlsx` : `report_gp_${data.start}_to_${data.end}.xlsx`;
     return new Response(bytes, {
       headers: {
