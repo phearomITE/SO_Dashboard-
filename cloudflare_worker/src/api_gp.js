@@ -304,9 +304,11 @@ export async function buildLiveGpStructured(db, startIso, endIso) {
   }
 
   const totAllSo = totSo + totSs;
-  const totAl = autoAl ? Math.max(0, totAllSo - totActive) : regionsOut.reduce((a, r) => a + r.al, 0);
-  const regAvgSum = regionsOut.reduce((a, r) => a + r.avg_outlets, 0);
-  const dlrAvgSum = dealersOut.reduce((a, d) => a + d.avg_outlets, 0);
+  const totAl = regionsOut.reduce((a, r) => a + r.al, 0);
+  const dlrTotAl = dealersOut.reduce((a, d) => a + d.al, 0);
+  const totAvg = totActive > 0 ? Math.round(totOutlets / totActive) : 0;
+  const regAvgSum = totAvg;
+  const dlrAvgSum = totAvg;
 
   const result = {
     start: winStart,
