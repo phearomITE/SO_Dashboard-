@@ -1649,6 +1649,18 @@ export async function handleAdminRoutes(request, env, path) {
     }
     return jsonResp({ saved: true, chat_id: Number(body.chat_id) });
   }
+  if (path === "/api/v1/admin/telegram/refresh-webhook" && method === "POST") {
+    const origin = new URL(request.url).origin;
+    const webhookUrl = `${origin}/telegram/webhook`;
+    const payload = {
+      url: webhookUrl,
+      allowed_updates: ["message", "edited_message", "callback_query"],
+      ...(env.TELEGRAM_WEBHOOK_SECRET ? { secret_token: env.TELEGRAM_WEBHOOK_SECRET } : {}),
+    };
+    const res = await tgCall(env, "setWebhook", payload);
+    const info = await tgCall(env, "getWebhookInfo", {});
+    return jsonResp({ ok: true, setWebhook: res, webhookInfo: { url: info.url, allowed_updates: info.allowed_updates, pending_update_count: info.pending_update_count } });
+  }
 
   // Hermes AI endpoints
   if (path === "/api/v1/admin/hermes/status" && method === "GET") return handleHermesStatus(env);

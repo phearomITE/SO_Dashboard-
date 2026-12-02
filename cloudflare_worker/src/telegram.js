@@ -748,7 +748,9 @@ async function handleAuthCallbackQuery(env, cb) {
     .map((x) => Number(x.trim()))
     .filter((n) => Number.isFinite(n) && n > 0);
 
-  if (!adminIds.includes(fromUid)) {
+  const centralId = Number(env.CENTRAL_ALERT_CHAT_ID || -1003887339884);
+  const inCentralGroup = Number(cb.message?.chat?.id || 0) === centralId;
+  if (!adminIds.includes(fromUid) && !inCentralGroup) {
     await tgCall(env, "answerCallbackQuery", {
       callback_query_id: cb.id,
       text: "Only Admin can approve dashboard access.",

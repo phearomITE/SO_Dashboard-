@@ -2412,14 +2412,19 @@ export default function App() {
   );
   const hasSoAccess = allowedPages.includes("Live Map Check In");
 
-  // Auto-poll session every 4s while waiting for Admin Telegram approval (0 D1 reads — KV only)
+  // Auto-poll session every 2s while waiting for Admin Telegram approval (0 D1 reads — KV only)
   useEffect(() => {
     if (!session?.authenticated) return undefined;
-    const intervalMs = session.status === "approved" ? 60000 : 4000;
+    const intervalMs = session.status === "approved" ? 60000 : 2000;
     const timer = setInterval(() => {
       if (document.hidden) return;
       restoreSession().then((fresh) => {
-        if (fresh?.authenticated) setSession(fresh);
+        if (fresh?.authenticated) {
+          setSession(fresh);
+          if (fresh.status === "approved" && Array.isArray(fresh.allowed_pages) && fresh.allowed_pages.length) {
+            setPage((cur) => (fresh.allowed_pages.includes(cur) ? cur : fresh.allowed_pages[0]));
+          }
+        }
       });
     }, intervalMs);
     return () => clearInterval(timer);
@@ -2527,7 +2532,7 @@ export default function App() {
                 marginBottom: 16,
               }}
             >
-              Checking approval status automatically every 4 seconds...
+              Checking approval status automatically every 2 seconds (auto-redirects once approved)...
             </div>
           )}
           <div style={{ display: "flex", gap: 8, justifyContent: "center" }}>
