@@ -34,6 +34,11 @@ function normalizeDateDisplay(raw) {
   return s;
 }
 
+function formatShortDate(iso) {
+  const m = String(iso || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : String(iso || "—");
+}
+
 export default function CctvOverviewPage({ onOpenMap }) {
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -259,7 +264,7 @@ export default function CctvOverviewPage({ onOpenMap }) {
           <label style={labelStyle}>Date</label>
           <select style={inputStyle} value={dateFilter} onChange={(e) => setDateFilter(e.target.value)}>
             <option value="ALL">All Dates ({opts.dates.length})</option>
-            {opts.dates.map((d) => <option key={d} value={d}>{d}</option>)}
+            {opts.dates.map((d) => <option key={d} value={d}>{formatShortDate(d)}</option>)}
           </select>
         </div>
         <div>
@@ -338,19 +343,46 @@ export default function CctvOverviewPage({ onOpenMap }) {
         </div>
       </div>
 
-      {/* Compact KPI Row */}
+      {/* Compact Clickable KPI Row */}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(6, minmax(0, 1fr))", gap: 8 }}>
         {[
-          { label: "Total CCTV", value: analytics.total.toLocaleString(), color: "#0f2b46", bg: "#eef5ff", icon: VideoCamera },
-          { label: `Working (${analytics.pct}%)`, value: analytics.working.toLocaleString(), color: "#15803d", bg: "#ecfdf5", icon: CheckCircle },
-          { label: "Not Working", value: analytics.notWorking.toLocaleString(), color: "#dc2626", bg: "#fef2f2", icon: WarningCircle },
+          { label: "Total CCTV", value: analytics.total.toLocaleString(), color: "#0f2b46", bg: "#eef5ff", icon: VideoCamera, clickStatus: "ALL" },
+          { label: `Working (${analytics.pct}%)`, value: analytics.working.toLocaleString(), color: "#15803d", bg: "#ecfdf5", icon: CheckCircle, clickStatus: "Working" },
+          { label: "Not Working", value: analytics.notWorking.toLocaleString(), color: "#dc2626", bg: "#fef2f2", icon: WarningCircle, clickStatus: "Not Working" },
           { label: "GPS Sites", value: analytics.gpsSites.toLocaleString(), color: "#0369a1", bg: "#f0f9ff", icon: MapPin },
           { label: "Sub-Locations", value: analytics.subLocations.toLocaleString(), color: "#156454", bg: "#e7f5f0", icon: Buildings },
           { label: "Provinces", value: analytics.provinces.toLocaleString(), color: "#4338ca", bg: "#eef2ff", icon: Buildings },
         ].map((k) => {
           const Icon = k.icon;
+          const clickable = Boolean(k.clickStatus);
+          const isActive =
+            (k.clickStatus === "Working" && statusFilter === "Working") ||
+            (k.clickStatus === "Not Working" && statusFilter === "Not Working");
+          const handleClick = () => {
+            if (!clickable) return;
+            if (k.clickStatus === "ALL") setStatusFilter("ALL");
+            else setStatusFilter((cur) => (cur === k.clickStatus ? "ALL" : k.clickStatus));
+          };
           return (
-            <div key={k.label} style={{ ...cardStyle, padding: "8px 10px", display: "flex", alignItems: "center", gap: 8 }}>
+            <div
+              key={k.label}
+              role={clickable ? "button" : undefined}
+              tabIndex={clickable ? 0 : undefined}
+              onClick={handleClick}
+              onKeyDown={(e) => { if (clickable && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); handleClick(); } }}
+              title={clickable ? (isActive ? "Click to show all statuses" : `Click to filter ${k.clickStatus}`) : undefined}
+              style={{
+                ...cardStyle,
+                padding: "8px 10px",
+                display: "flex",
+                alignItems: "center",
+                gap: 8,
+                cursor: clickable ? "pointer" : "default",
+                border: isActive ? `1.5px solid ${k.color}` : cardStyle.border,
+                boxShadow: isActive ? `0 0 0 3px ${k.bg}` : cardStyle.boxShadow,
+                transition: "border-color .15s, box-shadow .15s, transform .12s",
+              }}
+            >
               <div style={{ width: 28, height: 28, borderRadius: 7, background: k.bg, color: k.color, display: "grid", placeItems: "center", flexShrink: 0 }}>
                 <Icon size={15} weight="duotone" />
               </div>
@@ -456,7 +488,7 @@ export default function CctvOverviewPage({ onOpenMap }) {
                         {up}%
                       </span>
                     </td>
-                    <td style={{ padding: "7px 10px", color: "#64748b" }}>{s.latestDate || "—"}</td>
+                    <td style={{ padding: "7px 10px", color: "#64748b" }}>{formatShortDate(s.latestDate)}</td>
                   </tr>
                 );
               })}

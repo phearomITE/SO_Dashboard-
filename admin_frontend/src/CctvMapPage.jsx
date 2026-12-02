@@ -45,6 +45,11 @@ function normalizeDateDisplay(raw) {
   return s;
 }
 
+function formatShortDate(iso) {
+  const m = String(iso || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : String(iso || "—");
+}
+
 function escapeHtml(s) {
   return String(s || "")
     .replace(/&/g, "&amp;")
@@ -468,7 +473,7 @@ export default function CctvMapPage() {
             <span style="color:#64748b;">Commune:</span><span>${escapeHtml(site.commune || "—")}</span>
             <span style="color:#64748b;">Cameras:</span><span><b style="color:#15803d;">${site.working} Working</b> · <b style="color:#dc2626;">${site.notWorking} Not Working</b> (${site.total})</span>
             <span style="color:#64748b;">Inspected by:</span><span>${escapeHtml(inspectorStr)}</span>
-            <span style="color:#64748b;">Latest Date:</span><span>${escapeHtml(latestDate)}</span>
+            <span style="color:#64748b;">Latest Date:</span><span>${escapeHtml(formatShortDate(latestDate))}</span>
             <span style="color:#64748b;">GPS:</span><a href="${gmapsUrl}" target="_blank" rel="noreferrer" style="color:#0867e8;font-weight:700;">${site.lat}, ${site.lon}</a>
           </div>
         </div>
@@ -678,7 +683,7 @@ export default function CctvMapPage() {
             <option value="ALL">All Dates ({filterOptions.dates.length})</option>
             {filterOptions.dates.map((d) => (
               <option key={d} value={d}>
-                {d}
+                {formatShortDate(d)}
               </option>
             ))}
           </select>
@@ -903,7 +908,7 @@ export default function CctvMapPage() {
         </div>
       )}
 
-      {/* Compact KPI Strip (matching Live Map Check In) */}
+      {/* Compact Clickable KPI Strip (matching Live Map Check In) */}
       <div
         style={{
           display: "grid",
@@ -912,17 +917,31 @@ export default function CctvMapPage() {
         }}
       >
         {[
-          { label: "Total CCTV", value: kpis.total.toLocaleString(), color: "#0f2b46", bg: "#eef5ff", icon: VideoCamera },
-          { label: `Working (${kpis.pct}%)`, value: kpis.working.toLocaleString(), color: "#15803d", bg: "#ecfdf5", icon: CheckCircle },
-          { label: "Not Working", value: kpis.notWorking.toLocaleString(), color: "#dc2626", bg: "#fef2f2", icon: WarningCircle },
+          { label: "Total CCTV", value: kpis.total.toLocaleString(), color: "#0f2b46", bg: "#eef5ff", icon: VideoCamera, clickStatus: "ALL" },
+          { label: `Working (${kpis.pct}%)`, value: kpis.working.toLocaleString(), color: "#15803d", bg: "#ecfdf5", icon: CheckCircle, clickStatus: "Working" },
+          { label: "Not Working", value: kpis.notWorking.toLocaleString(), color: "#dc2626", bg: "#fef2f2", icon: WarningCircle, clickStatus: "Not Working" },
           { label: "GPS Sites", value: siteClusters.length.toLocaleString(), color: "#0369a1", bg: "#f0f9ff", icon: MapPin },
           { label: "Sub-Locations", value: kpis.sites.toLocaleString(), color: "#156454", bg: "#e7f5f0", icon: Buildings },
           { label: "Business Units", value: kpis.bus.toLocaleString(), color: "#4338ca", bg: "#eef2ff", icon: Buildings },
         ].map((k) => {
           const Icon = k.icon;
+          const clickable = Boolean(k.clickStatus);
+          const isActive =
+            (k.clickStatus === "Working" && statusFilter === "Working") ||
+            (k.clickStatus === "Not Working" && statusFilter === "Not Working");
+          const handleClick = () => {
+            if (!clickable) return;
+            if (k.clickStatus === "ALL") setStatusFilter("ALL");
+            else setStatusFilter((cur) => (cur === k.clickStatus ? "ALL" : k.clickStatus));
+          };
           return (
             <div
               key={k.label}
+              role={clickable ? "button" : undefined}
+              tabIndex={clickable ? 0 : undefined}
+              onClick={handleClick}
+              onKeyDown={(e) => { if (clickable && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); handleClick(); } }}
+              title={clickable ? (isActive ? "Click to show all statuses" : `Click to filter ${k.clickStatus}`) : undefined}
               style={{
                 ...cardStyle,
                 padding: "7px 10px",
@@ -930,6 +949,10 @@ export default function CctvMapPage() {
                 alignItems: "center",
                 gap: 8,
                 minHeight: 46,
+                cursor: clickable ? "pointer" : "default",
+                border: isActive ? `1.5px solid ${k.color}` : cardStyle.border,
+                boxShadow: isActive ? `0 0 0 3px ${k.bg}` : cardStyle.boxShadow,
+                transition: "border-color .15s, box-shadow .15s",
               }}
             >
               <div
@@ -1218,7 +1241,7 @@ export default function CctvMapPage() {
                           >
                             {cam._status_norm}
                           </span>
-                          <div style={{ fontSize: 9.5, color: "#64748b", marginTop: 2 }}>{cam._date_norm || "—"}</div>
+                          <div style={{ fontSize: 9.5, color: "#64748b", marginTop: 2 }}>{formatShortDate(cam._date_norm)}</div>
                         </td>
                         <td style={{ padding: "5px 6px", verticalAlign: "top", whiteSpace: "nowrap", textAlign: "right" }}>
                           {cam.lat != null && cam.lon != null ? (
