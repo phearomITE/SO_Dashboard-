@@ -278,7 +278,7 @@ async function computePinRoute(env, chatId, uid, lat, lon, atTs, dealerKey) {
   let distanceKm = hv < 0.1 ? Math.max(0.01, Number(hv.toFixed(2))) : Number((hv * 1.18).toFixed(2));
   let geometry = [];
   try {
-    const osrmUrl = `https://router.project-osrm.org/route/v1/driving/${prevLon},${prevLat};${lon},${lat}?overview=simplified&geometries=geojson`;
+    const osrmUrl = `https://router.project-osrm.org/route/v1/driving/${prevLon},${prevLat};${lon},${lat}?overview=simplified&continue_straight=false&geometries=geojson`;
     const resp = await fetch(osrmUrl, { headers: { "User-Agent": "SO-Alert-Bot/2.0" } });
     if (resp.ok) {
       const data = await resp.json();

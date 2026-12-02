@@ -462,7 +462,7 @@ export async function handleDashboardRoutes(request, env) {
   const uid = Number(url.searchParams.get("telegram_id") || 0);
   if (!uid) return jsonResp({ date: day, telegram_id: 0, routes: [] });
 
-  const kvKey = `route_v2:${day}:${uid}`;
+  const kvKey = `route_v3:${day}:${uid}`;
   if (env.SO_CACHE) {
     const cached = await env.SO_CACHE.get(kvKey).catch(() => null);
     if (cached) {
@@ -521,7 +521,7 @@ export async function handleDashboardRoutes(request, env) {
     const coordStr = slice.map((w) => `${w.lon},${w.lat}`).join(";");
     try {
       const resp = await fetch(
-        `https://router.project-osrm.org/route/v1/driving/${coordStr}?overview=full&steps=true&geometries=geojson`,
+        `https://router.project-osrm.org/route/v1/driving/${coordStr}?overview=full&steps=true&continue_straight=false&geometries=geojson`,
         { headers: { "User-Agent": "SO-Alert-Bot/2.0" } }
       );
       if (resp.ok) {
@@ -617,7 +617,7 @@ export async function handleDashboardRoadRoute(request) {
   if (!cleaned.includes(";")) return jsonResp({ geometry: [], legs_km: [], total_km: null });
 
   try {
-    const resp = await fetch(`https://router.project-osrm.org/route/v1/driving/${cleaned}?overview=full&geometries=geojson`, {
+    const resp = await fetch(`https://router.project-osrm.org/route/v1/driving/${cleaned}?overview=full&continue_straight=false&geometries=geojson`, {
       headers: { "User-Agent": "SO-Alert-Bot/2.0" },
     });
     if (!resp.ok) return jsonResp({ geometry: [], legs_km: [], total_km: null });
