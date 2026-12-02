@@ -572,7 +572,7 @@ function buildSheetFromTemplate(payload, isDealer, tplSheet) {
   const ts = tplSheet.totalStyles || {};
   const sD = (col) => (ds[col] != null ? Number(ds[col]) : 0);
   const sT = (col) => (ts[col] != null ? Number(ts[col]) : 0);
-  const dateLabel = payload.start === payload.end ? formatDateDMY(payload.start).replaceAll("/", ".") : `${formatDateDMY(payload.start).replaceAll("/", ".")} - ${formatDateDMY(payload.end).replaceAll("/", ".")}`;
+  const dateLabel = payload.date_label || (payload.start === payload.end ? payload.start.split("-").reverse().join(".") : `${payload.start.split("-").reverse().join(".")} - ${payload.end.split("-").reverse().join(".")}`);
   const headerXml = String(tplSheet.headerRows || "").replaceAll("{{DATE_LABEL}}", xmlEsc(dateLabel));
   const dataAttrs = tplSheet.dataRowAttrs || "";
   const totalAttrs = tplSheet.totalRowAttrs || "";
