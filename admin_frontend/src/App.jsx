@@ -205,14 +205,24 @@ function Header({ page, apiHealth, onOpenAlert, isAdmin }) {
   );
 }
 function Sidebar({ page, setPage, apiHealth, session, onLogout }) {
-  const isAdmin = session?.role === "admin";
+  const allowedSet = useMemo(() => new Set(session?.allowed_pages || []), [session?.allowed_pages]);
+  const hasCctv = allowedSet.has("CCTV Overview") || allowedSet.has("CCTV Map");
+  const isAdmin = allowedSet.has("Live Map Check In");
   const [cctvOpen, setCctvOpen] = useState(true);
-  const workspaceItems = isAdmin
-    ? nav.filter(([name]) => name !== "Setting")
-    : nav.filter(([name]) => name === "CCTV");
-  const managementItems = isAdmin ? nav.filter(([name]) => name === "Setting") : [];
+  const workspaceItems = nav.filter(([name]) => {
+    if (name === "Setting") return false;
+    if (name === "CCTV") return hasCctv;
+    return allowedSet.has(name);
+  });
+  const managementItems = nav.filter(([name]) => name === "Setting" && allowedSet.has("Setting"));
   const isCctvActive = page === "CCTV Overview" || page === "CCTV Map";
   const userInitials = (session?.email || "SO").slice(0, 2).toUpperCase();
+  const roleLabel =
+    session?.scope === "all"
+      ? "All Pages"
+      : session?.scope === "so"
+      ? "SO Pages"
+      : "CCTV Access";
 
   return (
     <aside className="sidebar">
@@ -312,7 +322,7 @@ function Sidebar({ page, setPage, apiHealth, session, onLogout }) {
             <b style={{ display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: 12 }}>
               {session?.email || "User"}
             </b>
-            <small>{isAdmin ? "Full Admin" : "CCTV Access"}</small>
+            <small>{roleLabel}</small>
           </div>
         </div>
         <button
@@ -2396,17 +2406,34 @@ export default function App() {
     return () => { active = false; };
   }, []);
 
-  const isAdmin = session?.role === "admin";
+  const allowedPages = useMemo(
+    () => (Array.isArray(session?.allowed_pages) ? session.allowed_pages : []),
+    [session?.allowed_pages]
+  );
+  const hasSoAccess = allowedPages.includes("Live Map Check In");
 
-  // Enforce RBAC: non-admin emails can only view CCTV Overview & CCTV Map
-  useEffect(() => {
-    if (session?.authenticated && !isAdmin && page !== "CCTV Overview" && page !== "CCTV Map") {
-      setPage("CCTV Overview");
-    }
-  }, [session, isAdmin, page]);
-
+  // Auto-poll session every 4s while waiting for Admin Telegram approval (0 D1 reads — KV only)
   useEffect(() => {
     if (!session?.authenticated) return undefined;
+    const intervalMs = session.status === "approved" ? 60000 : 4000;
+    const timer = setInterval(() => {
+      if (document.hidden) return;
+      restoreSession().then((fresh) => {
+        if (fresh?.authenticated) setSession(fresh);
+      });
+    }, intervalMs);
+    return () => clearInterval(timer);
+  }, [session?.authenticated, session?.status]);
+
+  // Enforce per-user allowed_pages
+  useEffect(() => {
+    if (session?.authenticated && session?.status === "approved" && allowedPages.length > 0 && !allowedPages.includes(page)) {
+      setPage(allowedPages[0]);
+    }
+  }, [session?.authenticated, session?.status, allowedPages, page]);
+
+  useEffect(() => {
+    if (!session?.authenticated || session?.status !== "approved") return undefined;
     let active = true;
     const checkHealth = async () => {
       try {
@@ -2420,7 +2447,7 @@ export default function App() {
     checkHealth();
     const timer = setInterval(checkHealth, 60000);
     return () => { active = false; clearInterval(timer); };
-  }, [session?.authenticated]);
+  }, [session?.authenticated, session?.status]);
 
   async function handleLogout() {
     await logoutSession();
@@ -2440,13 +2467,111 @@ export default function App() {
       <LoginPage
         onSuccess={(s) => {
           setSession(s);
-          setPage(s?.role === "admin" ? "Live Map Check In" : "CCTV Overview");
+          const firstAllowed = Array.isArray(s?.allowed_pages) && s.allowed_pages.length ? s.allowed_pages[0] : "CCTV Overview";
+          setPage(firstAllowed);
         }}
       />
     );
   }
 
-  const effectivePage = !isAdmin && page !== "CCTV Overview" && page !== "CCTV Map" ? "CCTV Overview" : page;
+  if (session.status !== "approved" || allowedPages.length === 0) {
+    const isDenied = session.status === "denied";
+    return (
+      <div
+        style={{
+          minHeight: "100vh",
+          display: "grid",
+          placeItems: "center",
+          padding: 20,
+          background: "linear-gradient(145deg, #f3f7f6 0%, #e7f1ee 50%, #f8fafc 100%)",
+          fontFamily: "'DM Sans', 'Kantumruy Pro', sans-serif",
+        }}
+      >
+        <div
+          style={{
+            width: "100%",
+            maxWidth: 440,
+            background: "#fff",
+            borderRadius: 18,
+            border: "1px solid #dce7e3",
+            boxShadow: "0 20px 50px rgba(15, 43, 70, 0.10)",
+            padding: "28px 26px",
+            textAlign: "center",
+          }}
+        >
+          <img
+            src="/assets/cmfb-logo.png"
+            alt="Chip Mong FoodBev"
+            style={{ width: 50, height: 50, objectFit: "contain", marginBottom: 12 }}
+          />
+          <h2 style={{ margin: "0 0 8px", fontSize: 19, fontWeight: 800, color: isDenied ? "#b91c1c" : "#0f2b46" }}>
+            {isDenied ? "Access Denied by Admin" : "Waiting for Admin Approval"}
+          </h2>
+          <p style={{ margin: "0 0 14px", fontSize: 13.5, color: "#475569", lineHeight: 1.55 }}>
+            Signed in as <b>{session.email}</b>.
+            <br />
+            {isDenied
+              ? "Your dashboard access was declined or revoked by the administrator on Telegram."
+              : "A Telegram approval alert has been sent to the Admin. This page will unlock automatically once the Admin selects which pages you can view."}
+          </p>
+          {!isDenied && (
+            <div
+              style={{
+                padding: "9px 12px",
+                borderRadius: 10,
+                background: "#ecfdf5",
+                border: "1px solid #a7f3d0",
+                color: "#065f46",
+                fontSize: 12,
+                fontWeight: 600,
+                marginBottom: 16,
+              }}
+            >
+              Checking approval status automatically every 4 seconds...
+            </div>
+          )}
+          <div style={{ display: "flex", gap: 8, justifyContent: "center" }}>
+            <button
+              type="button"
+              onClick={() => restoreSession().then((fresh) => { if (fresh?.authenticated) setSession(fresh); })}
+              style={{
+                height: 38,
+                padding: "0 16px",
+                borderRadius: 9,
+                border: "none",
+                background: "#156454",
+                color: "#fff",
+                fontSize: 13,
+                fontWeight: 700,
+                cursor: "pointer",
+              }}
+            >
+              Refresh Status
+            </button>
+            <button
+              type="button"
+              onClick={handleLogout}
+              style={{
+                height: 38,
+                padding: "0 16px",
+                borderRadius: 9,
+                border: "1px solid #cbd5e1",
+                background: "#fff",
+                color: "#334155",
+                fontSize: 13,
+                fontWeight: 600,
+                cursor: "pointer",
+              }}
+            >
+              Sign Out
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const effectivePage = allowedPages.includes(page) ? page : allowedPages[0];
   const content =
     effectivePage === "Live Map Check In" ? (
       <LiveMap target={mapTarget} />
@@ -2476,7 +2601,7 @@ export default function App() {
         <Header
           page={effectivePage}
           apiHealth={apiHealth}
-          isAdmin={isAdmin}
+          isAdmin={hasSoAccess}
           onOpenAlert={item => { setMapTarget({ ...item, nonce: Date.now() }); setPage("Live Map Check In"); }}
         />
         <div className="content">

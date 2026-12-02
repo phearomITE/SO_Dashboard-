@@ -36,6 +36,26 @@ const FULL_ACCESS_EMAILS = new Set([
   "phearom.ra@chipmongfoodbev.com",
 ]);
 
+const SO_PAGES = [
+  "Live Map Check In",
+  "Performance",
+  "Master Sale",
+  "Plan Sale",
+  "AL",
+  "Reason Summary",
+  "Report GP",
+  "Setting",
+];
+const CCTV_PAGES = ["CCTV Overview", "CCTV Map"];
+const ALL_PAGES = ["Live Map Check In", ...CCTV_PAGES, ...SO_PAGES.slice(1)];
+
+function pagesForScope(scope) {
+  if (scope === "all") return ALL_PAGES;
+  if (scope === "so") return SO_PAGES;
+  if (scope === "cctv") return CCTV_PAGES;
+  return [];
+}
+
 function normalizeEmail(raw) {
   return String(raw || "").trim().toLowerCase();
 }
@@ -45,7 +65,100 @@ function isValidEmail(email) {
 }
 
 function roleForEmail(email) {
-  return FULL_ACCESS_EMAILS.has(normalizeEmail(email)) ? "admin" : "cctv_viewer";
+  return FULL_ACCESS_EMAILS.has(normalizeEmail(email)) ? "admin" : "user";
+}
+
+async function resolveUserAccess(kv, email) {
+  const clean = normalizeEmail(email);
+  if (FULL_ACCESS_EMAILS.has(clean)) {
+    return { role: "admin", status: "approved", scope: "all", allowed_pages: ALL_PAGES };
+  }
+  if (!kv) {
+    return { role: "user", status: "pending", scope: "none", allowed_pages: [] };
+  }
+  const raw = await kv.get(`auth_perm:${clean}`);
+  if (!raw) {
+    return { role: "user", status: "pending", scope: "none", allowed_pages: [] };
+  }
+  try {
+    const perm = JSON.parse(raw);
+    const scope = perm.scope || "none";
+    const status = perm.status || (scope !== "none" ? "approved" : "pending");
+    const allowed = Array.isArray(perm.allowed_pages) && perm.allowed_pages.length ? perm.allowed_pages : pagesForScope(scope);
+    return {
+      role: scope === "all" || scope === "so" ? "admin" : "cctv_viewer",
+      status,
+      scope,
+      allowed_pages: status === "approved" ? allowed : [],
+    };
+  } catch {
+    return { role: "user", status: "pending", scope: "none", allowed_pages: [] };
+  }
+}
+
+async function sendTelegramLoginApprovalAlert(env, email, reqId, existingAccess) {
+  if (!env.TELEGRAM_BOT_TOKEN) return;
+  const adminIds = String(env.GLOBAL_ADMIN_IDS || "5400514256")
+    .split(",")
+    .map((x) => Number(x.trim()))
+    .filter((n) => Number.isFinite(n) && n > 0);
+  const nowStr = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Phnom_Penh",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: true,
+  }).format(new Date());
+  const statusLabel =
+    existingAccess.status === "approved"
+      ? `Currently Allowed: <b>${existingAccess.scope.toUpperCase()}</b>`
+      : existingAccess.status === "denied"
+      ? "Currently: <b>Denied</b>"
+      : "Status: <b>⏳ Waiting for your approval</b>";
+
+  const text =
+    `🔐 <b>Dashboard Login Access Request</b>\n` +
+    `📧 Email: <code>${email}</code>\n` +
+    `🕒 Time: ${nowStr} ICT\n` +
+    `${statusLabel}\n\n` +
+    `Choose which pages this user can view:`;
+
+  const reply_markup = {
+    inline_keyboard: [
+      [{ text: "✅ CCTV Only (Overview & Map)", callback_data: `perm:${reqId}:cctv` }],
+      [{ text: "✅ SO Pages Only (Live Map → Setting)", callback_data: `perm:${reqId}:so` }],
+      [{ text: "✅ Allow All Pages (SO + CCTV)", callback_data: `perm:${reqId}:all` }],
+      [{ text: "❌ Deny / Revoke Access", callback_data: `perm:${reqId}:deny` }],
+    ],
+  };
+
+  let sentToAdmin = false;
+  for (const chatId of adminIds) {
+    try {
+      const res = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ chat_id: chatId, text, parse_mode: "HTML", reply_markup }),
+      });
+      const j = await res.json().catch(() => ({}));
+      if (j.ok) sentToAdmin = true;
+    } catch {
+      // fallback below
+    }
+  }
+  if (!sentToAdmin && env.CENTRAL_ALERT_CHAT_ID) {
+    try {
+      await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ chat_id: Number(env.CENTRAL_ALERT_CHAT_ID), text, parse_mode: "HTML", reply_markup }),
+      });
+    } catch {
+      // non-fatal
+    }
+  }
 }
 
 function randomDigits(len = 6) {
@@ -83,20 +196,24 @@ async function handleAuthRoutes(request, env, path) {
 
   if (path === "/api/v1/auth/session" && method === "GET") {
     const token = getSessionToken(request);
-    if (!token || !kv) return json({ authenticated: false, email: null, role: null });
+    if (!token || !kv) return json({ authenticated: false, email: null, role: null, status: null, allowed_pages: [] });
     const raw = await kv.get(`auth_sess:${token}`);
-    if (!raw) return json({ authenticated: false, email: null, role: null });
+    if (!raw) return json({ authenticated: false, email: null, role: null, status: null, allowed_pages: [] });
     try {
       const sess = JSON.parse(raw);
       const email = normalizeEmail(sess.email);
+      const access = await resolveUserAccess(kv, email);
       return json({
         authenticated: true,
         email,
-        role: roleForEmail(email),
+        role: access.role,
+        status: access.status,
+        scope: access.scope,
+        allowed_pages: access.allowed_pages,
         expires_at: sess.expires_at || null,
       });
     } catch {
-      return json({ authenticated: false, email: null, role: null });
+      return json({ authenticated: false, email: null, role: null, status: null, allowed_pages: [] });
     }
   }
 
@@ -181,12 +298,31 @@ async function handleAuthRoutes(request, env, path) {
 
     await kv.delete(`auth_otp:${email}`);
     const token = randomHex(24);
-    const role = roleForEmail(email);
+    const access = await resolveUserAccess(kv, email);
     const expiresAt = new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString();
-    await kv.put(`auth_sess:${token}`, JSON.stringify({ email, role, expires_at: expiresAt }), { expirationTtl: 7 * 24 * 3600 });
+    await kv.put(`auth_sess:${token}`, JSON.stringify({ email, role: access.role, expires_at: expiresAt }), { expirationTtl: 7 * 24 * 3600 });
+
+    // Alert Admin on Telegram whenever a non-default user logs in so Admin can choose/update allowed pages
+    if (!FULL_ACCESS_EMAILS.has(email)) {
+      const reqId = randomHex(6);
+      await kv.put(`auth_req:${reqId}`, JSON.stringify({ email, created_at: new Date().toISOString() }), { expirationTtl: 7 * 24 * 3600 });
+      if (access.status === "pending") {
+        await kv.put(`auth_perm:${email}`, JSON.stringify({ email, status: "pending", scope: "none", allowed_pages: [], updated_at: new Date().toISOString() }));
+      }
+      await sendTelegramLoginApprovalAlert(env, email, reqId, access);
+    }
 
     return json(
-      { authenticated: true, email, role, token, expires_at: expiresAt },
+      {
+        authenticated: true,
+        email,
+        role: access.role,
+        status: access.status,
+        scope: access.scope,
+        allowed_pages: access.allowed_pages,
+        token,
+        expires_at: expiresAt,
+      },
       200,
       { "Set-Cookie": `so_dash_sess=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Secure; Max-Age=604800` }
     );

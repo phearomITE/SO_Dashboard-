@@ -715,12 +715,126 @@ async function handleCommand(env, msg, text, atTs) {
   }
 }
 
+const AUTH_SO_PAGES = [
+  "Live Map Check In",
+  "Performance",
+  "Master Sale",
+  "Plan Sale",
+  "AL",
+  "Reason Summary",
+  "Report GP",
+  "Setting",
+];
+const AUTH_CCTV_PAGES = ["CCTV Overview", "CCTV Map"];
+const AUTH_ALL_PAGES = ["Live Map Check In", ...AUTH_CCTV_PAGES, ...AUTH_SO_PAGES.slice(1)];
+
+async function handleAuthCallbackQuery(env, cb) {
+  const data = String(cb.data || "");
+  if (!data.startsWith("perm:")) return;
+  const parts = data.split(":");
+  const reqId = parts[1];
+  const action = parts[2];
+  const fromUid = Number(cb.from?.id || 0);
+  const adminIds = String(env.GLOBAL_ADMIN_IDS || "5400514256")
+    .split(",")
+    .map((x) => Number(x.trim()))
+    .filter((n) => Number.isFinite(n) && n > 0);
+
+  if (!adminIds.includes(fromUid)) {
+    await tgCall(env, "answerCallbackQuery", {
+      callback_query_id: cb.id,
+      text: "Only Admin can approve dashboard access.",
+      show_alert: true,
+    }).catch(() => {});
+    return;
+  }
+
+  const kv = env.SO_CACHE;
+  if (!kv) return;
+  const reqRaw = await kv.get(`auth_req:${reqId}`);
+  if (!reqRaw) {
+    await tgCall(env, "answerCallbackQuery", {
+      callback_query_id: cb.id,
+      text: "Request expired. Ask user to sign in again.",
+      show_alert: true,
+    }).catch(() => {});
+    return;
+  }
+  const { email } = JSON.parse(reqRaw);
+  let status = "approved";
+  let scope = action;
+  let allowed_pages = [];
+  let label = "";
+
+  if (action === "cctv") {
+    allowed_pages = AUTH_CCTV_PAGES;
+    label = "✅ Allowed — CCTV Only (Overview & Map)";
+  } else if (action === "so") {
+    allowed_pages = AUTH_SO_PAGES;
+    label = "✅ Allowed — SO Pages Only (Live Map → Setting)";
+  } else if (action === "all") {
+    allowed_pages = AUTH_ALL_PAGES;
+    label = "✅ Allowed — All Pages (SO + CCTV)";
+  } else {
+    status = "denied";
+    scope = "none";
+    allowed_pages = [];
+    label = "❌ Denied / Revoked";
+  }
+
+  await kv.put(
+    `auth_perm:${email}`,
+    JSON.stringify({
+      email,
+      status,
+      scope,
+      allowed_pages,
+      updated_by: fromUid,
+      updated_at: formatIctIso(),
+    })
+  );
+
+  await tgCall(env, "answerCallbackQuery", {
+    callback_query_id: cb.id,
+    text: `${label} (${email})`,
+    show_alert: false,
+  }).catch(() => {});
+
+  if (cb.message?.chat?.id && cb.message?.message_id) {
+    const newText =
+      `🔐 <b>Dashboard Access Updated</b>\n` +
+      `📧 Email: <code>${escapeHtml(email)}</code>\n` +
+      `👤 Updated by: ${escapeHtml(cb.from?.first_name || "Admin")}\n` +
+      `📌 ${label}\n\n` +
+      `Tap any button below anytime to change or revoke access:`;
+    await tgCall(env, "editMessageText", {
+      chat_id: cb.message.chat.id,
+      message_id: cb.message.message_id,
+      text: newText,
+      parse_mode: "HTML",
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: `${action === "cctv" ? "● " : ""}✅ CCTV Only (Overview & Map)`, callback_data: `perm:${reqId}:cctv` }],
+          [{ text: `${action === "so" ? "● " : ""}✅ SO Pages Only (Live Map → Setting)`, callback_data: `perm:${reqId}:so` }],
+          [{ text: `${action === "all" ? "● " : ""}✅ Allow All Pages (SO + CCTV)`, callback_data: `perm:${reqId}:all` }],
+          [{ text: `${action === "deny" ? "● " : ""}❌ Deny / Revoke Access`, callback_data: `perm:${reqId}:deny` }],
+        ],
+      },
+    }).catch(() => {});
+  }
+}
+
 export async function handleTelegramWebhook(request, env, ctx) {
   let update;
   try {
     update = await request.json();
   } catch {
     return new Response("Bad Request", { status: 400 });
+  }
+
+  if (update.callback_query) {
+    ctx.waitUntil(handleAuthCallbackQuery(env, update.callback_query));
+    return new Response(JSON.stringify({ ok: true }), { headers: { "Content-Type": "application/json" } });
   }
 
   const msg = update.message || update.edited_message;
