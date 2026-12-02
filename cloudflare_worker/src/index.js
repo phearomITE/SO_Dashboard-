@@ -134,6 +134,30 @@ async function sendTelegramLoginApprovalAlert(env, email, reqId, existingAccess)
     ],
   };
 
+  const centralChatId = Number(env.CENTRAL_ALERT_CHAT_ID || -1003887339884);
+  const approveTopicRaw = env.SO_CACHE ? await env.SO_CACHE.get("approve_view_page_topic_id") : null;
+  const approveTopicId = Number(approveTopicRaw || env.APPROVE_VIEW_PAGE_TOPIC_ID || 0);
+
+  if (centralChatId && approveTopicId > 0) {
+    try {
+      const res = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          chat_id: centralChatId,
+          message_thread_id: approveTopicId,
+          text,
+          parse_mode: "HTML",
+          reply_markup,
+        }),
+      });
+      const j = await res.json().catch(() => ({}));
+      if (j.ok) return;
+    } catch {
+      // fall through to DM fallback
+    }
+  }
+
   let sentToAdmin = false;
   for (const chatId of adminIds) {
     try {
@@ -148,12 +172,12 @@ async function sendTelegramLoginApprovalAlert(env, email, reqId, existingAccess)
       // fallback below
     }
   }
-  if (!sentToAdmin && env.CENTRAL_ALERT_CHAT_ID) {
+  if (!sentToAdmin && centralChatId) {
     try {
       await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ chat_id: Number(env.CENTRAL_ALERT_CHAT_ID), text, parse_mode: "HTML", reply_markup }),
+        body: JSON.stringify({ chat_id: centralChatId, text, parse_mode: "HTML", reply_markup }),
       });
     } catch {
       // non-fatal

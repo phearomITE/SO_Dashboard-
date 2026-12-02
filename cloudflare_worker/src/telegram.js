@@ -705,6 +705,14 @@ async function handleCommand(env, msg, text, atTs) {
       `• D1 Storage: <b>${st.total_mb.toFixed(2)} MB / 5,000 MB (${st.used_pct.toFixed(2)}%)</b>`;
     return reply(msgText, true);
   }
+  if (cmd === "set_approve_topic") {
+    const tid = Number(msg.message_thread_id || 0);
+    if (!tid) return reply("Please send /set_approve_topic inside the Approve_View_Page topic.");
+    if (env.SO_CACHE) {
+      await env.SO_CACHE.put("approve_view_page_topic_id", String(tid));
+    }
+    return reply(`✅ Connected! All Dashboard Login Access Requests will now be sent to this <b>Approve_View_Page</b> topic (Thread ID: <code>${tid}</code>).`, true);
+  }
   if (cmd === "hermes_summary") {
     const dayArg = parts[0] && /^\d{4}-\d{2}-\d{2}$/.test(parts[0]) ? parts[0] : null;
     const res = await sendDailyHermesSummary(env, dayArg);
@@ -851,6 +859,13 @@ export async function handleTelegramWebhook(request, env, ctx) {
   const text = String(msg.text || msg.caption || "");
   const atTs = msg.date ? unixToIctTimestamp(msg.date) : formatIctTimestamp();
   const db = env.DB;
+
+  // Auto-bind Approve_View_Page topic when any message arrives inside it in Group_SO_Controll
+  const centralId = Number(env.CENTRAL_ALERT_CHAT_ID || -1003887339884);
+  const topicName = String(msg.forum_topic_created?.name || msg.reply_to_message?.forum_topic_created?.name || "").trim();
+  if (chatId === centralId && Number(msg.message_thread_id || 0) > 0 && topicName.toLowerCase() === "approve_view_page" && env.SO_CACHE) {
+    ctx.waitUntil(env.SO_CACHE.put("approve_view_page_topic_id", String(msg.message_thread_id)));
+  }
 
   if (text.trim().startsWith("/")) {
     ctx.waitUntil(handleCommand(env, msg, text, atTs));
