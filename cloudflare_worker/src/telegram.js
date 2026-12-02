@@ -245,12 +245,22 @@ async function reverseGeocodeCached(db, lat, lon) {
 
 const LAST_PIN_CACHE = new Map(); // `${chatId}:${uid}:${day}` -> { lat, lon }
 
-async function computePinRoute(db, chatId, uid, lat, lon, atTs, dealerKey) {
+async function computePinRoute(env, chatId, uid, lat, lon, atTs, dealerKey) {
+  const db = env.DB;
   const dayPrefix = atTs.slice(0, 10);
   const pinKey = `${chatId}:${uid}:${dayPrefix}`;
-  const prev = LAST_PIN_CACHE.get(pinKey) || null;
+  let prev = LAST_PIN_CACHE.get(pinKey) || null;
+  if (!prev && env.SO_CACHE) {
+    try {
+      const raw = await env.SO_CACHE.get(`last_pin:${pinKey}`);
+      if (raw) prev = JSON.parse(raw);
+    } catch {}
+  }
   if (LAST_PIN_CACHE.size > 600) LAST_PIN_CACHE.clear();
   LAST_PIN_CACHE.set(pinKey, { lat, lon });
+  if (env.SO_CACHE) {
+    await env.SO_CACHE.put(`last_pin:${pinKey}`, JSON.stringify({ lat, lon }), { expirationTtl: 86400 }).catch(() => {});
+  }
 
   let prevLat = prev?.lat ?? null,
     prevLon = prev?.lon ?? null,
@@ -939,7 +949,7 @@ export async function handleTelegramWebhook(request, env, ctx) {
           const dealerKey = person.region && person.dealer ? `${person.region}-${person.dealer}` : group?.code || "";
           const [geo, route] = await Promise.all([
             reverseGeocodeCached(db, data.lat, data.lon),
-            computePinRoute(db, chatId, uid, data.lat, data.lon, atTs, dealerKey),
+            computePinRoute(env, chatId, uid, data.lat, data.lon, atTs, dealerKey),
           ]);
           data.geo = geo;
           if (route.distance_km) data.route = route;

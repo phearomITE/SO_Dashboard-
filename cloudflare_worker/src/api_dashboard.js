@@ -236,8 +236,10 @@ export async function handleDashboardSnapshot(request, env) {
     const prevPt = prevCoordByPath.get(pathId) || dealerCoords.get(dlr) || null;
     const hv = prevPt ? haversineKm(prevPt[0], prevPt[1], lat, lon) : null;
     const storedKm = Number(d.route?.distance_km);
+    const isBogusDealerLeg = order > 1 && String(d.route?.kind || "") === "dealer_to_first";
+    const isOutlierKm = hv !== null && Number.isFinite(storedKm) && storedKm > Math.max(0.5, hv * 3.0);
     let finalKm = 0.01;
-    if (Number.isFinite(storedKm) && storedKm > 0) {
+    if (!isBogusDealerLeg && !isOutlierKm && Number.isFinite(storedKm) && storedKm > 0) {
       finalKm = hv !== null && hv < 0.05 && storedKm > 0.5 ? Math.max(0.01, Number(hv.toFixed(2))) : Math.max(0.01, Number(storedKm.toFixed(2)));
     } else if (hv !== null) {
       finalKm = Math.max(0.01, Number((hv < 0.1 ? hv : hv * 1.18).toFixed(2)));
@@ -460,22 +462,114 @@ export async function handleDashboardRoutes(request, env) {
   const uid = Number(url.searchParams.get("telegram_id") || 0);
   if (!uid) return jsonResp({ date: day, telegram_id: 0, routes: [] });
 
+  const kvKey = `route_v2:${day}:${uid}`;
+  if (env.SO_CACHE) {
+    const cached = await env.SO_CACHE.get(kvKey).catch(() => null);
+    if (cached) {
+      return new Response(cached, {
+        status: 200,
+        headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Cache": "HIT-KV" },
+      });
+    }
+  }
+
   const { results } = await db
     .prepare("SELECT id, chat, mid, uid, at, data FROM so_events_v1 WHERE kind = 'pin' AND uid = ? AND at >= ? AND at < ? ORDER BY at, mid")
     .bind(uid, `${day} 00:00:00`, `${addDaysIso(day, 1)} 00:00:00`)
     .all();
 
+  const pins = [];
+  for (const ev of results || []) {
+    const d = parseJson(ev.data, {});
+    const lat = Number(d.lat);
+    const lon = Number(d.lon);
+    if (!isCambodiaCoord(lat, lon)) continue;
+    pins.push({ ev, d, lat, lon, p: d.person || {} });
+  }
+  if (!pins.length) return jsonResp({ date: day, telegram_id: uid, routes: [] });
+
+  // Resolve dealer origin for the first leg (Dealer -> Pin 1) only
+  const firstP = pins[0].p || {};
+  const dealerKey = firstP.region && firstP.dealer ? `${firstP.region}-${firstP.dealer}`.toUpperCase() : "";
+  let dealerOrigin = null;
+  if (dealerKey) {
+    const ov = await getState(db, `dealer_origin:${dealerKey}`, null);
+    if (ov && isCambodiaCoord(ov.lat, ov.lon)) {
+      dealerOrigin = { lat: Number(ov.lat), lon: Number(ov.lon) };
+    } else {
+      const master = await getState(db, "cf_dealers_master", { items: [] });
+      const found = (master.items || []).find((x) => String(x.dealer_key || "").toUpperCase() === dealerKey);
+      if (found && isCambodiaCoord(found.latitude, found.longitude)) {
+        dealerOrigin = { lat: Number(found.latitude), lon: Number(found.longitude) };
+      }
+    }
+  }
+
+  // Build one clean sequential stop-to-stop roadway route: [Dealer (optional), Pin1, Pin2, ..., PinN]
+  // Never jumps back to Dealer mid-day!
+  const waypoints = [];
+  if (dealerOrigin) waypoints.push({ lat: dealerOrigin.lat, lon: dealerOrigin.lon, isDealer: true });
+  for (const pin of pins) waypoints.push({ lat: pin.lat, lon: pin.lon, pin });
+
+  // Fetch OSRM driving route in chunks of up to 45 waypoints (OSRM safe limit)
+  const legGeoms = new Array(pins.length).fill(null);
+  const legKms = new Array(pins.length).fill(0);
+  const CHUNK = 45;
+  for (let start = 0; start < waypoints.length - 1; start += CHUNK - 1) {
+    const end = Math.min(waypoints.length, start + CHUNK);
+    const slice = waypoints.slice(start, end);
+    const coordStr = slice.map((w) => `${w.lon},${w.lat}`).join(";");
+    try {
+      const resp = await fetch(
+        `https://router.project-osrm.org/route/v1/driving/${coordStr}?overview=full&steps=true&geometries=geojson`,
+        { headers: { "User-Agent": "SO-Alert-Bot/2.0" } }
+      );
+      if (resp.ok) {
+        const data = await resp.json();
+        const rt = data.routes?.[0];
+        const legs = rt?.legs || [];
+        for (let li = 0; li < legs.length; li++) {
+          const wpToIdx = start + li + 1;
+          const pinIdx = dealerOrigin ? wpToIdx - 1 : wpToIdx;
+          if (pinIdx < 0 || pinIdx >= pins.length) continue;
+          const leg = legs[li];
+          let km = Number((Number(leg.distance || 0) / 1000).toFixed(2));
+          const wFrom = slice[li];
+          const wTo = slice[li + 1];
+          const hv = haversineKm(wFrom.lat, wFrom.lon, wTo.lat, wTo.lon);
+          if (hv !== null && hv < 0.05 && km > 0.5) km = Number(hv.toFixed(2));
+          legKms[pinIdx] = Math.max(0.01, km);
+          const coords = [];
+          for (const st of leg.steps || []) {
+            for (const c of st.geometry?.coordinates || []) {
+              if (!coords.length || coords[coords.length - 1][0] !== c[0] || coords[coords.length - 1][1] !== c[1]) {
+                coords.push(c);
+              }
+            }
+          }
+          if (coords.length >= 2) legGeoms[pinIdx] = coords;
+        }
+      }
+    } catch {
+      // Fallback below
+    }
+  }
+
   const routes = [];
   let mapOrder = 0;
   const pathId = `${uid}-${day.replace(/-/g, "")}`;
-  for (let segIdx = 0; segIdx < (results || []).length; segIdx++) {
-    const ev = results[segIdx];
-    const d = parseJson(ev.data, {});
-    const geom = d.route?.geometry;
-    if (!Array.isArray(geom) || geom.length < 2) continue;
-    const p = d.person || {};
+  for (let segIdx = 0; segIdx < pins.length; segIdx++) {
+    const { ev, lat, lon, p } = pins[segIdx];
+    const prevWp = segIdx === 0 ? dealerOrigin : { lat: pins[segIdx - 1].lat, lon: pins[segIdx - 1].lon };
+    const geom =
+      legGeoms[segIdx] ||
+      (prevWp ? [[prevWp.lon, prevWp.lat], [lon, lat]] : [[lon, lat]]);
+    const km =
+      legKms[segIdx] ||
+      (prevWp ? Number((haversineKm(prevWp.lat, prevWp.lon, lat, lon) || 0).toFixed(2)) : 0);
+    const legKind = segIdx === 0 && dealerOrigin ? "dealer_to_first" : "outlet_to_outlet";
     for (let i = 0; i < geom.length; i++) {
-      const [lon, lat] = geom[i];
+      const [gLon, gLat] = geom[i];
       mapOrder++;
       routes.push({
         pin_id: ev.id,
@@ -488,20 +582,28 @@ export async function handleDashboardRoutes(request, env) {
         username: p.username || "",
         region: p.region || "",
         dealer: p.dealer || "",
-        latitude: Number(lat),
-        longitude: Number(lon),
+        latitude: Number(gLat),
+        longitude: Number(gLon),
         path_id: pathId,
         user_color_key: p.employee || String(uid),
         route_segment: segIdx + 1,
         road_point_order: i + 1,
         point_order: mapOrder,
         is_checkin: i === geom.length - 1,
-        road_distance_km: Number(d.route?.distance_km || 0),
-        route_leg: d.route?.kind || "",
+        road_distance_km: km,
+        route_leg: legKind,
       });
     }
   }
-  return jsonResp({ date: day, telegram_id: uid, routes });
+
+  const bodyStr = JSON.stringify({ date: day, telegram_id: uid, routes });
+  if (env.SO_CACHE) {
+    await env.SO_CACHE.put(kvKey, bodyStr, { expirationTtl: 300 }).catch(() => {});
+  }
+  return new Response(bodyStr, {
+    status: 200,
+    headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Cache": "MISS" },
+  });
 }
 
 export async function handleDashboardRoadRoute(request) {

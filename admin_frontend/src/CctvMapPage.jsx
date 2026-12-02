@@ -578,6 +578,49 @@ export default function CctvMapPage() {
     }
   }
 
+  async function downloadUploadTemplate() {
+    const headers = [
+      "S No.",
+      "Reporting Date",
+      "BU",
+      "Location Classification",
+      "Location",
+      "Sub-Location",
+      "Physical Location",
+      "Asset Code",
+      "Camera Type",
+      "CCTV Brand",
+      "Qty",
+      "Device Type",
+      "Inspection Date",
+      "Inspected by",
+      "Status",
+      "Map",
+      "Remarks",
+    ];
+    const sampleRows = [
+      [1, "02.12.2026", "CMI", "Office", "Ground Floor", "CMI-HQ", "GF-Main Entrance", "CMI-HQ1-01", "IP", "Samsung", 1, "Fixed", "02.12.2026", "Vutha, Pisey", "Working", "11.547107, 104.933349", ""],
+      [2, "02.12.2026", "CMCB", "Branch", "Ground Floor", "CMCB BTB", "GF-Cashier Area", "CMCB-BTB-01", "IP", "Hikvision", 1, "Dome", "02.12.2026", "Vutha, Pisey", "Not Working", "13.094791, 103.196094", "Need check power"],
+    ];
+    try {
+      const XLSX = await ensureXlsxLib();
+      const ws = XLSX.utils.aoa_to_sheet([headers, ...sampleRows]);
+      ws["!cols"] = [8, 15, 10, 22, 16, 18, 22, 16, 14, 14, 8, 14, 15, 18, 14, 24, 24].map((wch) => ({ wch }));
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, "Master");
+      XLSX.writeFile(wb, "CCTV_Upload_Template.xlsx");
+    } catch {
+      const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+      const csv = "\uFEFF" + [headers, ...sampleRows].map((r) => r.map(esc).join(",")).join("\n");
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "CCTV_Upload_Template.csv";
+      a.click();
+      URL.revokeObjectURL(a.href);
+    }
+  }
+
   function exportFilteredCsv() {
     const headers = [
       "S No.",
@@ -842,6 +885,29 @@ export default function CctvMapPage() {
           >
             <UploadSimple size={13} weight="bold" />
             {uploading ? "..." : "Upload"}
+          </button>
+          <button
+            type="button"
+            onClick={downloadUploadTemplate}
+            title="Download CCTV Upload Excel Template"
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 4,
+              height: 30,
+              padding: "0 8px",
+              borderRadius: 7,
+              border: "1px solid #156454",
+              background: "#f0faf7",
+              color: "#156454",
+              fontWeight: 700,
+              fontSize: 11.5,
+              whiteSpace: "nowrap",
+              cursor: "pointer",
+            }}
+          >
+            <DownloadSimple size={13} />
+            Template
           </button>
           <button
             type="button"
