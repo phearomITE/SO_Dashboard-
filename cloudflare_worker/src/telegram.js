@@ -228,8 +228,8 @@ async function reverseGeocodeCached(db, lat, lon) {
       const geo = {
         province: addr.state || addr.province || addr.city || "",
         district: addr.county || addr.city_district || addr.district || addr.town || "",
-        commune: addr.suburb || addr.village || addr.municipality || addr.neighbourhood || "",
-        village: addr.hamlet || addr.neighbourhood || "",
+        commune: addr.suburb || addr.village || addr.town || addr.municipality || addr.city_district || addr.neighbourhood || addr.residential || addr.hamlet || "",
+        village: addr.hamlet || addr.neighbourhood || addr.residential || "",
         commune_code: "",
       };
       if (geo.province || geo.district || geo.commune) {

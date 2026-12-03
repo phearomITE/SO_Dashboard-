@@ -399,9 +399,18 @@ function plannedFor(visit){
     const commune=String(p.planned_commune||'').trim();
     const district=String(p.planned_district||'').trim();
     const province=String(p.planned_province||provinceFromCommuneCode(p.planned_commune_code)||'').trim();
-    return [commune.toLowerCase()+'|'+district.toLowerCase(),{commune,district,province}];
+    return [commune.toLowerCase()+'|'+district.toLowerCase(),{commune,district,province,code:String(p.planned_commune_code||'').trim()}];
   })).values()].filter(p=>p.commune);
-  return values.length?values.map(p=>[p.commune,p.district,p.province].filter(Boolean).join(', ')).join('; '):'No plan';
+  if(!values.length)return 'No plan';
+  const actualCode=String(visit.commune_code||'').trim();
+  const actualNorm=normalizeGeoKey(visit.commune||visit.district);
+  const hit=values.find(p=>{
+    if(actualCode&&p.code&&actualCode===p.code)return true;
+    const pNorm=normalizeGeoKey(p.commune);
+    return actualNorm&&pNorm&&(actualNorm===pNorm||(actualNorm.length>=4&&pNorm.length>=4&&(actualNorm.includes(pNorm)||pNorm.includes(actualNorm))));
+  });
+  const chosen=hit||values[0];
+  return [chosen.commune,chosen.district,chosen.province].filter(Boolean).join(', ');
 }
 function resolvePlanCheck(visit){
   const stored=String(visit.plan_check||'').trim();
@@ -410,8 +419,8 @@ function resolvePlanCheck(visit){
   const matched=matchedPlanRowsFor(visit);
   if(!matched.length)return 'No plan';
   const actualCode=String(visit.commune_code||'').trim();
-  const actualNorm=normalizeGeoKey(visit.commune);
-  if(!actualNorm&&!actualCode)return 'No plan';
+  const actualNorm=normalizeGeoKey(visit.commune||visit.district);
+  if(!actualNorm&&!actualCode)return 'Incorrect';
   const ok=matched.some(p=>{
     const pCode=String(p.planned_commune_code||'').trim();
     if(actualCode&&pCode&&actualCode===pCode)return true;
@@ -563,7 +572,8 @@ function render(){const previouslyOpen=lastOpenOutletPin;const data=filtered();s
    const dealerCard=`<div class="sa-tl-item sa-tl-dealer"><div class="sa-tl-dot is-dealer" aria-hidden="true">🏢</div><div class="sa-tl-content"><div class="sa-tl-title">Dealer · ${esc(profile.dealer||'—')}</div><div class="sa-tl-meta">${esc(profile.region||'—')} · ${station?`${Number(station.latitude).toFixed(5)}, ${Number(station.longitude).toFixed(5)}`:'Coordinates missing'}</div></div></div>`;
    const stopsHtml=journeyRows.map(({visit:x,index:i,distance,estimated})=>{
      const from=i===0?`Dealer ${x.dealer||'—'}`:`Outlet ${i}`;
-     const locParts=[x.commune,x.district,x.province].filter(Boolean).filter((v,idx,arr)=>arr.indexOf(v)===idx).join(', ')||'Location unavailable';
+     const actualCommune=x.commune||x.village||x.district||'';
+     const locParts=[actualCommune,x.district,x.province].filter(Boolean).join(', ')||'Location unavailable';
      const dmy=formatDmyDate(x.pin_date||raw?.date||'');
      const planText=plannedFor(x);
      const planStatus=resolvePlanCheck(x);
