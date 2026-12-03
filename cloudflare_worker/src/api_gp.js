@@ -15,6 +15,7 @@ import {
   nowIctDate,
   parseJson,
   putState,
+  weekdayPy,
 } from "./db.js";
 import {
   DEALER_REGIONS,
@@ -78,6 +79,8 @@ export async function buildLiveGpStructured(db, startIso, endIso) {
   const dlrSo = {},
     dlrSs = {},
     dlrAl = {};
+  const checkedEmps = new Set();
+  const checkedUids = new Set();
   for (const r of rosterRes.results || []) {
     if (r.uid) rosterByUid.set(Number(r.uid), r);
     const pos = normalizePosition(r.position);
@@ -86,8 +89,6 @@ export async function buildLiveGpStructured(db, startIso, endIso) {
     if (!dlr) continue;
     if (pos === "SO") dlrSo[dlr] = (dlrSo[dlr] || 0) + 1;
     else dlrSs[dlr] = (dlrSs[dlr] || 0) + 1;
-    const onAl = (r.employee && alEmps.has(String(r.employee).trim())) || (r.uid && alUids.has(Number(r.uid)));
-    if (onAl) dlrAl[dlr] = (dlrAl[dlr] || 0) + 1;
   }
 
   // Group events by (day, chat) and link visits
@@ -98,7 +99,15 @@ export async function buildLiveGpStructured(db, startIso, endIso) {
     if (excludedChats.has(cid) || (grp && isTestGroup(grp.title, grp.code))) continue;
     const k = `${String(ev.at).slice(0, 10)}:${cid}`;
     if (!eventsByDayChat.has(k)) eventsByDayChat.set(k, []);
-    eventsByDayChat.get(k).push({ ...ev, data: parseJson(ev.data, {}) });
+    const parsedData = parseJson(ev.data, {});
+    if (ev.kind === "pin" && isCambodiaCoord(parsedData.lat, parsedData.lon)) {
+      const u = Number(ev.uid || 0);
+      if (u > 0) checkedUids.add(u);
+      const rObj = rosterByUid.get(u);
+      const empId = String(rObj?.employee || parsedData.person?.employee || "").trim();
+      if (empId) checkedEmps.add(empId);
+    }
+    eventsByDayChat.get(k).push({ ...ev, data: parsedData });
   }
 
   const dlrVisits = {},
@@ -225,7 +234,20 @@ export async function buildLiveGpStructured(db, startIso, endIso) {
   }
 
   const orderedDealers = Object.entries(DEALER_REGIONS).sort(([d1, r1], [d2, r2]) => (r1 !== r2 ? r1.localeCompare(r2) : d1.localeCompare(d2)));
-  const autoAl = isAutoAlActive(winEnd, nowIctDate());
+  const autoAl = isAutoAlActive(winEnd, nowIctDate()) && weekdayPy(winEnd) < 5;
+  for (const r of rosterRes.results || []) {
+    const pos = normalizePosition(r.position);
+    if (pos !== "SO" && pos !== "SS") continue;
+    const dlr = normalizeDealer(r.dealer);
+    if (!dlr) continue;
+    const emp = String(r.employee || "").trim();
+    const uid = Number(r.uid || 0);
+    const onAl = (emp && alEmps.has(emp)) || (uid > 0 && alUids.has(uid));
+    const hasPin = (emp && checkedEmps.has(emp)) || (uid > 0 && checkedUids.has(uid));
+    if (onAl || (autoAl && !hasPin)) {
+      dlrAl[dlr] = (dlrAl[dlr] || 0) + 1;
+    }
+  }
   const dealersOut = [];
   const dealersByRegion = {};
 
@@ -235,7 +257,7 @@ export async function buildLiveGpStructured(db, startIso, endIso) {
     const totalAllSo = so + ss;
     const outlets = dlrVisits[dlr] || 0;
     const active = dlrActors[dlr]?.size || (outlets > 0 ? 1 : 0);
-    const al = autoAl ? Math.max(0, totalAllSo - active) : dlrAl[dlr] || 0;
+    const al = dlrAl[dlr] || 0;
     const avgInt = outlets > 0 && active > 0 ? Math.max(1, Math.round(outlets / active)) : 0;
     const mVals = {};
     for (const m of REPORT_METRICS) {
@@ -279,7 +301,7 @@ export async function buildLiveGpStructured(db, startIso, endIso) {
     const ss = list.reduce((a, d) => a + d.ss, 0);
     const totalAllSo = so + ss;
     const active = list.reduce((a, d) => a + d.active, 0);
-    const al = autoAl ? Math.max(0, totalAllSo - active) : list.reduce((a, d) => a + d.al, 0);
+    const al = list.reduce((a, d) => a + d.al, 0);
     const district = list.reduce((a, d) => a + d.district, 0);
     const commune = list.reduce((a, d) => a + d.commune, 0);
     const outlets = list.reduce((a, d) => a + d.outlets, 0);
