@@ -362,19 +362,32 @@ def read_plan(path,include_dates=False,include_grid=False):
                                   if str(sheet.cell(row_number+1,i+1).value or '').strip().casefold() in weekday_labels]
                         if not numbered:numbered=day_candidates
                         schedule_columns={i for i,_ in numbered}
-                        # The period title can name the ending month. Use the
-                        # weekday row under the first day to distinguish it from
-                        # a title naming the starting month.
+                        # The period title can name the ending month while the
+                        # sheet includes 1-6 prior months of rolling schedule.
+                        # Score candidate starting months against all weekday
+                        # labels below the day numbers so multi-month sheets
+                        # (e.g. Oct-Dec in a Dec'26 workbook) align accurately.
                         if numbered:
-                            first_col,first_day=numbered[0]
-                            weekday=str(sheet.cell(row_number+1,first_col+1).value or '')[:3].lower()
-                            previous_month=12 if month==1 else month-1
-                            previous_year=year-1 if month==1 else year
-                            try:
-                                current=date(year,month,first_day).strftime('%a').lower()
-                                prior=date(previous_year,previous_month,first_day).strftime('%a').lower()
-                                if weekday and prior==weekday and current!=weekday:year,month=previous_year,previous_month
-                            except ValueError:pass
+                            col_weekdays=[(i,dn,str(sheet.cell(row_number+1,i+1).value or '').strip()[:3].lower()) for i,dn in numbered]
+                            best_ym=(year,month); best_score=(-1,0)
+                            for delta in (0,-1,-2,-3,-4,-5,-6,1):
+                                total_m=year*12+(month-1)+delta
+                                cy,cm=divmod(total_m,12); cm+=1
+                                y,m=cy,cm; prev_d=None; matches=0
+                                for _,dn,wk in col_weekdays:
+                                    if prev_d is not None and dn<prev_d:
+                                        m+=1
+                                        if m==13:m=1;y+=1
+                                    if wk:
+                                        try:
+                                            if date(y,m,dn).strftime('%a').lower()==wk:matches+=1
+                                        except ValueError:pass
+                                    prev_d=dn
+                                score=(matches,-abs(delta))
+                                if score>best_score:
+                                    best_score=score; best_ym=(cy,cm)
+                            if best_score[0]>0:
+                                year,month=best_ym
                         for i,value in enumerate(row):
                             if i not in schedule_columns:continue
                             day=plan_day_number(value)

@@ -212,17 +212,50 @@ export async function parsePlanWorkbookFile(file) {
           if (!numbered.length) numbered = dayCandidates;
 
           if (numbered.length) {
-            const [firstCol, firstDay] = numbered[0];
-            const wk = String(nextRow[firstCol] ?? "").trim().slice(0, 3).toLowerCase();
-            if (wk) {
-              const curWk = WEEKDAY_NAMES[new Date(Date.UTC(year, month - 1, firstDay)).getUTCDay()];
-              const prevMonth = month === 1 ? 12 : month - 1;
-              const prevYear = month === 1 ? year - 1 : year;
-              const prevWk = WEEKDAY_NAMES[new Date(Date.UTC(prevYear, prevMonth - 1, firstDay)).getUTCDay()];
-              if (prevWk === wk && curWk !== wk) {
-                year = prevYear;
-                month = prevMonth;
+            const colWeekdays = numbered.map(([colIdx, dn]) => [
+              colIdx,
+              dn,
+              String(nextRow[colIdx] ?? "").trim().slice(0, 3).toLowerCase(),
+            ]);
+            let bestY = year;
+            let bestM = month;
+            let bestMatches = -1;
+            let bestAbsDelta = Infinity;
+            for (const delta of [0, -1, -2, -3, -4, -5, -6, 1]) {
+              const totalM = year * 12 + (month - 1) + delta;
+              const cy = Math.floor(totalM / 12);
+              const cm = (totalM % 12) + 1;
+              let y = cy;
+              let m = cm;
+              let prevD = null;
+              let matches = 0;
+              for (const [, dn, wk] of colWeekdays) {
+                if (prevD !== null && dn < prevD) {
+                  m += 1;
+                  if (m === 13) {
+                    m = 1;
+                    y += 1;
+                  }
+                }
+                if (wk) {
+                  const dt = new Date(Date.UTC(y, m - 1, dn));
+                  if (dt.getUTCFullYear() === y && dt.getUTCMonth() + 1 === m && dt.getUTCDate() === dn) {
+                    if (WEEKDAY_NAMES[dt.getUTCDay()] === wk) matches += 1;
+                  }
+                }
+                prevD = dn;
               }
+              const absD = Math.abs(delta);
+              if (matches > bestMatches || (matches === bestMatches && absD < bestAbsDelta)) {
+                bestMatches = matches;
+                bestAbsDelta = absD;
+                bestY = cy;
+                bestM = cm;
+              }
+            }
+            if (bestMatches > 0) {
+              year = bestY;
+              month = bestM;
             }
             let previous = null;
             for (const [colIdx, dn] of numbered) {
