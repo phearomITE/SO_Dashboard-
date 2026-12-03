@@ -460,9 +460,10 @@ def import_plan(s,path,admin,source_name=None):
     if not s.scalar(select(PlanFile.id).where(PlanFile.batch==batch).limit(1)):
         filename=Path(source_name or path).name
         s.add(PlanFile(batch=batch,filename=filename,content=Path(path).read_bytes(),uploaded_at=datetime.now(),admin=admin))
-    # A successful upload becomes the one authoritative active plan. Historical
-    # batches remain archived for audit, but missing dates must not inherit an
-    # older workbook silently.
+    # A successful upload becomes the one authoritative active plan.
+    # Remove older plan batches so stale plan data does not accumulate.
+    s.execute(delete(Plan).where(Plan.batch != batch))
+    s.execute(delete(PlanFile).where(PlanFile.batch != batch))
     versions={day:batch for day in covered_dates}
     put(s,'plan_dates',versions)
     put(s,'plan_latest',{'batch':batch,'admin':admin,'uploaded_at':datetime.now().isoformat(),'rows':len(rows),'commune_rows':len(grid_rows),'min_date':min(covered_dates),'max_date':max(covered_dates),'filename':Path(source_name or path).name})

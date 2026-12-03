@@ -1,6 +1,7 @@
 import TelegramConnections from './TelegramConnections.jsx';
 import { sessionFetch, restoreSession, logoutSession } from "./dashboardSession.js";
 import ActualPlan from "./ActualPlan.jsx";
+import { parsePlanWorkbookFile } from "./planExcelParser.js";
 import ReasonSummaryPage from './ReasonSummaryPage.jsx';
 import DashboardErrorBoundary from './DashboardErrorBoundary.jsx';
 import GPReport from './GPReport.jsx';
@@ -41,6 +42,7 @@ import {
   CaretRight,
   SignOut,
   ChartPieSlice,
+  Trash,
 } from "@phosphor-icons/react";
 import {
   ResponsiveContainer,
@@ -1193,11 +1195,36 @@ function PlanWorkbook() {
     if (!file) return;
     setBusy(true); setError(""); setNotice("");
     try {
-      const form = new FormData(); form.append("file", file);
-      const result = await adminApi("/api/v1/admin/plans/upload", { method: "POST", body: form });
+      let result;
+      try {
+        const parsed = await parsePlanWorkbookFile(file);
+        result = await adminApi("/api/v1/admin/plans/upload-json", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(parsed),
+        });
+      } catch (kvErr) {
+        if (String(kvErr?.message || "").includes("404") || String(kvErr?.message || "").includes("405") || String(kvErr?.message || "").includes("Not Found")) {
+          const form = new FormData(); form.append("file", file);
+          result = await adminApi("/api/v1/admin/plans/upload", { method: "POST", body: form });
+        } else {
+          throw kvErr;
+        }
+      }
       setPlan(await adminApi("/api/v1/admin/plans"));
       setPlanDate("All dates");setPlanRegion("All Regions");setPlanDealer("All Dealers");setPlanSearch("");setPage(0);
-      setNotice(`Plan uploaded: ${Number(result.latest?.commune_rows||0).toLocaleString()} commune rows and ${Number(result.rows).toLocaleString()} scheduled date cells.`);
+      setNotice(`Plan uploaded (${result.storage === "kv" ? "Cloudflare KV · 0 D1 rows written" : "Database"}): ${Number(result.latest?.commune_rows||0).toLocaleString()} commune rows and ${Number(result.rows).toLocaleString()} scheduled date cells.`);
+    } catch (e) { setError(e.message); }
+    finally { setBusy(false); }
+  }
+  async function removeOldPlan() {
+    if (!window.confirm("Remove all old Plan Sale data from the database and dashboard?\nThis clears the current plan workbook and scheduled plan targets. You can upload a new Excel plan anytime.")) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const result = await adminApi("/api/v1/admin/plans", { method: "DELETE" });
+      setPlan({ latest: {}, items: [], dates: [], columns: [] });
+      setPlanDate("All dates"); setPlanRegion("All Regions"); setPlanDealer("All Dealers"); setPlanSearch(""); setPage(0);
+      setNotice(`Old Plan Sale data removed (${Number(result?.deleted_plan_rows || 0).toLocaleString()} plan rows cleared).`);
     } catch (e) { setError(e.message); }
     finally { setBusy(false); }
   }
@@ -1241,7 +1268,18 @@ function PlanWorkbook() {
           <h2>Current Sale Plan</h2>
           
         </div>
-        <label className="primary upload-button"><UploadSimple /> {busy ? "Uploading and validating…" : "Upload Excel Plan"}<input type="file" accept=".xlsx" disabled={busy} onChange={upload} /></label>
+        <div className="master-actions">
+          <button
+            type="button"
+            className="secondary master-delete"
+            disabled={busy || (itemRows.length === 0 && !plan.latest?.filename && !plan.latest?.batch)}
+            onClick={removeOldPlan}
+            title="Remove all old Plan Sale data from database and dashboard"
+          >
+            <Trash /> Remove Old Plan
+          </button>
+          <label className="primary upload-button"><UploadSimple /> {busy ? "Uploading and validating…" : "Upload Excel Plan"}<input type="file" accept=".xlsx" disabled={busy} onChange={upload} /></label>
+        </div>
       </div>
       {error && <p className="api-error" role="alert">{error}</p>}{notice && <p className="api-success">{notice}</p>}
       <div className="metrics plan-metrics">

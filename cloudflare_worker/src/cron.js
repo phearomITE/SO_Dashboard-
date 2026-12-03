@@ -913,6 +913,36 @@ async function syncPendingMasterRoster(env) {
   }
 }
 
+const OLD_PLAN_CLEAR_VERSION = "2026-12-03";
+
+async function clearOldPlanSaleData(env) {
+  if (!env.SO_CACHE || !env.DB) return;
+  try {
+    const done = await env.SO_CACHE.get("old_plan_sale_cleared_v1");
+    if (done === OLD_PLAN_CLEAR_VERSION) return;
+    const hasKvPlan = await env.SO_CACHE.get("plan_kv:latest");
+    if (!hasKvPlan) {
+      await env.SO_CACHE.put("plan_kv:cleared", "1");
+    }
+    const db = env.DB;
+    try {
+      await db.batch([
+        db.prepare("DELETE FROM so_plans_v1"),
+        db.prepare(
+          "DELETE FROM so_states_v1 WHERE key IN ('plan_latest', 'plan_dates', 'cf_plan_targets', 'cf_plan_grid_meta') OR key LIKE 'cf_plan_grid:%'"
+        ),
+      ]);
+    } catch (d1Err) {
+      console.warn("clearOldPlanSaleData D1 delete deferred:", d1Err?.message);
+    }
+    const todayIso = formatIctDate();
+    await env.SO_CACHE.delete(`snap:${todayIso}:${todayIso}:${todayIso}`).catch(() => {});
+    await env.SO_CACHE.put("old_plan_sale_cleared_v1", OLD_PLAN_CLEAR_VERSION);
+  } catch (err) {
+    console.warn("clearOldPlanSaleData deferred:", err?.message);
+  }
+}
+
 async function ensureChatUidAtIndex(env) {
   if (!env.SO_CACHE || !env.DB) return;
   try {
@@ -940,6 +970,7 @@ export async function handleScheduled(event, env, ctx) {
     (async () => {
       const hr = nowIctDate().getUTCHours();
       await ensureChatUidAtIndex(env);
+      await clearOldPlanSaleData(env);
       await syncPendingMasterRoster(env);
       await runHermesQuotaGuard(env);
       await enforceHolidayPauseGuard(env);

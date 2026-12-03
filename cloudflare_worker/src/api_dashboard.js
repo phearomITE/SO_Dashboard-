@@ -55,6 +55,14 @@ export async function loadDealers(db) {
 
 const SNAPSHOT_CACHE = new Map();
 
+export async function clearSnapshotCache(env) {
+  SNAPSHOT_CACHE.clear();
+  if (env?.SO_CACHE) {
+    const todayIso = formatIctDate();
+    await env.SO_CACHE.delete(`snap:${todayIso}:${todayIso}:${todayIso}`).catch(() => {});
+  }
+}
+
 export async function handleDashboardSnapshot(request, env) {
   const db = env.DB;
   const url = new URL(request.url);
@@ -365,33 +373,67 @@ export async function handleDashboardSnapshot(request, env) {
   }
   const missingRows = [...missingByUid.values()];
 
-  // Plan communes for selected day (force idx_plans_batch_day — never scan full batch for ORDER BY employee)
-  const activePlanBatch = planDatesState[selected] || planTargetsState.batch || null;
+  // Plan communes & targets for selected day: prefer KV (0 D1 reads), fallback to D1
+  let kvPlanMeta = null;
+  let kvPlanCleared = false;
+  if (env.SO_CACHE) {
+    try {
+      const [kvLatestRaw, clearedFlag] = await Promise.all([
+        env.SO_CACHE.get("plan_kv:latest"),
+        env.SO_CACHE.get("plan_kv:cleared"),
+      ]);
+      if (kvLatestRaw) kvPlanMeta = parseJson(kvLatestRaw, null);
+      else if (clearedFlag === "1") kvPlanCleared = true;
+    } catch {
+      // Fall back to D1
+    }
+  }
+
   let planCommunes = [];
-  if (activePlanBatch) {
-    const pRes = await db
-      .prepare("SELECT employee, data FROM so_plans_v1 INDEXED BY idx_plans_batch_day WHERE batch = ? AND day = ?")
-      .bind(activePlanBatch, selected)
-      .all();
-    planCommunes = (pRes.results || [])
-      .map((row) => {
-        const pd = parseJson(row.data, {});
-        return {
-          employee_id: row.employee,
-          real_name: pd.sale_name || "",
-          region: pd.region || "",
-          dealer: pd.dealer || "",
-          planned_district: pd.district || "",
-          planned_commune: pd.commune || "",
-          planned_commune_code: pd.commune_code || "",
-        };
-      })
+  let effectiveTargets = [];
+  if (kvPlanMeta) {
+    effectiveTargets = Array.isArray(kvPlanMeta.targets) ? kvPlanMeta.targets : [];
+    const dayRaw = await env.SO_CACHE.get(`plan_kv:by_day:${selected}`).catch(() => null);
+    const dayRows = parseJson(dayRaw, []);
+    planCommunes = (Array.isArray(dayRows) ? dayRows : [])
+      .map((pd) => ({
+        employee_id: pd.employee || "",
+        real_name: pd.sale_name || "",
+        region: pd.region || "",
+        dealer: pd.dealer || "",
+        planned_district: pd.district || "",
+        planned_commune: pd.commune || "",
+        planned_commune_code: pd.commune_code || "",
+      }))
       .sort((a, b) => String(a.employee_id || "").localeCompare(String(b.employee_id || "")));
+  } else if (!kvPlanCleared) {
+    const activePlanBatch = planDatesState[selected] || planTargetsState.batch || null;
+    effectiveTargets = planTargetsState.targets || [];
+    if (activePlanBatch) {
+      const pRes = await db
+        .prepare("SELECT employee, data FROM so_plans_v1 INDEXED BY idx_plans_batch_day WHERE batch = ? AND day = ?")
+        .bind(activePlanBatch, selected)
+        .all();
+      planCommunes = (pRes.results || [])
+        .map((row) => {
+          const pd = parseJson(row.data, {});
+          return {
+            employee_id: row.employee,
+            real_name: pd.sale_name || "",
+            region: pd.region || "",
+            dealer: pd.dealer || "",
+            planned_district: pd.district || "",
+            planned_commune: pd.commune || "",
+            planned_commune_code: pd.commune_code || "",
+          };
+        })
+        .sort((a, b) => String(a.employee_id || "").localeCompare(String(b.employee_id || "")));
+    }
   }
 
   // Aggregate plan targets by employee
   const targetByEmp = new Map();
-  for (const t of planTargetsState.targets || []) {
+  for (const t of effectiveTargets) {
     const emp = String(t.employee_id || "").trim();
     if (!emp) continue;
     if (!targetByEmp.has(emp)) {

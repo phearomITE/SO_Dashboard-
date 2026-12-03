@@ -32,7 +32,7 @@ import {
   writeAudit,
 } from "./db.js";
 import { DEALER_REGIONS, isCambodiaCoord, isReporter, normalizePosition } from "./rules.js";
-import { loadDealers } from "./api_dashboard.js";
+import { clearSnapshotCache, loadDealers } from "./api_dashboard.js";
 import { getD1StorageReport, purgeOldD1Logs, runHermesForwardingAudit, sendDailyHermesSummary } from "./cron.js";
 import { tgCall } from "./telegram.js";
 
@@ -938,8 +938,33 @@ async function handleFirstCheckAlerts(env) {
   });
 }
 
-// --- 6. PLANS & ACTUAL PLAN ---
+// --- 6. PLANS & ACTUAL PLAN (Zero-D1 KV storage with D1 fallback) ---
 async function handleGetPlans(env) {
+  if (env.SO_CACHE) {
+    try {
+      const [kvLatestRaw, kvCleared] = await Promise.all([
+        env.SO_CACHE.get("plan_kv:latest"),
+        env.SO_CACHE.get("plan_kv:cleared"),
+      ]);
+      if (kvLatestRaw) {
+        const meta = parseJson(kvLatestRaw, {});
+        const kvGridRaw = await env.SO_CACHE.get("plan_kv:grid");
+        const grid = parseJson(kvGridRaw, {});
+        return jsonResp({
+          latest: meta.latest || {},
+          items: Array.isArray(grid.items) ? grid.items : [],
+          dates: Array.isArray(meta.dates) ? meta.dates : [],
+          columns: Array.isArray(meta.columns) ? meta.columns : [],
+          storage: "kv",
+        });
+      }
+      if (kvCleared === "1") {
+        return jsonResp({ latest: {}, items: [], dates: [], columns: [], storage: "kv" });
+      }
+    } catch {
+      // Fall through to D1
+    }
+  }
   const db = env.DB;
   const [latest, targetsState, meta] = await Promise.all([
     getState(db, "plan_latest", {}),
@@ -960,6 +985,132 @@ async function handleGetPlans(env) {
     items,
     dates: targetsState.dates || [],
     columns: targetsState.columns || [],
+    storage: "d1",
+  });
+}
+
+async function handleUploadPlanJson(request, env, actor) {
+  if (!env.SO_CACHE) return errResp("SO_CACHE KV binding is not configured.", 500);
+  const body = await request.json().catch(() => null);
+  if (!body || !Array.isArray(body.items) || !body.items.length || !Array.isArray(body.dates) || !body.dates.length) {
+    return errResp("Invalid plan payload (items and dates arrays required).", 422);
+  }
+  const byDay = body.by_day && typeof body.by_day === "object" ? body.by_day : {};
+  const newDays = Object.keys(byDay).sort();
+
+  // Clean up stale day keys from any previous KV plan
+  try {
+    const prevRaw = await env.SO_CACHE.get("plan_kv:latest");
+    const prev = parseJson(prevRaw, {});
+    const oldDays = Array.isArray(prev.days) ? prev.days : [];
+    const newDaySet = new Set(newDays);
+    for (const d of oldDays) {
+      if (!newDaySet.has(d)) await env.SO_CACHE.delete(`plan_kv:by_day:${d}`).catch(() => {});
+    }
+  } catch {
+    // Non-fatal
+  }
+
+  const latest = {
+    ...(body.latest || {}),
+    filename: String(body.filename || body.latest?.filename || "Uploaded_Plan.xlsx"),
+    uploaded_at: formatIctIso(),
+    commune_rows: body.items.length,
+    rows: Number(body.latest?.rows || newDays.reduce((s, d) => s + (byDay[d]?.length || 0), 0)),
+    min_date: body.dates[0],
+    max_date: body.dates[body.dates.length - 1],
+  };
+
+  // Store everything in Cloudflare KV: 0 D1 rows read, 0 D1 rows written!
+  await env.SO_CACHE.put("plan_kv:grid", JSON.stringify({ items: body.items }));
+  for (const day of newDays) {
+    await env.SO_CACHE.put(`plan_kv:by_day:${day}`, JSON.stringify(byDay[day] || []));
+  }
+  await env.SO_CACHE.put(
+    "plan_kv:latest",
+    JSON.stringify({
+      latest,
+      dates: body.dates,
+      columns: Array.isArray(body.columns) ? body.columns : [],
+      targets: Array.isArray(body.targets) ? body.targets : [],
+      days: newDays,
+    })
+  );
+  await env.SO_CACHE.delete("plan_kv:cleared").catch(() => {});
+  await clearSnapshotCache(env);
+
+  // Best-effort audit log (1 tiny row; skip silently if D1 is quota-locked)
+  try {
+    await writeAudit(env.DB, actor, "upload", "plan", String(latest.batch || "kv"), null, {
+      filename: latest.filename,
+      rows: latest.rows,
+      commune_rows: latest.commune_rows,
+      storage: "kv",
+    });
+  } catch {
+    // Non-fatal
+  }
+
+  return jsonResp({
+    ok: true,
+    storage: "kv",
+    d1_rows_written: 0,
+    rows: latest.rows,
+    latest,
+  });
+}
+
+async function handleDeletePlans(env, actor) {
+  let deletedKvKeys = 0;
+  if (env.SO_CACHE) {
+    try {
+      const prevRaw = await env.SO_CACHE.get("plan_kv:latest");
+      const prev = parseJson(prevRaw, {});
+      for (const d of Array.isArray(prev.days) ? prev.days : []) {
+        await env.SO_CACHE.delete(`plan_kv:by_day:${d}`).catch(() => {});
+        deletedKvKeys += 1;
+      }
+      await env.SO_CACHE.delete("plan_kv:latest").catch(() => {});
+      await env.SO_CACHE.delete("plan_kv:grid").catch(() => {});
+      deletedKvKeys += 2;
+      await env.SO_CACHE.put("plan_kv:cleared", "1");
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  const db = env.DB;
+  let deletedPlanRows = 0;
+  let deletedStateRows = 0;
+  try {
+    const results = await db.batch([
+      db.prepare("DELETE FROM so_plans_v1"),
+      db.prepare(
+        "DELETE FROM so_states_v1 WHERE key IN ('plan_latest', 'plan_dates', 'cf_plan_targets', 'cf_plan_grid_meta') OR key LIKE 'cf_plan_grid:%'"
+      ),
+    ]);
+    deletedPlanRows = Number(results[0]?.meta?.changes || 0);
+    deletedStateRows = Number(results[1]?.meta?.changes || 0);
+  } catch (err) {
+    console.warn("D1 plan delete skipped/deferred:", err?.message);
+  }
+
+  await clearSnapshotCache(env);
+  try {
+    await writeAudit(db, actor, "clear", "plan", "all", null, {
+      deleted_plan_rows: deletedPlanRows,
+      deleted_state_rows: deletedStateRows,
+      deleted_kv_keys: deletedKvKeys,
+    });
+  } catch {
+    // Non-fatal
+  }
+  return jsonResp({
+    ok: true,
+    cleared: true,
+    deleted_plan_rows: deletedPlanRows,
+    deleted_state_rows: deletedStateRows,
+    deleted_kv_keys: deletedKvKeys,
   });
 }
 
@@ -973,15 +1124,62 @@ async function handleActualPlan(request, env) {
   const dlrFilter = url.searchParams.get("dealer")?.trim().toLowerCase() || "";
   const q = (url.searchParams.get("q") || "").trim().toLowerCase();
 
-  const targetsState = await getState(db, "cf_plan_targets", {});
-  const activeBatch = targetsState?.batch || null;
-  const plansStmt = activeBatch
-    ? db.prepare("SELECT employee, day, data FROM so_plans_v1 INDEXED BY idx_plans_batch_day WHERE batch = ? AND day >= ? AND day <= ?").bind(activeBatch, start, end)
-    : db.prepare("SELECT employee, day, data FROM so_plans_v1 WHERE day >= ? AND day <= ?").bind(start, end);
+  // Check KV plan first (0 D1 reads for plans!)
+  let kvPlanMeta = null;
+  let kvCleared = false;
+  if (env.SO_CACHE) {
+    try {
+      const [kvLatestRaw, clearedFlag] = await Promise.all([
+        env.SO_CACHE.get("plan_kv:latest"),
+        env.SO_CACHE.get("plan_kv:cleared"),
+      ]);
+      if (kvLatestRaw) kvPlanMeta = parseJson(kvLatestRaw, null);
+      else if (clearedFlag === "1") kvCleared = true;
+    } catch {
+      // Fall back to D1
+    }
+  }
 
-  const [rosterRes, plansRes, pinsRes] = await Promise.all([
+  let targetsState = {};
+  let planRows = [];
+
+  if (kvPlanMeta) {
+    targetsState = {
+      filename: kvPlanMeta.latest?.filename || null,
+      targets: Array.isArray(kvPlanMeta.targets) ? kvPlanMeta.targets : [],
+    };
+    const days = [];
+    let cur = start;
+    let guard = 0;
+    while (cur <= end && guard < 62) {
+      days.push(cur);
+      cur = addDaysIso(cur, 1);
+      guard += 1;
+    }
+    const daySet = new Set(Array.isArray(kvPlanMeta.days) ? kvPlanMeta.days : []);
+    const activeDays = days.filter((d) => daySet.has(d));
+    const dayPayloads = await Promise.all(
+      activeDays.map((d) => env.SO_CACHE.get(`plan_kv:by_day:${d}`).catch(() => null))
+    );
+    for (let i = 0; i < activeDays.length; i++) {
+      const dayIso = activeDays[i];
+      const arr = parseJson(dayPayloads[i], []);
+      for (const row of arr) {
+        planRows.push({ employee: row.employee, day: dayIso, data: row });
+      }
+    }
+  } else if (!kvCleared) {
+    targetsState = await getState(db, "cf_plan_targets", {});
+    const activeBatch = targetsState?.batch || null;
+    const plansStmt = activeBatch
+      ? db.prepare("SELECT employee, day, data FROM so_plans_v1 INDEXED BY idx_plans_batch_day WHERE batch = ? AND day >= ? AND day <= ?").bind(activeBatch, start, end)
+      : db.prepare("SELECT employee, day, data FROM so_plans_v1 WHERE day >= ? AND day <= ?").bind(start, end);
+    const plansRes = await plansStmt.all();
+    planRows = plansRes.results || [];
+  }
+
+  const [rosterRes, pinsRes] = await Promise.all([
     db.prepare("SELECT employee, uid, name, region, dealer, position FROM so_roster_v1 WHERE active = 1 ORDER BY region, dealer, name").all(),
-    plansStmt.all(),
     db.prepare("SELECT chat, uid, at, data FROM so_events_v1 WHERE kind = 'pin' AND at >= ? AND at < ?").bind(`${start} 00:00:00`, `${addDaysIso(end, 1)} 00:00:00`).all(),
   ]);
 
@@ -1016,8 +1214,8 @@ async function handleActualPlan(request, env) {
   }
 
   const planByEmpDay = new Map();
-  for (const p of plansRes.results || []) {
-    const pd = parseJson(p.data, {});
+  for (const p of planRows) {
+    const pd = typeof p.data === "string" ? parseJson(p.data, {}) : (p.data || {});
     const k = `${p.employee}:${p.day}`;
     if (!planByEmpDay.has(k)) planByEmpDay.set(k, new Set());
     const comm = String(pd.commune_code || pd.commune || "").trim().toLowerCase();
@@ -1317,6 +1515,9 @@ export async function handleAdminRoutes(request, env, path) {
 
   // Plans
   if (path === "/api/v1/admin/plans" && method === "GET") return handleGetPlans(env);
+  if (path === "/api/v1/admin/plans" && method === "DELETE") return handleDeletePlans(env, actor);
+  if (path === "/api/v1/admin/plans/clear" && method === "POST") return handleDeletePlans(env, actor);
+  if (path === "/api/v1/admin/plans/upload-json" && method === "POST") return handleUploadPlanJson(request, env, actor);
   if (path === "/api/v1/admin/plans/actual" && method === "GET") return handleActualPlan(request, env);
 
   // AL

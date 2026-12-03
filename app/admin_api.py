@@ -408,6 +408,37 @@ async def upload_plan(request: Request, file: UploadFile = File(...), admin: str
     return result
 
 
+@router.delete("/admin/plans")
+def clear_active_plan(request: Request, admin: str = Depends(current_admin)):
+    with db.Session.begin() as session:
+        deleted_plans = session.execute(delete(Plan)).rowcount or 0
+        deleted_files = session.execute(delete(PlanFile)).rowcount or 0
+        deleted_states = session.execute(
+            delete(State).where(State.key.in_(["plan_latest", "plan_dates"]))
+        ).rowcount or 0
+        _audit(
+            session.connection(),
+            admin,
+            "clear",
+            "plan",
+            "all",
+            after={
+                "deleted_plan_rows": deleted_plans,
+                "deleted_plan_files": deleted_files,
+                "deleted_state_rows": deleted_states,
+            },
+        )
+    _PLAN_GRID_CACHE.clear()
+    invalidate_cache(request)
+    return {
+        "ok": True,
+        "cleared": True,
+        "deleted_plan_rows": deleted_plans,
+        "deleted_plan_files": deleted_files,
+        "deleted_state_rows": deleted_states,
+    }
+
+
 @router.get("/admin/performance")
 def performance(request: Request, start: date, end: date, region: str | None = None,
                 dealer: str | None = None, _admin: str = Depends(current_admin)):
