@@ -1036,8 +1036,14 @@ async function handleAuthCallbackQuery(env, cb) {
   }
 
   const kv = env.SO_CACHE;
-  if (!kv) return;
-  const reqRaw = await kv.get(`auth_req:${reqId}`);
+  let reqRaw = null;
+  if (env.DB) {
+    const row = await getState(env.DB, `auth_req:${reqId}`, null).catch(() => null);
+    if (row) reqRaw = JSON.stringify(row);
+  }
+  if (!reqRaw && kv) {
+    reqRaw = await kv.get(`auth_req:${reqId}`).catch(() => null);
+  }
   if (!reqRaw) {
     await tgCall(env, "answerCallbackQuery", {
       callback_query_id: cb.id,
@@ -1079,7 +1085,7 @@ async function handleAuthCallbackQuery(env, cb) {
   if (env.DB) {
     await putState(env.DB, `auth_perm:${email}`, permPayload).catch(() => {});
   }
-  await kv.put(`auth_perm:${email}`, JSON.stringify(permPayload));
+  if (kv) await kv.put(`auth_perm:${email}`, JSON.stringify(permPayload)).catch(() => {});
 
   await tgCall(env, "answerCallbackQuery", {
     callback_query_id: cb.id,

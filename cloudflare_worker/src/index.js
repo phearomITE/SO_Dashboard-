@@ -213,9 +213,54 @@ function getSessionToken(request) {
   return m ? decodeURIComponent(m[1]) : "";
 }
 
+async function authStoreGet(env, key) {
+  if (env.DB) {
+    try {
+      const row = await env.DB.prepare("SELECT data FROM so_states_v1 WHERE key = ?").bind(key).first();
+      if (row?.data) {
+        const parsed = JSON.parse(row.data);
+        if (parsed && parsed._exp && Date.now() > Number(parsed._exp)) {
+          await env.DB.prepare("DELETE FROM so_states_v1 WHERE key = ?").bind(key).run().catch(() => {});
+          return null;
+        }
+        return row.data;
+      }
+    } catch {}
+  }
+  if (env.SO_CACHE) {
+    return await env.SO_CACHE.get(key).catch(() => null);
+  }
+  return null;
+}
+
+async function authStorePut(env, key, obj, ttlSec = 0) {
+  const payload = ttlSec > 0 ? { ...obj, _exp: Date.now() + ttlSec * 1000 } : obj;
+  const serialized = JSON.stringify(payload);
+  if (env.DB) {
+    await env.DB.prepare(
+      "INSERT INTO so_states_v1 (key, data) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET data = excluded.data"
+    )
+      .bind(key, serialized)
+      .run();
+    return;
+  }
+  if (env.SO_CACHE) {
+    await env.SO_CACHE.put(key, serialized, ttlSec > 0 ? { expirationTtl: ttlSec } : undefined);
+  }
+}
+
+async function authStoreDel(env, key) {
+  if (env.DB) {
+    await env.DB.prepare("DELETE FROM so_states_v1 WHERE key = ?").bind(key).run().catch(() => {});
+  }
+  if (env.SO_CACHE) {
+    await env.SO_CACHE.delete(key).catch(() => {});
+  }
+}
+
 async function handleAuthRoutes(request, env, path) {
   const method = request.method.toUpperCase();
-  const kv = env.SO_CACHE;
+  const hasStore = Boolean(env.DB || env.SO_CACHE);
   const json = (obj, status = 200, extraHeaders = {}) =>
     withSecurityHeaders(
       new Response(JSON.stringify(obj), {
@@ -226,8 +271,8 @@ async function handleAuthRoutes(request, env, path) {
 
   if (path === "/api/v1/auth/session" && method === "GET") {
     const token = getSessionToken(request);
-    if (!token || !kv) return json({ authenticated: false, email: null, role: null, status: null, allowed_pages: [] });
-    const raw = await kv.get(`auth_sess:${token}`);
+    if (!token || !hasStore) return json({ authenticated: false, email: null, role: null, status: null, allowed_pages: [] });
+    const raw = await authStoreGet(env, `auth_sess:${token}`);
     if (!raw) return json({ authenticated: false, email: null, role: null, status: null, allowed_pages: [] });
     try {
       const sess = JSON.parse(raw);
@@ -253,11 +298,11 @@ async function handleAuthRoutes(request, env, path) {
     if (!isValidEmail(email)) {
       return json({ detail: "Please enter a valid email address." }, 422);
     }
-    if (!kv) return json({ detail: "Auth KV storage is not configured." }, 500);
+    if (!hasStore) return json({ detail: "Auth storage is not configured." }, 500);
 
     const code = randomDigits(6);
     const expiresAt = Date.now() + 10 * 60 * 1000;
-    await kv.put(`auth_otp:${email}`, JSON.stringify({ code, email, expiresAt, attempts: 0 }), { expirationTtl: 600 });
+    await authStorePut(env, `auth_otp:${email}`, { code, email, expiresAt, attempts: 0 }, 600);
 
     let delivery = "instant";
     let emailError = null;
@@ -308,36 +353,36 @@ async function handleAuthRoutes(request, env, path) {
     if (!isValidEmail(email) || code.length !== 6) {
       return json({ detail: "Enter your email and 6-digit verification code." }, 422);
     }
-    if (!kv) return json({ detail: "Auth KV storage is not configured." }, 500);
-    const raw = await kv.get(`auth_otp:${email}`);
+    if (!hasStore) return json({ detail: "Auth storage is not configured." }, 500);
+    const raw = await authStoreGet(env, `auth_otp:${email}`);
     if (!raw) return json({ detail: "Verification code expired or not requested. Please request a new code." }, 400);
     const rec = JSON.parse(raw);
     if (Date.now() > Number(rec.expiresAt || 0)) {
-      await kv.delete(`auth_otp:${email}`);
+      await authStoreDel(env, `auth_otp:${email}`);
       return json({ detail: "Verification code expired. Please request a new code." }, 400);
     }
     if (!timingSafeEqualStr(rec.code, code)) {
       const attempts = Number(rec.attempts || 0) + 1;
       if (attempts >= 5) {
-        await kv.delete(`auth_otp:${email}`);
+        await authStoreDel(env, `auth_otp:${email}`);
         return json({ detail: "Too many incorrect attempts. Please request a new code." }, 429);
       }
-      await kv.put(`auth_otp:${email}`, JSON.stringify({ ...rec, attempts }), { expirationTtl: 600 });
+      await authStorePut(env, `auth_otp:${email}`, { ...rec, attempts }, 600);
       return json({ detail: "Incorrect verification code. Please try again." }, 401);
     }
 
-    await kv.delete(`auth_otp:${email}`);
+    await authStoreDel(env, `auth_otp:${email}`);
     const token = randomHex(24);
     const access = await resolveUserAccess(env, email);
     const expiresAt = new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString();
-    await kv.put(`auth_sess:${token}`, JSON.stringify({ email, role: access.role, expires_at: expiresAt }), { expirationTtl: 7 * 24 * 3600 });
+    await authStorePut(env, `auth_sess:${token}`, { email, role: access.role, expires_at: expiresAt }, 7 * 24 * 3600);
 
     // Alert Admin on Telegram whenever a non-default user logs in so Admin can choose/update allowed pages
     if (!FULL_ACCESS_EMAILS.has(email)) {
       const reqId = randomHex(6);
-      await kv.put(`auth_req:${reqId}`, JSON.stringify({ email, created_at: new Date().toISOString() }), { expirationTtl: 7 * 24 * 3600 });
+      await authStorePut(env, `auth_req:${reqId}`, { email, created_at: new Date().toISOString() }, 7 * 24 * 3600);
       if (access.status === "pending") {
-        await kv.put(`auth_perm:${email}`, JSON.stringify({ email, status: "pending", scope: "none", allowed_pages: [], updated_at: new Date().toISOString() }));
+        await authStorePut(env, `auth_perm:${email}`, { email, status: "pending", scope: "none", allowed_pages: [], updated_at: new Date().toISOString() });
       }
       await sendTelegramLoginApprovalAlert(env, email, reqId, access);
     }
@@ -360,7 +405,7 @@ async function handleAuthRoutes(request, env, path) {
 
   if (path === "/api/v1/auth/logout" && method === "POST") {
     const token = getSessionToken(request);
-    if (token && kv) await kv.delete(`auth_sess:${token}`);
+    if (token && hasStore) await authStoreDel(env, `auth_sess:${token}`);
     return json(
       { ok: true, authenticated: false },
       200,
