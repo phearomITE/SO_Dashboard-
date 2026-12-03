@@ -46,6 +46,12 @@ function canonicalHeader(v) {
   if (s === "com.code" || s === "com code" || s === "commune code" || s === "code") return "com.code";
   if (s === "commune" || s === "commune name" || s === "sangkat" || s === "commune/sangkat") return "commune";
   if (s === "dis. from dealer" || s === "dis from dealer" || s === "distance from dealer" || s === "distance" || s === "distance (km)") return "dis. from dealer";
+  if (s === "population") return "population";
+  if (s === "grade") return "grade";
+  if (s === "#market" || s === "# market" || s === "market") return "#market";
+  if (s === "#factory" || s === "# factory" || s === "factory") return "#factory";
+  if (s === "key location" || s === "key_location") return "key location";
+  if (s === "market health" || s === "market_health") return "market health";
   if (s === "#ws/ds" || s === "ws/ds" || s === "# ws/ds") return "#ws/ds";
   if (s === "#horeca outlet" || s === "#horeca" || s === "horeca outlet" || s === "horeca" || s === "# horeca outlet") return "#horeca outlet";
   return s;
@@ -176,6 +182,7 @@ export async function parsePlanWorkbookFile(file) {
     if (!rawRows || !rawRows.length) continue;
 
     let header = null;
+    let healthCols = [];
     let dates = {};
     const carry = {};
     const preamble = [];
@@ -188,7 +195,9 @@ export async function parsePlanWorkbookFile(file) {
         if (!labels.includes("employee id") || !labels.includes("commune")) continue;
 
         header = {};
+        healthCols = [];
         labels.forEach((lbl, i) => {
+          if (lbl === "market health") healthCols.push(i);
           if (lbl && header[lbl] === undefined) header[lbl] = i;
         });
 
@@ -296,6 +305,13 @@ export async function parsePlanWorkbookFile(file) {
       const district = cleanVal(get("district"));
       const comCode = ident(get("com.code"));
       const disFromDealer = cleanVal(get("dis. from dealer"));
+      const population = cleanVal(get("population"));
+      const grade = cleanVal(get("grade"));
+      const marketCount = cleanVal(get("#market"));
+      const factoryCount = cleanVal(get("#factory"));
+      const keyLocation = cleanVal(get("key location"));
+      const marketHealth1 = healthCols[0] !== undefined ? cleanVal(row[healthCols[0]]) : "";
+      const marketHealth2 = healthCols[1] !== undefined ? cleanVal(row[healthCols[1]]) : "";
       const wsDs = toNum(get("#ws/ds"));
       const horeca = toNum(get("#horeca outlet"));
 
@@ -308,9 +324,16 @@ export async function parsePlanWorkbookFile(file) {
         "com.code": comCode,
         commune,
         "dis. from dealer": disFromDealer,
+        population,
+        grade,
+        "#market": marketCount,
+        "#factory": factoryCount,
+        "key location": keyLocation,
+        market_health_1: marketHealth1,
+        market_health_2: marketHealth2,
+        "#ws/ds": wsDs ? String(wsDs) : "",
+        "#horeca outlet": horeca ? String(horeca) : "",
       };
-      if (wsDs) values["#ws/ds"] = String(wsDs);
-      if (horeca) values["#horeca outlet"] = String(horeca);
 
       if (wsDs || horeca) {
         const cur = targetsByEmp.get(employee) || {
@@ -372,14 +395,23 @@ export async function parsePlanWorkbookFile(file) {
   };
 
   const columns = [
-    { key: "region", label: "Region", type: "data" },
-    { key: "dealer", label: "Dealer", type: "data" },
-    { key: "employee id", label: "Employee ID", type: "data" },
-    { key: "sale name", label: "Sale Name", type: "data" },
-    { key: "district", label: "District", type: "data" },
+    { key: "region", label: "REGION", type: "data" },
+    { key: "dealer", label: "DEALER", type: "data" },
+    { key: "employee id", label: "EMPLOYEE ID", type: "data" },
+    { key: "sale name", label: "SALE NAME", type: "data" },
+    { key: "district", label: "DISTRICT", type: "data" },
     { key: "com.code", label: "Com.Code", type: "data" },
-    { key: "commune", label: "Commune Name", type: "data" },
+    { key: "commune", label: "COMMUNE NAME", type: "data" },
     { key: "dis. from dealer", label: "Dis. From Dealer", type: "data" },
+    { key: "population", label: "Population", type: "data" },
+    { key: "grade", label: "Grade", type: "data" },
+    { key: "#market", label: "#Market", type: "data" },
+    { key: "#factory", label: "#Factory", type: "data" },
+    { key: "key location", label: "Key Location", type: "data" },
+    { key: "market_health_1", label: "Market Health (OLD)", type: "data" },
+    { key: "market_health_2", label: "Market Health (NEW)", type: "data" },
+    { key: "#ws/ds", label: "#WS/DS", type: "data" },
+    { key: "#horeca outlet", label: "#HORECA OUTLET", type: "data" },
   ];
 
   return {

@@ -451,14 +451,38 @@ export default {
         if (authResp) return authResp;
       }
 
-      // 7. Static Assets (KV-synced latest build + Cloudflare ASSETS fallback)
-      if (meteredEnv.SO_CACHE && (request.method === "GET" || request.method === "HEAD")) {
+      // 7. Static Assets (latest built SPA bundle + KV-synced + Cloudflare ASSETS fallback)
+      if (request.method === "GET" || request.method === "HEAD") {
         const kvPath = path === "/" ? "/index.html" : path;
+        const LATEST_BUNDLE = "/assets/index-B5W19FvK.js";
+        if (kvPath === "/index.html") {
+          const html = `<!doctype html><html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1.0"/><title>SO Alert Bot — Operations Workspace</title><link rel="preconnect" href="https://fonts.googleapis.com"/><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/><link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..700&family=Kantumruy+Pro:wght@400;500;600;700&display=swap" rel="stylesheet"/><link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/><script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>  <script type="module" crossorigin src="${LATEST_BUNDLE}"></script>\n  <link rel="stylesheet" crossorigin href="/assets/index-DiisRg8g.css">\n</head><body><div id="root"></div></body></html>`;
+          return withSecurityHeaders(
+            new Response(request.method === "HEAD" ? null : html, {
+              status: 200,
+              headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache" },
+            })
+          );
+        }
+        if (kvPath === LATEST_BUNDLE) {
+          const upstream = await fetch(`https://raw.githubusercontent.com/phearomITE/SO_Dashboard-/main/app/static/admin${LATEST_BUNDLE}`);
+          if (upstream.ok) {
+            return withSecurityHeaders(
+              new Response(request.method === "HEAD" ? null : upstream.body, {
+                status: 200,
+                headers: {
+                  "Content-Type": "application/javascript; charset=utf-8",
+                  "Cache-Control": "public, max-age=31536000, immutable",
+                },
+              })
+            );
+          }
+        }
         if (
-          kvPath === "/index.html" ||
-          kvPath.startsWith("/assets/index-") ||
-          kvPath === "/static/cctv-master.json" ||
-          kvPath === "/static/master-so-roster.json"
+          meteredEnv.SO_CACHE &&
+          (kvPath.startsWith("/assets/index-") ||
+            kvPath === "/static/cctv-master.json" ||
+            kvPath === "/static/master-so-roster.json")
         ) {
           const kvBody = await meteredEnv.SO_CACHE.get(`asset:${kvPath}`);
           if (kvBody !== null) {
@@ -474,7 +498,7 @@ export default {
                 status: 200,
                 headers: {
                   "Content-Type": ct,
-                  "Cache-Control": kvPath === "/index.html" ? "no-cache" : "public, max-age=3600",
+                  "Cache-Control": "public, max-age=3600",
                 },
               })
             );

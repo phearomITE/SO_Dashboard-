@@ -1235,16 +1235,37 @@ function PlanWorkbook() {
   const itemRows = plan.items || [];
   const dateOptions=plan.dates||[];
   const corePlanColumns=[
-    {key:"region",label:"Region",type:"data"},
-    {key:"dealer",label:"Dealer",type:"data"},
-    {key:"employee id",label:"Employee ID",type:"data"},
-    {key:"sale name",label:"Sale Name",type:"data"},
-    {key:"district",label:"District",type:"data"},
+    {key:"region",label:"REGION",type:"data"},
+    {key:"dealer",label:"DEALER",type:"data"},
+    {key:"employee id",label:"EMPLOYEE ID",type:"data"},
+    {key:"sale name",label:"SALE NAME",type:"data"},
+    {key:"district",label:"DISTRICT",type:"data"},
     {key:"com.code",label:"Com.Code",type:"data"},
-    {key:"commune",label:"Commune Name",type:"data"},
+    {key:"commune",label:"COMMUNE NAME",type:"data"},
     {key:"dis. from dealer",label:"Dis. From Dealer",type:"data"},
+    {key:"population",label:"Population",type:"data"},
+    {key:"grade",label:"Grade",type:"data"},
+    {key:"#market",label:"#Market",type:"data"},
+    {key:"#factory",label:"#Factory",type:"data"},
+    {key:"key location",label:"Key Location",type:"data"},
+    {key:"market_health_1",label:"Market Health (OLD)",type:"data"},
+    {key:"market_health_2",label:"Market Health (NEW)",type:"data"},
+    {key:"#ws/ds",label:"#WS/DS",type:"data"},
+    {key:"#horeca outlet",label:"#HORECA OUTLET",type:"data"},
   ];
-  const columns=corePlanColumns;
+  const scheduleDateList = planDate === "All dates"
+    ? dateOptions.filter((d) => {
+        // Show all active schedule dates (up to the last scheduled date + 2 days so trailing empty hidden cols don't clutter)
+        return true;
+      })
+    : [planDate];
+  const scheduleColumns = scheduleDateList.map((day) => {
+    const dt = new Date(`${day}T00:00:00Z`);
+    const dayNum = Number.isNaN(dt.getTime()) ? day.slice(-2) : String(dt.getUTCDate());
+    const wk = Number.isNaN(dt.getTime()) ? "" : ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][dt.getUTCDay()];
+    return { key: day, label: dayNum, weekday: wk, isSunday: wk === "Sun", fullDate: day, type: "schedule" };
+  });
+  const columns=[...corePlanColumns, ...scheduleColumns];
   const getValue=(row,key)=>row.values?.[key]??"";
   const isScheduledMark=mark=>!(["","0","no","off","-","al"].includes(String(mark??"").trim().toLowerCase()));
   const regionOptions=[...new Set(itemRows.map(x=>getValue(x,"region")).filter(Boolean))].sort();
@@ -1303,20 +1324,73 @@ function PlanWorkbook() {
       </div>
       <div className="panel table-wrap plan-table-wrap" style={{ marginTop: 16 }}>
         <div className="panel-head plan-table-head"><div><h2>Plan communes</h2></div></div>
+        <div style={{ overflowX: "auto", width: "100%" }}>
         <table className="data-table plan-wide-table">
-          <thead><tr>{columns.map(column=><th key={column.key} title={column.label}>{column.label}</th>)}</tr></thead>
+          <thead>
+            <tr>
+              {columns.map(column=>(
+                <th
+                  key={column.key}
+                  title={column.type === "schedule" ? `${column.fullDate} (${column.weekday})` : column.label}
+                  style={
+                    column.type === "schedule"
+                      ? {
+                          textAlign: "center",
+                          minWidth: 44,
+                          padding: "8px 6px",
+                          background: column.isSunday ? "#fee2e2" : "#f1f5f9",
+                          color: column.isSunday ? "#b91c1c" : "#1e293b",
+                        }
+                      : {
+                          whiteSpace: "nowrap",
+                          background: "#4d7c3f",
+                          color: "#ffffff",
+                        }
+                  }
+                >
+                  {column.type === "schedule" ? (
+                    <div style={{ display: "flex", flexDirection: "column", alignItems: "center", lineHeight: 1.15 }}>
+                      <span style={{ fontWeight: 700, fontSize: 12 }}>{column.label}</span>
+                      <span style={{ fontSize: 10, opacity: 0.8 }}>{column.weekday}</span>
+                    </div>
+                  ) : column.label}
+                </th>
+              ))}
+            </tr>
+          </thead>
           <tbody>
             {pageRows.map((r,i)=><tr key={`${r.source_sheet}-${r.source_row}-${i}`}>
               {columns.map(column=>{
+                if (column.type === "schedule") {
+                  const mark = String(r.schedule?.[column.key] ?? "").trim();
+                  const active = isScheduledMark(mark);
+                  return (
+                    <td
+                      key={column.key}
+                      style={{
+                        textAlign: "center",
+                        padding: "6px 4px",
+                        background: column.isSunday ? "#fff5f5" : active ? "#ecfdf5" : undefined,
+                        fontWeight: active ? 700 : 400,
+                        color: active ? "#047857" : "#94a3b8",
+                        fontSize: 11,
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {active ? mark : ""}
+                    </td>
+                  );
+                }
                 const value=getValue(r,column.key);
                 const distanceText=String(value??"").trim();
                 const display=column.key==="dis. from dealer"&&distanceText&&!/(?:km|kilomet(?:er|re)s?)\s*$/i.test(distanceText)?`${distanceText} km`:value;
-                return <td key={column.key}>{display}</td>;
+                return <td key={column.key} style={{ whiteSpace: "nowrap" }}>{display}</td>;
               })}
             </tr>)}
             {visibleRows.length===0&&<tr><td className="empty" colSpan={columns.length||1}>No plan rows match these filters.</td></tr>}
           </tbody>
         </table>
+        </div>
         {visibleRows.length>0&&<div className="plan-pagination"><span>Page {currentPage+1} of {pageCount}</span><div><button className="secondary compact" disabled={currentPage===0} onClick={()=>setPage(currentPage-1)}>Previous</button><button className="secondary compact" disabled={currentPage+1>=pageCount} onClick={()=>setPage(currentPage+1)}>Next</button></div></div>}
         {itemRows.length===0&&<div className="empty">No active plan rows found. Upload a validated .xlsx plan to begin.</div>}
       </div>
