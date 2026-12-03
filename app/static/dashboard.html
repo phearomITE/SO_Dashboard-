@@ -224,6 +224,12 @@ html.embedded .journey-panel h3{justify-content:space-between}
 .ss-opt:hover{background:#edf7f2}
 .ss-opt.active{background:#0d7a5f;color:#fff;font-weight:600}
 .ss-empty{padding:10px 12px;font-size:12px;color:#6b7f76;text-align:center}
+.sa-tl-plan-box{margin:4px 0 6px;padding:6px 8px;border-radius:8px;background:#f8faf9;border:1px solid #e4ece8;font-size:12px;line-height:1.45;color:#1e293b}
+.sa-tl-plan-box b{color:#334155;font-weight:600}
+.sa-plan-status-pill{display:inline-block;padding:1px 7px;border-radius:999px;font-size:11px;font-weight:700}
+.sa-plan-status-pill.is-correct{background:#dcfce7;color:#15803d}
+.sa-plan-status-pill.is-incorrect{background:#fee2e2;color:#b91c1c}
+.sa-plan-status-pill.is-none{background:#f1f5f9;color:#64748b}
 </style><link rel="stylesheet" href="/static/dashboard-compact.css?v=20261113-map-7"><link rel="stylesheet" href="/static/dashboard-sa-theme.css?v=sa-3"><link rel="stylesheet" href="/static/dashboard-responsive.css?v=responsive-2"></head><body>
 <header class="top"><div class="brand"><img class="brand-logo" src="/static/chip_mong_foodbev.jpg" alt="Chip Mong FoodBev"><div class="title">Sales Live Check-In Tracking</div></div><div><span class="live"><i></i><span id="mode">LIVE</span></span><span id="lastTop">Last refresh: —</span><span class="switch">Real time <b>ON</b></span></div></header>
 <section class="filters sa-filters-live">
@@ -370,7 +376,47 @@ function filterChanged(id){const order=['region','dealer','province','district',
 let indexedPlanRows=null,plansByEmployee=new Map(),plansByName=new Map();
 function normalizedPlanName(value){return String(value||'').trim().toLowerCase().replace(/\s+/g,' ')}
 function ensurePlanIndex(){const rows=raw?.plan_communes||[];if(rows===indexedPlanRows)return;indexedPlanRows=rows;plansByEmployee=new Map();plansByName=new Map();for(const plan of rows){const employee=String(plan.employee_id||'').trim(),name=normalizedPlanName(plan.real_name);if(employee){if(!plansByEmployee.has(employee))plansByEmployee.set(employee,[]);plansByEmployee.get(employee).push(plan)}if(name){if(!plansByName.has(name))plansByName.set(name,[]);plansByName.get(name).push(plan)}}}
-function plannedFor(visit){ensurePlanIndex();const employee=String(visit.employee_id||'').trim(),name=normalizedPlanName(visit.real_name),direct=plansByEmployee.get(employee)||[],nameMatches=plansByName.get(name)||[],scopedNames=nameMatches.filter(p=>(!visit.region||p.region===visit.region)&&(!visit.dealer||p.dealer===visit.dealer)),matched=direct.length?direct:(scopedNames.length?scopedNames:nameMatches),values=[...new Map(matched.map(p=>{const commune=String(p.planned_commune||'').trim(),code=String(p.planned_commune_code||'').trim();return [commune.toLowerCase()+'|'+code,{commune,code}]})).values()].filter(p=>p.commune);return values.length?values.map(p=>p.commune+(p.code?' ('+p.code+')':'')).join(', '):'No plan'}
+function normalizeGeoKey(raw){
+  let s=String(raw||'').toLowerCase().replace(/\b(sangkat|khum|commune|khan|krong|srok|district|municipality|province|khet)\b/g,' ');
+  const m={'ti muoy':'1','ti mouy':'1','muoy':'1','ti pir':'2','ti pi':'2','pir':'2','ti bei':'3','bei':'3','ti buon':'4','buon':'4','ti pram':'5','pram':'5','ti prammuoy':'6','prammuoy':'6','ti prampir':'7','prampir':'7','ti prambei':'8','prambei':'8','ti prambuon':'9','prambuon':'9','ti dab':'10','dab':'10'};
+  for(const [k,v] of Object.entries(m))s=s.replace(new RegExp('\\b'+k+'\\b','g'),v);
+  return s.replace(/[^a-z0-9\u1780-\u17ff]+/g,'');
+}
+function matchedPlanRowsFor(visit){
+  ensurePlanIndex();
+  const employee=String(visit.employee_id||'').trim(),name=normalizedPlanName(visit.real_name);
+  const direct=plansByEmployee.get(employee)||[];
+  const nameMatches=plansByName.get(name)||[];
+  const scopedNames=nameMatches.filter(p=>(!visit.region||p.region===visit.region)&&(!visit.dealer||p.dealer===visit.dealer));
+  return direct.length?direct:(scopedNames.length?scopedNames:nameMatches);
+}
+function plannedFor(visit){
+  const matched=matchedPlanRowsFor(visit);
+  const values=[...new Map(matched.map(p=>{
+    const commune=String(p.planned_commune||'').trim(),district=String(p.planned_district||'').trim();
+    return [commune.toLowerCase()+'|'+district.toLowerCase(),{commune,district}];
+  })).values()].filter(p=>p.commune);
+  return values.length?values.map(p=>p.district?`${p.commune} (${p.district})`:p.commune).join('; '):'No plan';
+}
+function resolvePlanCheck(visit){
+  const stored=String(visit.plan_check||'').trim();
+  if(stored.toLowerCase()==='correct')return 'Correct';
+  if(stored.toLowerCase()==='incorrect')return 'Incorrect';
+  const matched=matchedPlanRowsFor(visit);
+  if(!matched.length)return 'No plan';
+  const actualCode=String(visit.commune_code||'').trim();
+  const actualNorm=normalizeGeoKey(visit.commune);
+  if(!actualNorm&&!actualCode)return 'No plan';
+  const ok=matched.some(p=>{
+    const pCode=String(p.planned_commune_code||'').trim();
+    if(actualCode&&pCode&&actualCode===pCode)return true;
+    const pNorm=normalizeGeoKey(p.planned_commune);
+    if(!actualNorm||!pNorm)return false;
+    if(actualNorm===pNorm)return true;
+    return actualNorm.length>=4&&pNorm.length>=4&&(actualNorm.includes(pNorm)||pNorm.includes(actualNorm));
+  });
+  return ok?'Correct':'Incorrect';
+}
 function ensureEmployeeRoute(profile){if(!profile){if(routeLoadKey){routeLoadKey='';routeRequestVersion++;if((raw.routes||[]).length){raw.routes=[];requestAnimationFrame(render)}}return}const uid=String(profile.telegram_id||'');if(!uid)return;const day=raw.date,key=`${day}:${uid}`;if(routeLoadKey===key)return;routeLoadKey=key;const cached=routeCache.get(key);if(cached){raw.routes=cached;requestAnimationFrame(render);return}raw.routes=[];const request=++routeRequestVersion;fetch(`/api/v1/dashboard/routes?day=${encodeURIComponent(day)}&telegram_id=${encodeURIComponent(uid)}`,{cache:'no-store'}).then(res=>{if(!res.ok)throw Error('Route request failed');return res.json()}).then(payload=>{if(request!==routeRequestVersion||routeLoadKey!==key||raw?.date!==day)return;const stillSelected=filtered().some(x=>String(x.telegram_id||'')===uid);if(!stillSelected)return;const routes=payload.routes||[];routeCache.set(key,routes);if(routeCache.size>40)routeCache.delete(routeCache.keys().next().value);raw.routes=routes;render()}).catch(()=>{if(request===routeRequestVersion&&routeLoadKey===key){raw.routes=[];render()}})}
 function hideEmployeeSuggestions(){const box=$('employeeSuggestions');box.hidden=true;box.innerHTML='';$('employee').setAttribute('aria-expanded','false')}
 function renderEmployeeSuggestions(){const query=$('employee').value.trim().toLowerCase(),box=$('employeeSuggestions');if(!query){hideEmployeeSuggestions();return}const matches=employeeChoices.filter(p=>`${p.employee_id||''} ${p.real_name||''} ${p.telegram_id||''}`.toLowerCase().includes(query)).slice(0,8);box.innerHTML=matches.map(p=>`<button type="button" class="employee-suggestion" role="option" data-id="${esc(p.employee_id||p.telegram_id)}"><b>${esc(p.employee_id||p.telegram_id)}</b><span>${esc(p.real_name||'Unknown name')}</span><small>${esc(p.region||'—')} · ${esc(p.dealer||'—')}</small></button>`).join('');box.hidden=!matches.length;$('employee').setAttribute('aria-expanded',String(matches.length>0))}
@@ -458,7 +504,7 @@ function render(){const previouslyOpen=lastOpenOutletPin;const data=filtered();s
   // Selected employee mode (SA style): numbered 28x28 pins for this employee only
   const empVisits=data.filter(x=>String(x.employee_id||x.telegram_id)===selectedId).sort((a,b)=>Number(a.point_order)-Number(b.point_order));
   empVisits.forEach((x,idx)=>{
-   const pinNum=idx+1,wrongPlan=String(x.plan_check||'').toLowerCase()==='incorrect',isFocused=String(x.pin_id)===String(focusedPinId);
+   const pinNum=idx+1,wrongPlan=resolvePlanCheck(x)==='Incorrect',isFocused=String(x.pin_id)===String(focusedPinId);
    const route=routeByPin[x.pin_id],roadDistance=route?.road_distance_km??x.road_distance_km,distance=roadDistance??distanceFallback[x.pin_id];
    const tipTxt=`${esc(x.real_name||'SO')} · Outlet ${pinNum} · ${esc(x.pin_time||'—')}${distance!=null?' · Road Distance: '+Number(distance).toFixed(2)+' km':''}`;
    const icon=L.divIcon({className:'route-marker',html:`<span class="map-stop${wrongPlan?' wrong-plan':''}${isFocused?' focused':''}">${pinNum}</span>`,iconSize:[28,28],iconAnchor:[14,14]});
@@ -472,7 +518,7 @@ function render(){const previouslyOpen=lastOpenOutletPin;const data=filtered();s
   // Unselected all-employees mode (SA style): crisp Canvas L.circleMarker dots, no MarkerCluster
   focusedPinId=null;
   data.forEach(x=>{
-   const wrongPlan=String(x.plan_check||'').toLowerCase()==='incorrect';
+   const wrongPlan=resolvePlanCheck(x)==='Incorrect';
    const route=routeByPin[x.pin_id],roadDistance=route?.road_distance_km??x.road_distance_km,distance=roadDistance??distanceFallback[x.pin_id];
    const tipTxt=`${esc(x.real_name||'SO')} · Outlet ${esc(x.point_order??'—')} · ${esc(x.pin_time||'—')}${distance!=null?' · Road Distance: '+Number(distance).toFixed(2)+' km':''}`;
    const dot=L.circleMarker([x.latitude,x.longitude],{radius:6,color:'#ffffff',weight:2,fillColor:wrongPlan?'#c84b31':'#167758',fillOpacity:0.94}).bindTooltip(tipTxt,{direction:'top',offset:[0,-8],className:'sa-pin-tooltip'});
@@ -513,9 +559,12 @@ function render(){const previouslyOpen=lastOpenOutletPin;const data=filtered();s
    const stopsHtml=journeyRows.map(({visit:x,index:i,distance,estimated})=>{
      const from=i===0?`Dealer ${x.dealer||'—'}`:`Outlet ${i}`;
      const locParts=[x.village,x.commune,x.district,x.province].filter(Boolean).filter((v,idx,arr)=>arr.indexOf(v)===idx).join(', ')||'Location unavailable';
+     const planText=plannedFor(x);
+     const planStatus=resolvePlanCheck(x);
+     const planCls=planStatus==='Correct'?'is-correct':planStatus==='Incorrect'?'is-incorrect':'is-none';
      const outletLine=x.outlet_name?`<div class="sa-tl-outlet">${esc(x.outlet_name)}</div>`:'';
      const kmTxt=distance!=null?`${estimated?'≈ ':''}${Number(distance).toFixed(2)} km ${i===0?'from dealer':'from previous stop'}`:(i===0?'— from dealer':'— from previous stop');
-      return `<div class="sa-tl-item${String(x.pin_id)===String(focusedPinId)?' active':''}" data-stop-pin="${esc(x.pin_id)}"><div class="sa-tl-dot">${i+1}</div><div class="sa-tl-content"><div class="sa-tl-title">${esc(from)} → Outlet ${i+1}</div><div class="sa-tl-meta">${esc(x.pin_time||'—')} · ${esc(locParts)}</div>${outletLine}<div class="sa-tl-dist" data-stop-dist-idx="${i}">${esc(kmTxt)}</div><div class="sa-tl-coords">${Number(x.latitude).toFixed(5)}, ${Number(x.longitude).toFixed(5)} · ${esc(x.group_name||`${x.region}-${x.dealer}`)}</div><button type="button" class="sa-tl-map-link" data-pin-id="${esc(x.pin_id)}">Show on map ↗</button></div></div>`;
+      return `<div class="sa-tl-item${String(x.pin_id)===String(focusedPinId)?' active':''}" data-stop-pin="${esc(x.pin_id)}"><div class="sa-tl-dot">${i+1}</div><div class="sa-tl-content"><div class="sa-tl-title">${esc(from)} → Outlet ${i+1}</div><div class="sa-tl-meta">${esc(x.pin_time||'—')}</div><div class="sa-tl-plan-box"><div><b>Actual:</b> ${esc(locParts)}</div><div><b>Plan:</b> ${esc(planText)}</div><div><b>Plan Check:</b> <span class="sa-plan-status-pill ${planCls}">${esc(planStatus)}</span></div></div>${outletLine}<div class="sa-tl-dist" data-stop-dist-idx="${i}">${esc(kmTxt)}</div><div class="sa-tl-coords">${Number(x.latitude).toFixed(5)}, ${Number(x.longitude).toFixed(5)} · ${esc(x.group_name||`${x.region}-${x.dealer}`)}</div><button type="button" class="sa-tl-map-link" data-pin-id="${esc(x.pin_id)}">Show on map ↗</button></div></div>`;
    }).join('');
    $('journeys').innerHTML=`<div class="sa-tl-list">${dealerCard}${stopsHtml||'<div class="empty">No check-ins for this employee on the selected date.</div>'}</div>`;
    const roadPts=[];
