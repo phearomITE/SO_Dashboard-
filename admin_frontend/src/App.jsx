@@ -61,7 +61,11 @@ import {
 } from "recharts";
 
 async function adminApi(path, options = {}) {
-  const response = await sessionFetch(path, options);
+  let response = await sessionFetch(path, options);
+  if ((response.status === 502 || response.status === 503 || response.status === 504) && (!options.method || options.method.toUpperCase() === "GET")) {
+    await new Promise((r) => setTimeout(r, 600));
+    response = await sessionFetch(path, options);
+  }
   if (!response.ok) {
     const detail = await response.json().catch(() => ({}));
     throw new Error(detail.detail || `Request failed (${response.status})`);
@@ -1213,7 +1217,7 @@ function PlanWorkbook() {
       }
       setPlan(await adminApi("/api/v1/admin/plans"));
       setPlanDate("All dates");setPlanRegion("All Regions");setPlanDealer("All Dealers");setPlanSearch("");setPage(0);
-      setNotice(`Plan uploaded (${result.storage === "kv" ? "Cloudflare KV · 0 D1 rows written" : "Database"}): ${Number(result.latest?.commune_rows||0).toLocaleString()} commune rows and ${Number(result.rows).toLocaleString()} scheduled date cells.`);
+      setNotice(`Plan uploaded (${result.storage === "d1_compact_state" ? `Compact D1 · ${result.d1_rows_written || 0} rows written` : result.storage === "kv" ? "Cloudflare KV · 0 D1 rows written" : "Database"}): ${Number(result.latest?.commune_rows||0).toLocaleString()} commune rows and ${Number(result.rows).toLocaleString()} scheduled date cells.`);
     } catch (e) { setError(e.message); }
     finally { setBusy(false); }
   }

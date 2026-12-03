@@ -938,8 +938,20 @@ async function handleFirstCheckAlerts(env) {
   });
 }
 
-// --- 6. PLANS & ACTUAL PLAN (Zero-D1 KV storage with D1 fallback) ---
+// --- 6. PLANS & ACTUAL PLAN (Compact D1 state + in-memory response cache) ---
+let PLAN_RESPONSE_CACHE = { ts: 0, json: null };
+
+function invalidatePlanCache() {
+  PLAN_RESPONSE_CACHE = { ts: 0, json: null };
+}
+
 async function handleGetPlans(env) {
+  if (PLAN_RESPONSE_CACHE.json && Date.now() - PLAN_RESPONSE_CACHE.ts < 5 * 60 * 1000) {
+    return new Response(PLAN_RESPONSE_CACHE.json, {
+      status: 200,
+      headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Plan-Cache": "HIT-MEM" },
+    });
+  }
   if (env.SO_CACHE) {
     try {
       const [kvLatestRaw, kvCleared] = await Promise.all([
@@ -950,13 +962,15 @@ async function handleGetPlans(env) {
         const meta = parseJson(kvLatestRaw, {});
         const kvGridRaw = await env.SO_CACHE.get("plan_kv:grid");
         const grid = parseJson(kvGridRaw, {});
-        return jsonResp({
+        const body = JSON.stringify({
           latest: meta.latest || {},
           items: Array.isArray(grid.items) ? grid.items : [],
           dates: Array.isArray(meta.dates) ? meta.dates : [],
           columns: Array.isArray(meta.columns) ? meta.columns : [],
           storage: "kv",
         });
+        PLAN_RESPONSE_CACHE = { ts: Date.now(), json: body };
+        return new Response(body, { status: 200, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" } });
       }
       if (kvCleared === "1") {
         return jsonResp({ latest: {}, items: [], dates: [], columns: [], storage: "kv" });
@@ -980,13 +994,15 @@ async function handleGetPlans(env) {
       items.push(...rows);
     }
   }
-  return jsonResp({
+  const body = JSON.stringify({
     latest,
     items,
     dates: targetsState.dates || [],
     columns: targetsState.columns || [],
     storage: "d1",
   });
+  PLAN_RESPONSE_CACHE = { ts: Date.now(), json: body };
+  return new Response(body, { status: 200, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" } });
 }
 
 async function handleUploadPlanJson(request, env, actor) {
@@ -1051,6 +1067,7 @@ async function handleUploadPlanJson(request, env, actor) {
     await env.SO_CACHE.delete("plan_kv:latest").catch(() => {});
     await env.SO_CACHE.delete("plan_kv:grid").catch(() => {});
   }
+  invalidatePlanCache();
   await clearSnapshotCache(env).catch(() => {});
 
   // Best-effort audit log
@@ -1110,6 +1127,7 @@ async function handleDeletePlans(env, actor) {
     console.warn("D1 plan delete skipped/deferred:", err?.message);
   }
 
+  invalidatePlanCache();
   await clearSnapshotCache(env);
   try {
     await writeAudit(db, actor, "clear", "plan", "all", null, {
