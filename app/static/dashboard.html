@@ -456,23 +456,26 @@ function plannedFor(visit){
   return [chosen.commune,chosen.district,chosen.province].filter(Boolean).join(', ');
 }
 function resolvePlanCheck(visit){
+  const matched=matchedPlanRowsFor(visit);
+  if(matched.length){
+    const offHit=locateOfficialCommune(visit.latitude,visit.longitude);
+    const actualCode=String(offHit?.c||visit.commune_code||'').trim();
+    const actualNorm=normalizeGeoKey(offHit?.n||visit.commune||visit.district);
+    if(!actualNorm&&!actualCode)return 'Incorrect';
+    const ok=matched.some(p=>{
+      const pCode=String(p.planned_commune_code||'').trim();
+      if(actualCode&&pCode&&actualCode===pCode)return true;
+      const pNorm=normalizeGeoKey(p.planned_commune);
+      if(!actualNorm||!pNorm)return false;
+      if(actualNorm===pNorm)return true;
+      return actualNorm.length>=4&&pNorm.length>=4&&(actualNorm.includes(pNorm)||pNorm.includes(actualNorm));
+    });
+    return ok?'Correct':'Incorrect';
+  }
   const stored=String(visit.plan_check||'').trim();
   if(stored.toLowerCase()==='correct')return 'Correct';
   if(stored.toLowerCase()==='incorrect')return 'Incorrect';
-  const matched=matchedPlanRowsFor(visit);
-  if(!matched.length)return 'No plan';
-  const actualCode=String(visit.commune_code||'').trim();
-  const actualNorm=normalizeGeoKey(visit.commune||visit.district);
-  if(!actualNorm&&!actualCode)return 'Incorrect';
-  const ok=matched.some(p=>{
-    const pCode=String(p.planned_commune_code||'').trim();
-    if(actualCode&&pCode&&actualCode===pCode)return true;
-    const pNorm=normalizeGeoKey(p.planned_commune);
-    if(!actualNorm||!pNorm)return false;
-    if(actualNorm===pNorm)return true;
-    return actualNorm.length>=4&&pNorm.length>=4&&(actualNorm.includes(pNorm)||pNorm.includes(actualNorm));
-  });
-  return ok?'Correct':'Incorrect';
+  return 'No plan';
 }
 function ensureEmployeeRoute(profile){if(!profile){if(routeLoadKey){routeLoadKey='';routeRequestVersion++;if((raw.routes||[]).length){raw.routes=[];requestAnimationFrame(render)}}return}const uid=String(profile.telegram_id||'');if(!uid)return;const day=raw.date,key=`${day}:${uid}`;if(routeLoadKey===key)return;routeLoadKey=key;const cached=routeCache.get(key);if(cached){raw.routes=cached;requestAnimationFrame(render);return}raw.routes=[];const request=++routeRequestVersion;fetch(`/api/v1/dashboard/routes?day=${encodeURIComponent(day)}&telegram_id=${encodeURIComponent(uid)}`,{cache:'no-store'}).then(res=>{if(!res.ok)throw Error('Route request failed');return res.json()}).then(payload=>{if(request!==routeRequestVersion||routeLoadKey!==key||raw?.date!==day)return;const stillSelected=filtered().some(x=>String(x.telegram_id||'')===uid);if(!stillSelected)return;const routes=payload.routes||[];routeCache.set(key,routes);if(routeCache.size>40)routeCache.delete(routeCache.keys().next().value);raw.routes=routes;render()}).catch(()=>{if(request===routeRequestVersion&&routeLoadKey===key){raw.routes=[];render()}})}
 function hideEmployeeSuggestions(){const box=$('employeeSuggestions');box.hidden=true;box.innerHTML='';$('employee').setAttribute('aria-expanded','false')}
