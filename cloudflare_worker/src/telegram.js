@@ -297,7 +297,218 @@ async function computePinRoute(env, chatId, uid, lat, lon, atTs, dealerKey) {
   } catch {
     // Fallback to Haversine estimate
   }
-  return { kind, distance_km: distanceKm, geometry };
+  return {
+    kind,
+    distance_km: distanceKm,
+    geometry,
+    origin_lat: kind === "dealer_to_first" ? prevLat : undefined,
+    origin_lon: kind === "dealer_to_first" ? prevLon : undefined,
+  };
+}
+
+const PLAN_DAY_CACHE = new Map(); // dayIso -> { ts, rows, filename }
+
+function normalizeGeoName(raw) {
+  let s = String(raw || "").toLowerCase();
+  s = s.replace(/\b(sangkat|khum|commune|khan|krong|srok|district|municipality|province|khet)\b/g, " ");
+  const numMap = {
+    "ti muoy": "1", "ti mouy": "1", "muoy": "1",
+    "ti pir": "2", "ti pi": "2", "pir": "2",
+    "ti bei": "3", "bei": "3",
+    "ti buon": "4", "buon": "4",
+    "ti pram": "5", "pram": "5",
+    "ti prammuoy": "6", "prammuoy": "6",
+    "ti prampir": "7", "prampir": "7",
+    "ti prambei": "8", "prambei": "8",
+    "ti prambuon": "9", "prambuon": "9",
+    "ti dab": "10", "dab": "10",
+  };
+  for (const [k, v] of Object.entries(numMap)) {
+    s = s.replace(new RegExp(`\\b${k}\\b`, "g"), v);
+  }
+  return s.replace(/[^a-z0-9\u1780-\u17ff]+/g, "");
+}
+
+function formatDmyFromIso(dayIso) {
+  const [y, m, d] = String(dayIso || "").split("-");
+  return y && m && d ? `${d}/${m}/${y}` : String(dayIso || "");
+}
+
+function formatTime12hFromTs(ts) {
+  const m = String(ts || "").match(/(\d{2}):(\d{2})/);
+  if (!m) return "";
+  let h = Number(m[1]);
+  const min = m[2];
+  const ampm = h >= 12 ? "PM" : "AM";
+  h = h % 12 || 12;
+  return `${String(h).padStart(2, "0")}:${min} ${ampm}`;
+}
+
+async function getPlanRowsForDay(env, dayIso) {
+  const hit = PLAN_DAY_CACHE.get(dayIso);
+  if (hit && Date.now() - hit.ts < 5 * 60 * 1000) return hit;
+  let rows = [];
+  let filename = "";
+  try {
+    if (env.SO_CACHE) {
+      const kvLatestRaw = await env.SO_CACHE.get("plan_kv:latest").catch(() => null);
+      if (kvLatestRaw) {
+        const meta = parseJson(kvLatestRaw, {});
+        filename = meta?.latest?.filename || "";
+        const dayRaw = await env.SO_CACHE.get(`plan_kv:by_day:${dayIso}`).catch(() => null);
+        const arr = parseJson(dayRaw, []);
+        if (Array.isArray(arr)) rows = arr;
+      }
+    }
+    if (!rows.length && env.DB) {
+      const [dayState, latestState] = await Promise.all([
+        getState(env.DB, `cf_plan_by_day:${dayIso}`, null),
+        getState(env.DB, "plan_latest", {}),
+      ]);
+      filename = latestState?.filename || filename;
+      if (Array.isArray(dayState)) rows = dayState;
+    }
+  } catch {
+    // Non-fatal
+  }
+  if (PLAN_DAY_CACHE.size > 16) PLAN_DAY_CACHE.clear();
+  const entry = { ts: Date.now(), rows, filename };
+  PLAN_DAY_CACHE.set(dayIso, entry);
+  return entry;
+}
+
+async function evaluatePinPlan(env, dayIso, person, geo) {
+  const emp = String(person?.employee || "").trim();
+  if (!emp || !geo?.commune) return { status: "", issue: "", planned: [], filename: "" };
+  const { rows, filename } = await getPlanRowsForDay(env, dayIso);
+  const planned = rows.filter((r) => String(r.employee || "").trim() === emp);
+  if (!planned.length) return { status: "No plan", issue: "", planned: [], filename };
+
+  const actualNorm = normalizeGeoName(geo.commune);
+  const actualCode = String(geo.commune_code || "").trim();
+  const matched = planned.some((p) => {
+    const pCode = String(p.commune_code || "").trim();
+    if (actualCode && pCode && actualCode === pCode) return true;
+    const pNorm = normalizeGeoName(p.commune);
+    if (!actualNorm || !pNorm) return false;
+    if (actualNorm === pNorm) return true;
+    if (actualNorm.length >= 4 && pNorm.length >= 4) {
+      if (actualNorm.includes(pNorm) || pNorm.includes(actualNorm)) return true;
+    }
+    return false;
+  });
+  return {
+    status: matched ? "Correct" : "Incorrect",
+    issue: matched ? "" : "Actual commune not in today's plan",
+    planned,
+    filename,
+  };
+}
+
+async function sendPinOperationalAlerts(env, chatId, msg, uid, atTs, person, group, data, route, dealerKey, planEval) {
+  const db = env.DB;
+  if (!isReporter(person?.position)) return;
+  const enabled = await isAutomationEnabled(db);
+  if (!enabled) return;
+
+  const centralChatId = await getCentralChatId(db, env);
+  if (!centralChatId || Number(chatId) === Number(centralChatId)) return;
+
+  const dayIso = atTs.slice(0, 10);
+  const dateDmy = formatDmyFromIso(dayIso);
+  const time12 = formatTime12hFromTs(atTs);
+  const title = group?.title || group?.code || String(chatId);
+  const posLabel = normalizePosition(person?.position) || "SO";
+  const who = person?.username ? `${person.name || uid} | @${person.username}` : `${person?.name || uid} | ID ${uid}`;
+  const rawChat = String(chatId);
+  const msgLink = rawChat.startsWith("-100") && msg?.message_id ? `https://t.me/c/${rawChat.slice(4)}/${msg.message_id}` : "";
+  const geo = data?.geo || {};
+  const actualLoc = [geo.commune, geo.district, geo.province].filter(Boolean).join(", ") || "Unknown";
+
+  // 1. Wrong Plan Alert -> Group_SO_Controll -> Wrong_Plan topic
+  if (planEval?.status === "Incorrect") {
+    const qSettings = await getQuestionSettings(db);
+    if (qSettings.wrong_plan !== false) {
+      const dedupeKey = `plan_alert:${chatId}:${msg.message_id}`;
+      const already = await getState(db, dedupeKey, {});
+      if (!already?.sent) {
+        const wrongPlanTopic = await getCentralTopicId(db, env, "wrong_plan");
+        const planList = [];
+        for (const p of planEval.planned || []) {
+          const item = p.district ? `${p.commune} (${p.district})` : p.commune;
+          if (item && !planList.includes(item)) planList.push(item);
+        }
+        const label = String(planEval.filename || "Current Plan").replace(/\.xlsx?$/i, "").trim();
+        let text =
+          `🚨 Wrong Plan Check-In (${label})\n` +
+          `Date: ${dateDmy}\n` +
+          `Group: ${title}\n` +
+          `${posLabel}: ${who}\n` +
+          `Employee ID: ${person?.employee || ""}\n` +
+          `Dealer: ${dealerKey || ""}\n` +
+          `Actual: ${actualLoc}\n` +
+          `Plan: ${planList.join("; ") || "—"}\n` +
+          `Plan Check: Incorrect\n` +
+          `Date Plan: ${dateDmy}\n` +
+          `Map: https://maps.google.com/maps?q=${data.lat},${data.lon}`;
+        if (msgLink) text += `\nTelegram: ${msgLink}`;
+        const params = { chat_id: centralChatId, text, disable_web_page_preview: true };
+        if (wrongPlanTopic > 0) params.message_thread_id = wrongPlanTopic;
+        const sent = await tgCall(env, "sendMessage", params);
+        if (sent?.ok) {
+          await putState(db, dedupeKey, { sent: true, at: formatIctIso(), mid: sent.result?.message_id || 0 });
+        }
+      }
+    }
+  }
+
+  // 2. Distant Dealer Alert (First Check-in of the Day) -> Group_SO_Controll -> Distand_Dealer topic
+  if (route?.kind === "dealer_to_first") {
+    const dedupeKey = `dealer_first_alert:${dayIso}:${uid}`;
+    const already = await getState(db, dedupeKey, {});
+    if (!already?.sent) {
+      const distantTopic = await getCentralTopicId(db, env, "distant_dealer");
+      const dealerLat = route.origin_lat;
+      const dealerLon = route.origin_lon;
+      const dealerGeo =
+        dealerLat !== undefined && dealerLon !== undefined
+          ? await reverseGeocodeCached(db, dealerLat, dealerLon)
+          : {};
+      const khLoc = (g) => {
+        const c = escapeHtml(g?.commune || "មិនស្គាល់");
+        const d = escapeHtml(g?.district || "មិនស្គាល់");
+        const p = escapeHtml(g?.province || "មិនស្គាល់");
+        return `<b>ឃុំ ${c}</b> ស្រុក ${d} ខេត្ត ${p}`;
+      };
+      const dealerMap =
+        dealerLat !== undefined && dealerLon !== undefined
+          ? `https://maps.google.com/maps?q=${dealerLat},${dealerLon}`
+          : "Unavailable";
+      const checkinMap = `https://maps.google.com/?q=${data.lat},${data.lon}`;
+      const distText = Number.isFinite(Number(route.distance_km)) ? `${Number(route.distance_km).toFixed(2)} km` : "Unavailable";
+      let text =
+        `🚨 Dealer to First Check-In Road Distance\n` +
+        `Date: ${dateDmy}\n` +
+        `Group: ${escapeHtml(title)}\n` +
+        `Time: ${escapeHtml(time12)}\n` +
+        `${escapeHtml(posLabel)}: ${escapeHtml(who)}\n` +
+        `Employee ID: ${escapeHtml(person?.employee || "")}\n` +
+        `Dealer: ${escapeHtml(dealerKey || "")}\n` +
+        `Leg: Dealer → Check-in #1\n` +
+        `Road Distance: ${escapeHtml(distText)}\n` +
+        `From Dealer: ${khLoc(dealerGeo)}\n` +
+        `Link Map: ${dealerMap}\n` +
+        `To First Check In: ${khLoc(geo)}\n` +
+        `Link Map: ${checkinMap}`;
+      if (msgLink) text += `\nTo Telegram: ${msgLink}`;
+      const params = { chat_id: centralChatId, text, parse_mode: "HTML", disable_web_page_preview: true };
+      if (distantTopic > 0) params.message_thread_id = distantTopic;
+      const sent = await tgCall(env, "sendMessage", params);
+      if (sent?.ok) {
+        await putState(db, dedupeKey, { sent: true, at: formatIctIso(), mid: sent.result?.message_id || 0, distance_km: route.distance_km || 0 });
+      }
+    }
+  }
 }
 
 // Instant forwarding check for Banner_Report & Parasol after a photo/form/pin arrives
@@ -941,18 +1152,25 @@ export async function handleTelegramWebhook(request, env, ctx) {
           album: albumId,
         };
 
+        let pinRoute = null;
+        let pinDealerKey = "";
+        let pinPlanEval = null;
         if (validPin) {
           kind = "pin";
           data.lat = Number(coords[0]);
           data.lon = Number(coords[1]);
           data.pin_source = loc ? "telegram_location" : "explicit_coordinates";
-          const dealerKey = person.region && person.dealer ? `${person.region}-${person.dealer}` : group?.code || "";
+          pinDealerKey = person.region && person.dealer ? `${person.region}-${person.dealer}` : group?.code || "";
           const [geo, route] = await Promise.all([
             reverseGeocodeCached(db, data.lat, data.lon),
-            computePinRoute(env, chatId, uid, data.lat, data.lon, atTs, dealerKey),
+            computePinRoute(env, chatId, uid, data.lat, data.lon, atTs, pinDealerKey),
           ]);
+          pinRoute = route;
           data.geo = geo;
           if (route.distance_km) data.route = route;
+          pinPlanEval = await evaluatePinPlan(env, atTs.slice(0, 10), person, geo);
+          if (pinPlanEval.status) data.plan_check = pinPlanEval.status;
+          if (pinPlanEval.issue) data.plan_issue = pinPlanEval.issue;
         } else if (hasPhoto) {
           // Cut D1 writes by ~60%: skip saving duplicate captionless 2nd/3rd/4th album photos
           // unless this album qualified for Banner_Report or Parasol forwarding
@@ -978,6 +1196,10 @@ export async function handleTelegramWebhook(request, env, ctx) {
           )
           .bind(chatId, Number(msg.message_id), uid, atTs, kind, JSON.stringify(data))
           .run();
+
+        if (kind === "pin") {
+          await sendPinOperationalAlerts(env, chatId, msg, uid, atTs, person, group, data, pinRoute, pinDealerKey, pinPlanEval);
+        }
 
         // Only query Banner/Parasol forwarding when relevant (eliminates ~90% of unnecessary event scans)
         const recentParasolTs = RECENT_PARASOL_USERS.get(`${chatId}:${uid}`) || 0;
