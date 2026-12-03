@@ -390,13 +390,18 @@ function matchedPlanRowsFor(visit){
   const scopedNames=nameMatches.filter(p=>(!visit.region||p.region===visit.region)&&(!visit.dealer||p.dealer===visit.dealer));
   return direct.length?direct:(scopedNames.length?scopedNames:nameMatches);
 }
+const KH_PROVINCES={'01':'Banteay Meanchey','02':'Battambang','03':'Kampong Cham','04':'Kampong Chhnang','05':'Kampong Speu','06':'Kampong Thom','07':'Kampot','08':'Kandal','09':'Koh Kong','10':'Kratie','11':'Mondul Kiri','12':'Phnom Penh','13':'Preah Vihear','14':'Prey Veng','15':'Pursat','16':'Ratanak Kiri','17':'Siem Reap','18':'Preah Sihanouk','19':'Stung Treng','20':'Svay Rieng','21':'Takeo','22':'Oddar Meanchey','23':'Kep','24':'Pailin','25':'Tboung Khmum'};
+function formatDmyDate(iso){const p=String(iso||'').slice(0,10).split('-');return p.length===3?`${p[2]}/${p[1]}/${p[0]}`:String(iso||'')}
+function provinceFromCommuneCode(code){const s=String(code||'').trim();if(!s)return '';const z=s.length===5?'0'+s:s;return KH_PROVINCES[z.slice(0,2)]||''}
 function plannedFor(visit){
   const matched=matchedPlanRowsFor(visit);
   const values=[...new Map(matched.map(p=>{
-    const commune=String(p.planned_commune||'').trim(),district=String(p.planned_district||'').trim();
-    return [commune.toLowerCase()+'|'+district.toLowerCase(),{commune,district}];
+    const commune=String(p.planned_commune||'').trim();
+    const district=String(p.planned_district||'').trim();
+    const province=String(p.planned_province||provinceFromCommuneCode(p.planned_commune_code)||'').trim();
+    return [commune.toLowerCase()+'|'+district.toLowerCase(),{commune,district,province}];
   })).values()].filter(p=>p.commune);
-  return values.length?values.map(p=>p.district?`${p.commune} (${p.district})`:p.commune).join('; '):'No plan';
+  return values.length?values.map(p=>[p.commune,p.district,p.province].filter(Boolean).join(', ')).join('; '):'No plan';
 }
 function resolvePlanCheck(visit){
   const stored=String(visit.plan_check||'').trim();
@@ -558,13 +563,14 @@ function render(){const previouslyOpen=lastOpenOutletPin;const data=filtered();s
    const dealerCard=`<div class="sa-tl-item sa-tl-dealer"><div class="sa-tl-dot is-dealer" aria-hidden="true">🏢</div><div class="sa-tl-content"><div class="sa-tl-title">Dealer · ${esc(profile.dealer||'—')}</div><div class="sa-tl-meta">${esc(profile.region||'—')} · ${station?`${Number(station.latitude).toFixed(5)}, ${Number(station.longitude).toFixed(5)}`:'Coordinates missing'}</div></div></div>`;
    const stopsHtml=journeyRows.map(({visit:x,index:i,distance,estimated})=>{
      const from=i===0?`Dealer ${x.dealer||'—'}`:`Outlet ${i}`;
-     const locParts=[x.village,x.commune,x.district,x.province].filter(Boolean).filter((v,idx,arr)=>arr.indexOf(v)===idx).join(', ')||'Location unavailable';
+     const locParts=[x.commune,x.district,x.province].filter(Boolean).filter((v,idx,arr)=>arr.indexOf(v)===idx).join(', ')||'Location unavailable';
+     const dmy=formatDmyDate(x.pin_date||raw?.date||'');
      const planText=plannedFor(x);
      const planStatus=resolvePlanCheck(x);
      const planCls=planStatus==='Correct'?'is-correct':planStatus==='Incorrect'?'is-incorrect':'is-none';
      const outletLine=x.outlet_name?`<div class="sa-tl-outlet">${esc(x.outlet_name)}</div>`:'';
      const kmTxt=distance!=null?`${estimated?'≈ ':''}${Number(distance).toFixed(2)} km ${i===0?'from dealer':'from previous stop'}`:(i===0?'— from dealer':'— from previous stop');
-      return `<div class="sa-tl-item${String(x.pin_id)===String(focusedPinId)?' active':''}" data-stop-pin="${esc(x.pin_id)}"><div class="sa-tl-dot">${i+1}</div><div class="sa-tl-content"><div class="sa-tl-title">${esc(from)} → Outlet ${i+1}</div><div class="sa-tl-meta">${esc(x.pin_time||'—')}</div><div class="sa-tl-plan-box"><div><b>Actual:</b> ${esc(locParts)}</div><div><b>Plan:</b> ${esc(planText)}</div><div><b>Plan Check:</b> <span class="sa-plan-status-pill ${planCls}">${esc(planStatus)}</span></div></div>${outletLine}<div class="sa-tl-dist" data-stop-dist-idx="${i}">${esc(kmTxt)}</div><div class="sa-tl-coords">${Number(x.latitude).toFixed(5)}, ${Number(x.longitude).toFixed(5)} · ${esc(x.group_name||`${x.region}-${x.dealer}`)}</div><button type="button" class="sa-tl-map-link" data-pin-id="${esc(x.pin_id)}">Show on map ↗</button></div></div>`;
+      return `<div class="sa-tl-item${String(x.pin_id)===String(focusedPinId)?' active':''}" data-stop-pin="${esc(x.pin_id)}"><div class="sa-tl-dot">${i+1}</div><div class="sa-tl-content"><div class="sa-tl-title">${esc(from)} → Outlet ${i+1}</div><div class="sa-tl-meta">${esc(x.pin_time||'—')}</div><div class="sa-tl-plan-box"><div><b>Actual (${esc(dmy)}):</b> ${esc(locParts)}</div><div><b>Plan (${esc(dmy)}):</b> ${esc(planText)}</div><div><b>Plan Check:</b> <span class="sa-plan-status-pill ${planCls}">${esc(planStatus)}</span></div></div>${outletLine}<div class="sa-tl-dist" data-stop-dist-idx="${i}">${esc(kmTxt)}</div><div class="sa-tl-coords">${Number(x.latitude).toFixed(5)}, ${Number(x.longitude).toFixed(5)} · ${esc(x.group_name||`${x.region}-${x.dealer}`)}</div><button type="button" class="sa-tl-map-link" data-pin-id="${esc(x.pin_id)}">Show on map ↗</button></div></div>`;
    }).join('');
    $('journeys').innerHTML=`<div class="sa-tl-list">${dealerCard}${stopsHtml||'<div class="empty">No check-ins for this employee on the selected date.</div>'}</div>`;
    const roadPts=[];
