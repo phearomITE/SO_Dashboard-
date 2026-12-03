@@ -990,26 +990,14 @@ async function handleGetPlans(env) {
 }
 
 async function handleUploadPlanJson(request, env, actor) {
-  if (!env.SO_CACHE) return errResp("SO_CACHE KV binding is not configured.", 500);
+  const db = env.DB;
+  if (!db) return errResp("D1 database binding is not configured.", 500);
   const body = await request.json().catch(() => null);
   if (!body || !Array.isArray(body.items) || !body.items.length || !Array.isArray(body.dates) || !body.dates.length) {
     return errResp("Invalid plan payload (items and dates arrays required).", 422);
   }
   const byDay = body.by_day && typeof body.by_day === "object" ? body.by_day : {};
   const newDays = Object.keys(byDay).sort();
-
-  // Clean up stale day keys from any previous KV plan
-  try {
-    const prevRaw = await env.SO_CACHE.get("plan_kv:latest");
-    const prev = parseJson(prevRaw, {});
-    const oldDays = Array.isArray(prev.days) ? prev.days : [];
-    const newDaySet = new Set(newDays);
-    for (const d of oldDays) {
-      if (!newDaySet.has(d)) await env.SO_CACHE.delete(`plan_kv:by_day:${d}`).catch(() => {});
-    }
-  } catch {
-    // Non-fatal
-  }
 
   const latest = {
     ...(body.latest || {}),
@@ -1021,31 +1009,58 @@ async function handleUploadPlanJson(request, env, actor) {
     max_date: body.dates[body.dates.length - 1],
   };
 
-  // Store everything in Cloudflare KV: 0 D1 rows read, 0 D1 rows written!
-  await env.SO_CACHE.put("plan_kv:grid", JSON.stringify({ items: body.items }));
-  for (const day of newDays) {
-    await env.SO_CACHE.put(`plan_kv:by_day:${day}`, JSON.stringify(byDay[day] || []));
+  // Store compact chunked plan in D1 so_states_v1 (~45 D1 rows total vs 10,000+ in so_plans_v1; 0 KV puts needed!)
+  const CHUNK_SIZE = 250;
+  const gridChunks = [];
+  for (let i = 0; i < body.items.length; i += CHUNK_SIZE) {
+    gridChunks.push(body.items.slice(i, i + CHUNK_SIZE));
   }
-  await env.SO_CACHE.put(
-    "plan_kv:latest",
-    JSON.stringify({
-      latest,
-      dates: body.dates,
-      columns: Array.isArray(body.columns) ? body.columns : [],
-      targets: Array.isArray(body.targets) ? body.targets : [],
-      days: newDays,
-    })
-  );
-  await env.SO_CACHE.delete("plan_kv:cleared").catch(() => {});
-  await clearSnapshotCache(env);
 
-  // Best-effort audit log (1 tiny row; skip silently if D1 is quota-locked)
+  const upsertSql = "INSERT INTO so_states_v1 (key, data) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET data = excluded.data";
+  const stmts = [
+    db.prepare("DELETE FROM so_states_v1 WHERE key LIKE 'cf_plan_grid:%' OR key LIKE 'cf_plan_by_day:%'"),
+    db.prepare(upsertSql).bind("plan_latest", JSON.stringify(latest)),
+    db.prepare(upsertSql).bind(
+      "cf_plan_targets",
+      JSON.stringify({
+        batch: latest.batch || "state",
+        filename: latest.filename,
+        dates: body.dates,
+        columns: Array.isArray(body.columns) ? body.columns : [],
+        targets: Array.isArray(body.targets) ? body.targets : [],
+        days: newDays,
+      })
+    ),
+    db.prepare(upsertSql).bind("cf_plan_grid_meta", JSON.stringify({ chunks: gridChunks.length, rows: body.items.length })),
+  ];
+  for (let i = 0; i < gridChunks.length; i++) {
+    stmts.push(db.prepare(upsertSql).bind(`cf_plan_grid:${i}`, JSON.stringify({ rows: gridChunks[i] })));
+  }
+  for (const day of newDays) {
+    stmts.push(db.prepare(upsertSql).bind(`cf_plan_by_day:${day}`, JSON.stringify(byDay[day] || [])));
+  }
+
+  // Execute in batches of 40 statements to stay well within D1 limits
+  for (let i = 0; i < stmts.length; i += 40) {
+    await db.batch(stmts.slice(i, i + 40));
+  }
+
+  // Best-effort clear any stale KV plan keys & snapshot cache (never fail if KV daily put limit is reached)
+  if (env.SO_CACHE) {
+    await env.SO_CACHE.delete("plan_kv:cleared").catch(() => {});
+    await env.SO_CACHE.delete("plan_kv:latest").catch(() => {});
+    await env.SO_CACHE.delete("plan_kv:grid").catch(() => {});
+  }
+  await clearSnapshotCache(env).catch(() => {});
+
+  // Best-effort audit log
   try {
-    await writeAudit(env.DB, actor, "upload", "plan", String(latest.batch || "kv"), null, {
+    await writeAudit(db, actor, "upload", "plan", String(latest.batch || "state"), null, {
       filename: latest.filename,
       rows: latest.rows,
       commune_rows: latest.commune_rows,
-      storage: "kv",
+      storage: "d1_compact_state",
+      d1_state_rows: gridChunks.length + newDays.length + 3,
     });
   } catch {
     // Non-fatal
@@ -1053,8 +1068,8 @@ async function handleUploadPlanJson(request, env, actor) {
 
   return jsonResp({
     ok: true,
-    storage: "kv",
-    d1_rows_written: 0,
+    storage: "d1_compact_state",
+    d1_rows_written: gridChunks.length + newDays.length + 3,
     rows: latest.rows,
     latest,
   });
@@ -1086,7 +1101,7 @@ async function handleDeletePlans(env, actor) {
     const results = await db.batch([
       db.prepare("DELETE FROM so_plans_v1"),
       db.prepare(
-        "DELETE FROM so_states_v1 WHERE key IN ('plan_latest', 'plan_dates', 'cf_plan_targets', 'cf_plan_grid_meta') OR key LIKE 'cf_plan_grid:%'"
+        "DELETE FROM so_states_v1 WHERE key IN ('plan_latest', 'plan_dates', 'cf_plan_targets', 'cf_plan_grid_meta') OR key LIKE 'cf_plan_grid:%' OR key LIKE 'cf_plan_by_day:%'"
       ),
     ]);
     deletedPlanRows = Number(results[0]?.meta?.changes || 0);
@@ -1170,12 +1185,25 @@ async function handleActualPlan(request, env) {
     }
   } else if (!kvCleared) {
     targetsState = await getState(db, "cf_plan_targets", {});
-    const activeBatch = targetsState?.batch || null;
-    const plansStmt = activeBatch
-      ? db.prepare("SELECT employee, day, data FROM so_plans_v1 INDEXED BY idx_plans_batch_day WHERE batch = ? AND day >= ? AND day <= ?").bind(activeBatch, start, end)
-      : db.prepare("SELECT employee, day, data FROM so_plans_v1 WHERE day >= ? AND day <= ?").bind(start, end);
-    const plansRes = await plansStmt.all();
-    planRows = plansRes.results || [];
+    const dayStates = await getStatesByPrefix(db, "cf_plan_by_day:");
+    const compactDays = Object.keys(dayStates);
+    if (compactDays.length > 0) {
+      for (const k of compactDays) {
+        const dayIso = k.slice("cf_plan_by_day:".length);
+        if (dayIso >= start && dayIso <= end && Array.isArray(dayStates[k])) {
+          for (const row of dayStates[k]) {
+            planRows.push({ employee: row.employee, day: dayIso, data: row });
+          }
+        }
+      }
+    } else {
+      const activeBatch = targetsState?.batch || null;
+      const plansStmt = activeBatch
+        ? db.prepare("SELECT employee, day, data FROM so_plans_v1 INDEXED BY idx_plans_batch_day WHERE batch = ? AND day >= ? AND day <= ?").bind(activeBatch, start, end)
+        : db.prepare("SELECT employee, day, data FROM so_plans_v1 WHERE day >= ? AND day <= ?").bind(start, end);
+      const plansRes = await plansStmt.all();
+      planRows = plansRes.results || [];
+    }
   }
 
   const [rosterRes, pinsRes] = await Promise.all([

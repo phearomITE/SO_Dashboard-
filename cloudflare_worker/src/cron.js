@@ -916,28 +916,31 @@ async function syncPendingMasterRoster(env) {
 const OLD_PLAN_CLEAR_VERSION = "2026-12-03";
 
 async function clearOldPlanSaleData(env) {
-  if (!env.SO_CACHE || !env.DB) return;
+  if (!env.DB) return;
   try {
-    const done = await env.SO_CACHE.get("old_plan_sale_cleared_v1");
+    const done = env.SO_CACHE ? await env.SO_CACHE.get("old_plan_sale_cleared_v1").catch(() => null) : null;
     if (done === OLD_PLAN_CLEAR_VERSION) return;
-    const hasKvPlan = await env.SO_CACHE.get("plan_kv:latest");
-    if (!hasKvPlan) {
-      await env.SO_CACHE.put("plan_kv:cleared", "1");
-    }
     const db = env.DB;
+    const hasCompact = await db.prepare("SELECT key FROM so_states_v1 WHERE key LIKE 'cf_plan_by_day:%' LIMIT 1").first().catch(() => null);
     try {
-      await db.batch([
-        db.prepare("DELETE FROM so_plans_v1"),
-        db.prepare(
-          "DELETE FROM so_states_v1 WHERE key IN ('plan_latest', 'plan_dates', 'cf_plan_targets', 'cf_plan_grid_meta') OR key LIKE 'cf_plan_grid:%'"
-        ),
-      ]);
+      if (hasCompact) {
+        await db.prepare("DELETE FROM so_plans_v1").run();
+      } else {
+        await db.batch([
+          db.prepare("DELETE FROM so_plans_v1"),
+          db.prepare(
+            "DELETE FROM so_states_v1 WHERE key IN ('plan_latest', 'plan_dates', 'cf_plan_targets', 'cf_plan_grid_meta') OR key LIKE 'cf_plan_grid:%'"
+          ),
+        ]);
+      }
     } catch (d1Err) {
       console.warn("clearOldPlanSaleData D1 delete deferred:", d1Err?.message);
     }
-    const todayIso = formatIctDate();
-    await env.SO_CACHE.delete(`snap:${todayIso}:${todayIso}:${todayIso}`).catch(() => {});
-    await env.SO_CACHE.put("old_plan_sale_cleared_v1", OLD_PLAN_CLEAR_VERSION);
+    if (env.SO_CACHE) {
+      const todayIso = formatIctDate();
+      await env.SO_CACHE.delete(`snap:${todayIso}:${todayIso}:${todayIso}`).catch(() => {});
+      await env.SO_CACHE.put("old_plan_sale_cleared_v1", OLD_PLAN_CLEAR_VERSION).catch(() => {});
+    }
   } catch (err) {
     console.warn("clearOldPlanSaleData deferred:", err?.message);
   }

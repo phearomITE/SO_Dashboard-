@@ -407,27 +407,42 @@ export async function handleDashboardSnapshot(request, env) {
       }))
       .sort((a, b) => String(a.employee_id || "").localeCompare(String(b.employee_id || "")));
   } else if (!kvPlanCleared) {
-    const activePlanBatch = planDatesState[selected] || planTargetsState.batch || null;
     effectiveTargets = planTargetsState.targets || [];
-    if (activePlanBatch) {
-      const pRes = await db
-        .prepare("SELECT employee, data FROM so_plans_v1 INDEXED BY idx_plans_batch_day WHERE batch = ? AND day = ?")
-        .bind(activePlanBatch, selected)
-        .all();
-      planCommunes = (pRes.results || [])
-        .map((row) => {
-          const pd = parseJson(row.data, {});
-          return {
-            employee_id: row.employee,
-            real_name: pd.sale_name || "",
-            region: pd.region || "",
-            dealer: pd.dealer || "",
-            planned_district: pd.district || "",
-            planned_commune: pd.commune || "",
-            planned_commune_code: pd.commune_code || "",
-          };
-        })
+    const compactDayRows = await getState(db, `cf_plan_by_day:${selected}`, null);
+    if (Array.isArray(compactDayRows)) {
+      planCommunes = compactDayRows
+        .map((pd) => ({
+          employee_id: pd.employee || "",
+          real_name: pd.sale_name || "",
+          region: pd.region || "",
+          dealer: pd.dealer || "",
+          planned_district: pd.district || "",
+          planned_commune: pd.commune || "",
+          planned_commune_code: pd.commune_code || "",
+        }))
         .sort((a, b) => String(a.employee_id || "").localeCompare(String(b.employee_id || "")));
+    } else {
+      const activePlanBatch = planDatesState[selected] || planTargetsState.batch || null;
+      if (activePlanBatch) {
+        const pRes = await db
+          .prepare("SELECT employee, data FROM so_plans_v1 INDEXED BY idx_plans_batch_day WHERE batch = ? AND day = ?")
+          .bind(activePlanBatch, selected)
+          .all();
+        planCommunes = (pRes.results || [])
+          .map((row) => {
+            const pd = parseJson(row.data, {});
+            return {
+              employee_id: row.employee,
+              real_name: pd.sale_name || "",
+              region: pd.region || "",
+              dealer: pd.dealer || "",
+              planned_district: pd.district || "",
+              planned_commune: pd.commune || "",
+              planned_commune_code: pd.commune_code || "",
+            };
+          })
+          .sort((a, b) => String(a.employee_id || "").localeCompare(String(b.employee_id || "")));
+      }
     }
   }
 
