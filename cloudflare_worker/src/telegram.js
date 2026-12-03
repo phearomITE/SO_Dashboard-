@@ -215,7 +215,61 @@ async function resolvePerson(db, uid, fallbackUser = {}) {
   return person;
 }
 
+let OFFICIAL_COMMUNES_MEM = null;
+
+function pipFlatRing(px, py, flat) {
+  let inside = false;
+  const n = flat.length >> 1;
+  let j = n - 1;
+  for (let i = 0; i < n; i++) {
+    const xi = flat[i * 2], yi = flat[i * 2 + 1];
+    const xj = flat[j * 2], yj = flat[j * 2 + 1];
+    if ((yi > py) !== (yj > py) && px < ((xj - xi) * (py - yi)) / (yj - yi || 1e-12) + xi) {
+      inside = !inside;
+    }
+    j = i;
+  }
+  return inside;
+}
+
+async function locateOfficialCommuneWorker(lat, lon) {
+  const x = Number(lon), y = Number(lat);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+  if (!OFFICIAL_COMMUNES_MEM) {
+    try {
+      const resp = await fetch("https://raw.githubusercontent.com/phearomITE/SO_Dashboard-/main/app/static/cambodia-communes.json");
+      if (resp.ok) {
+        const arr = await resp.json();
+        if (Array.isArray(arr)) OFFICIAL_COMMUNES_MEM = arr;
+      }
+    } catch {
+      return null;
+    }
+  }
+  if (!OFFICIAL_COMMUNES_MEM) return null;
+  for (let i = 0; i < OFFICIAL_COMMUNES_MEM.length; i++) {
+    const rec = OFFICIAL_COMMUNES_MEM[i];
+    const b = rec.b;
+    if (x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3]) {
+      for (let k = 0; k < rec.r.length; k++) {
+        if (pipFlatRing(x, y, rec.r[k])) {
+          return {
+            province: rec.p || "",
+            district: rec.d || "",
+            commune: rec.n || "",
+            village: "",
+            commune_code: rec.c || "",
+          };
+        }
+      }
+    }
+  }
+  return null;
+}
+
 async function reverseGeocodeCached(db, lat, lon) {
+  const official = await locateOfficialCommuneWorker(lat, lon);
+  if (official && official.commune) return official;
   const key = `geo:${Number(lat).toFixed(4)},${Number(lon).toFixed(4)}`;
   const cached = await getState(db, key, null);
   if (cached && (cached.province || cached.district || cached.commune)) return cached;

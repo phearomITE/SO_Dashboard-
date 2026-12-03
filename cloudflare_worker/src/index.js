@@ -464,6 +464,20 @@ export default {
             })
           );
         }
+        if (kvPath === "/static/cambodia-communes.json") {
+          const upstream = await fetch("https://raw.githubusercontent.com/phearomITE/SO_Dashboard-/main/app/static/cambodia-communes.json");
+          if (upstream.ok) {
+            return withSecurityHeaders(
+              new Response(request.method === "HEAD" ? null : upstream.body, {
+                status: 200,
+                headers: {
+                  "Content-Type": "application/json; charset=utf-8",
+                  "Cache-Control": "public, max-age=86400",
+                },
+              })
+            );
+          }
+        }
         if (kvPath === "/static/dashboard.html" || kvPath === "/dashboard" || kvPath === "/dashboard.html") {
           const upstream = await fetch("https://raw.githubusercontent.com/phearomITE/SO_Dashboard-/main/app/static/dashboard.html");
           if (upstream.ok) {
