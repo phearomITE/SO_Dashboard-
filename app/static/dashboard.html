@@ -208,6 +208,22 @@ html.embedded .journey-panel h3{justify-content:space-between}
 .employee-position{display:inline-block;margin-top:5px;color:#4d6986;font-size:11px;font-weight:650}
 .employee-reasons .reason-pending{border-left:3px solid #e3a246;background:#fff8ee;border-radius:6px;padding:8px 10px}
 .employee-reasons .reason-status{color:#986716;font-weight:750}
+.ss-wrap{position:relative;width:100%}
+.ss-trigger{width:100%;min-height:36px;padding:7px 28px 7px 11px;border-radius:10px;border:1px solid #d5e0da;background:#fff;color:#14261f;font:500 13px/1.2 inherit;text-align:left;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;position:relative;transition:border-color .15s,box-shadow .15s}
+.ss-trigger:hover{border-color:#0d7a5f}
+.ss-wrap.open .ss-trigger{border-color:#0d7a5f;box-shadow:0 0 0 3px rgba(13,122,95,.14)}
+.ss-trigger::after{content:"▾";position:absolute;right:10px;top:50%;transform:translateY(-50%);font-size:12px;color:#52665e;pointer-events:none}
+.ss-wrap.open .ss-trigger::after{transform:translateY(-50%) rotate(180deg)}
+.ss-menu{position:absolute;top:calc(100% + 4px);left:0;min-width:100%;width:max-content;max-width:300px;background:#fff;border:1px solid #cfe0d8;border-radius:12px;box-shadow:0 12px 30px rgba(15,36,28,.16);z-index:9999;overflow:hidden;display:none}
+.ss-wrap.open .ss-menu{display:block}
+.ss-search-box{padding:7px;border-bottom:1px solid #eef3f0;background:#f8fbf9}
+.ss-search{width:100%;padding:6px 9px;border-radius:8px;border:1px solid #cbd9d2;font:400 12.5px/1.2 inherit;outline:none;background:#fff;color:#14261f;box-sizing:border-box}
+.ss-search:focus{border-color:#0d7a5f}
+.ss-list{max-height:240px;overflow-y:auto;padding:4px 0}
+.ss-opt{display:block;width:100%;text-align:left;padding:7px 12px;border:0;background:transparent;color:#162a22;font:400 13px/1.25 inherit;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ss-opt:hover{background:#edf7f2}
+.ss-opt.active{background:#0d7a5f;color:#fff;font-weight:600}
+.ss-empty{padding:10px 12px;font-size:12px;color:#6b7f76;text-align:center}
 </style><link rel="stylesheet" href="/static/dashboard-compact.css?v=20261113-map-7"><link rel="stylesheet" href="/static/dashboard-sa-theme.css?v=sa-3"><link rel="stylesheet" href="/static/dashboard-responsive.css?v=responsive-2"></head><body>
 <header class="top"><div class="brand"><img class="brand-logo" src="/static/chip_mong_foodbev.jpg" alt="Chip Mong FoodBev"><div class="title">Sales Live Check-In Tracking</div></div><div><span class="live"><i></i><span id="mode">LIVE</span></span><span id="lastTop">Last refresh: —</span><span class="switch">Real time <b>ON</b></span></div></header>
 <section class="filters sa-filters-live">
@@ -580,6 +596,88 @@ function applyDeepLink(){if(!initialDeepLink||!raw)return;initialDeepLink=false;
   else{const dealerPoint=(raw.dealers||[]).find(d=>d.dealer===dealer&&(!region||d.region===region));if(dealerPoint)map.setView([dealerPoint.latitude,dealerPoint.longitude],12);$('employeeProfile').className='employee-profile empty-profile';$('employeeProfile').innerHTML=`<div class="route-absence">No check-in location is available for employee ${esc(id||uid)} on ${esc(raw.date)}. ${dealerPoint?'Map centered on the assigned dealer, not an employee outlet.':'No assigned dealer coordinates found.'}</div>`;$('journeys').innerHTML='<div class="empty">No outlet can be highlighted until a valid location check-in arrives.</div>'}
 }
 load();
+(function initSearchableFilterSelects(){
+  const selectIds=['region','dealer','province','district','commune'];
+  const placeholders={region:'Search region…',dealer:'Search dealer…',province:'Search province…',district:'Search district…',commune:'Search commune…'};
+  const wrappers=[];
+  function closeAll(except){wrappers.forEach(w=>{if(w!==except)w.classList.remove('open')});}
+  document.addEventListener('mousedown',e=>{if(!wrappers.some(w=>w.contains(e.target)))closeAll(null)});
+  document.addEventListener('keydown',e=>{if(e.key==='Escape')closeAll(null)});
+  selectIds.forEach(id=>{
+    const sel=document.getElementById(id);
+    if(!sel||sel.dataset.searchableInit)return;
+    sel.dataset.searchableInit='1';
+    sel.style.display='none';
+    const wrap=document.createElement('div');
+    wrap.className='ss-wrap';
+    const btn=document.createElement('button');
+    btn.type='button';btn.className='ss-trigger';
+    const menu=document.createElement('div');
+    menu.className='ss-menu';
+    const sbox=document.createElement('div');sbox.className='ss-search-box';
+    const input=document.createElement('input');
+    input.type='search';input.className='ss-search';input.placeholder=placeholders[id]||'Search…';
+    sbox.appendChild(input);
+    const list=document.createElement('div');list.className='ss-list';
+    menu.appendChild(sbox);menu.appendChild(list);
+    wrap.appendChild(btn);wrap.appendChild(menu);
+    sel.parentNode.insertBefore(wrap,sel.nextSibling);
+    wrappers.push(wrap);
+    function syncLabel(){
+      const opt=sel.options[sel.selectedIndex]||sel.options[0];
+      btn.textContent=opt?opt.textContent:(placeholders[id]||'All');
+    }
+    function renderOptions(){
+      const q=input.value.trim().toLowerCase();
+      list.innerHTML='';
+      let shown=0;
+      Array.from(sel.options).forEach(opt=>{
+        const txt=opt.textContent||'';
+        if(q&&!txt.toLowerCase().includes(q)&&!String(opt.value||'').toLowerCase().includes(q))return;
+        const item=document.createElement('button');
+        item.type='button';
+        item.className='ss-opt'+(opt.value===sel.value?' active':'');
+        item.textContent=txt;
+        item.addEventListener('click',()=>{
+          sel.value=opt.value;
+          syncLabel();
+          wrap.classList.remove('open');
+          input.value='';
+          sel.dispatchEvent(new Event('change',{bubbles:true}));
+        });
+        list.appendChild(item);
+        shown++;
+      });
+      if(!shown){
+        const empty=document.createElement('div');empty.className='ss-empty';empty.textContent='No matches found';
+        list.appendChild(empty);
+      }
+    }
+    btn.addEventListener('click',()=>{
+      const willOpen=!wrap.classList.contains('open');
+      closeAll(wrap);
+      wrap.classList.toggle('open',willOpen);
+      if(willOpen){input.value='';renderOptions();setTimeout(()=>input.focus(),0);}
+    });
+    input.addEventListener('input',renderOptions);
+    input.addEventListener('keydown',e=>{
+      if(e.key==='Enter'){
+        const first=list.querySelector('.ss-opt');
+        if(first){e.preventDefault();first.click();}
+      }
+    });
+    sel.addEventListener('change',syncLabel);
+    new MutationObserver(()=>{syncLabel();if(wrap.classList.contains('open'))renderOptions();}).observe(sel,{childList:true,subtree:true,attributes:true});
+    const desc=Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value');
+    if(desc&&desc.set){
+      Object.defineProperty(sel,'value',{
+        get(){return desc.get.call(this);},
+        set(v){desc.set.call(this,v);syncLabel();}
+      });
+    }
+    syncLabel();
+  });
+})();
 </script></body></html>
 
 

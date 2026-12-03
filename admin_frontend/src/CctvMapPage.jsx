@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import SearchableSelect from "./SearchableSelect.jsx";
 import {
   MapPin,
   UploadSimple,
@@ -722,44 +723,45 @@ export default function CctvMapPage() {
       >
         <div>
           <label style={labelStyle}>Date</label>
-          <select style={inputStyle} value={dateFilter} onChange={(e) => setDateFilter(e.target.value)}>
+          <SearchableSelect placeholder="Search date…" style={{ width: "100%", minWidth: 0 }} value={dateFilter} onChange={(e) => setDateFilter(e.target.value)}>
             <option value="ALL">All Dates ({filterOptions.dates.length})</option>
             {filterOptions.dates.map((d) => (
               <option key={d} value={d}>
                 {formatShortDate(d)}
               </option>
             ))}
-          </select>
+          </SearchableSelect>
         </div>
 
         <div>
           <label style={labelStyle}>Status</label>
-          <select style={inputStyle} value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+          <SearchableSelect placeholder="Search status…" style={{ width: "100%", minWidth: 0 }} value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
             <option value="ALL">All Status</option>
             {filterOptions.statuses.map((s) => (
               <option key={s} value={s}>
                 {s}
               </option>
             ))}
-          </select>
+          </SearchableSelect>
         </div>
 
         <div>
           <label style={labelStyle}>BU</label>
-          <select style={inputStyle} value={buFilter} onChange={(e) => setBuFilter(e.target.value)}>
+          <SearchableSelect placeholder="Search BU…" style={{ width: "100%", minWidth: 0 }} value={buFilter} onChange={(e) => setBuFilter(e.target.value)}>
             <option value="ALL">All BU ({filterOptions.bus.length})</option>
             {filterOptions.bus.map((b) => (
               <option key={b} value={b}>
                 {b}
               </option>
             ))}
-          </select>
+          </SearchableSelect>
         </div>
 
         <div>
           <label style={labelStyle}>Sub-Location</label>
-          <select
-            style={inputStyle}
+          <SearchableSelect
+            placeholder="Search sub-location…"
+            style={{ width: "100%", minWidth: 0 }}
             value={subLocationFilter}
             onChange={(e) => setSubLocationFilter(e.target.value)}
           >
@@ -769,7 +771,7 @@ export default function CctvMapPage() {
                 {loc} ({cnt})
               </option>
             ))}
-          </select>
+          </SearchableSelect>
         </div>
 
         <div>
@@ -792,8 +794,9 @@ export default function CctvMapPage() {
 
         <div>
           <label style={labelStyle}>Inspected by</label>
-          <select
-            style={inputStyle}
+          <SearchableSelect
+            placeholder="Search inspector…"
+            style={{ width: "100%", minWidth: 0 }}
             value={inspectedByFilter}
             onChange={(e) => setInspectedByFilter(e.target.value)}
           >
@@ -803,13 +806,14 @@ export default function CctvMapPage() {
                 {ins}
               </option>
             ))}
-          </select>
+          </SearchableSelect>
         </div>
 
         <div>
           <label style={labelStyle}>Province</label>
-          <select
-            style={inputStyle}
+          <SearchableSelect
+            placeholder="Search province…"
+            style={{ width: "100%", minWidth: 0 }}
             value={provinceFilter}
             onChange={(e) => setProvinceFilter(e.target.value)}
           >
@@ -819,13 +823,14 @@ export default function CctvMapPage() {
                 {p}
               </option>
             ))}
-          </select>
+          </SearchableSelect>
         </div>
 
         <div>
           <label style={labelStyle}>District</label>
-          <select
-            style={inputStyle}
+          <SearchableSelect
+            placeholder="Search district…"
+            style={{ width: "100%", minWidth: 0 }}
             value={districtFilter}
             onChange={(e) => setDistrictFilter(e.target.value)}
           >
@@ -835,13 +840,14 @@ export default function CctvMapPage() {
                 {d}
               </option>
             ))}
-          </select>
+          </SearchableSelect>
         </div>
 
         <div>
           <label style={labelStyle}>Commune</label>
-          <select
-            style={inputStyle}
+          <SearchableSelect
+            placeholder="Search commune…"
+            style={{ width: "100%", minWidth: 0 }}
             value={communeFilter}
             onChange={(e) => setCommuneFilter(e.target.value)}
           >
@@ -851,7 +857,7 @@ export default function CctvMapPage() {
                 {c}
               </option>
             ))}
-          </select>
+          </SearchableSelect>
         </div>
 
         <div style={{ display: "flex", gap: 5, alignItems: "center" }}>

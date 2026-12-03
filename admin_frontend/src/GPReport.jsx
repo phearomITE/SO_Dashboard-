@@ -1,5 +1,6 @@
 import { sessionFetch } from "./dashboardSession.js";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import SearchableSelect from "./SearchableSelect.jsx";
 
 function todayIct() {
   return new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
@@ -360,7 +361,8 @@ export default function GPReport({ api }) {
           </label>
           <label>
             <span>Region</span>
-            <select
+            <SearchableSelect
+              placeholder="Search region…"
               value={regionFilter}
               onChange={e => {
                 setRegionFilter(e.target.value);
@@ -371,16 +373,16 @@ export default function GPReport({ api }) {
               {["R1", "R2", "R3", "R4", "R5", "R6", "R7", "R8"].map(r => (
                 <option key={r} value={r}>{r}</option>
               ))}
-            </select>
+            </SearchableSelect>
           </label>
           <label>
             <span>Dealer</span>
-            <select value={dealerFilter} onChange={e => setDealerFilter(e.target.value)}>
+            <SearchableSelect placeholder="Search dealer…" value={dealerFilter} onChange={e => setDealerFilter(e.target.value)}>
               <option value="">All dealers ({dealerOptions.length || 65})</option>
               {dealerOptions.map(d => (
                 <option key={d.dealer} value={d.dealer}>{d.region}-{d.dealer}</option>
               ))}
-            </select>
+            </SearchableSelect>
           </label>
           <label className="sa-gp-search">
             <span>Search</span>

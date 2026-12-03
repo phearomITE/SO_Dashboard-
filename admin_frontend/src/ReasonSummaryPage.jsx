@@ -1,5 +1,6 @@
 import { sessionFetch } from "./dashboardSession.js";
 import React, { useEffect, useMemo, useState } from "react";
+import SearchableSelect from "./SearchableSelect.jsx";
 
 function quoteCsv(value) {
   let text = String(value ?? "");
@@ -482,14 +483,14 @@ export default function ReasonSummaryPage({ api, RegionDealerFilters, Metric }) 
             <RegionDealerFilters {...{ region, setRegion, dealer, setDealer }} />
             <label className="field">
               <span>Controller</span>
-              <select value={controller} onChange={(e) => setController(e.target.value)}>
+              <SearchableSelect placeholder="Search controller…" value={controller} onChange={(e) => setController(e.target.value)}>
                 <option value="All controllers">All controllers</option>
                 {controllerOptions.map((c) => (
                   <option key={c} value={c}>
                     {c}
                   </option>
                 ))}
-              </select>
+              </SearchableSelect>
             </label>
             <label className="field sa-filter-search">
               <span>Search SO</span>

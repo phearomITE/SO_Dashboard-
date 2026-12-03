@@ -2,6 +2,7 @@ import TelegramConnections from './TelegramConnections.jsx';
 import { sessionFetch, restoreSession, logoutSession } from "./dashboardSession.js";
 import ActualPlan from "./ActualPlan.jsx";
 import { parsePlanWorkbookFile } from "./planExcelParser.js";
+import SearchableSelect from "./SearchableSelect.jsx";
 import ReasonSummaryPage from './ReasonSummaryPage.jsx';
 import DashboardErrorBoundary from './DashboardErrorBoundary.jsx';
 import GPReport from './GPReport.jsx';
@@ -375,7 +376,8 @@ function RegionDealerFilters({ region, setRegion, dealer, setDealer }) {
     <>
       <label className="field">
         <span>Region</span>
-        <select
+        <SearchableSelect
+          placeholder="Search region…"
           value={region}
           onChange={(e) => {
             setRegion(e.target.value);
@@ -386,11 +388,11 @@ function RegionDealerFilters({ region, setRegion, dealer, setDealer }) {
           {Object.keys(dealerGroups).map((r) => (
             <option key={r}>{r}</option>
           ))}
-        </select>
+        </SearchableSelect>
       </label>
       <label className="field">
         <span>Dealer</span>
-        <select value={dealer} onChange={(e) => setDealer(e.target.value)}>
+        <SearchableSelect placeholder="Search dealer…" value={dealer} onChange={(e) => setDealer(e.target.value)}>
           <option>All Dealers</option>
           {Object.entries(dealerGroups).map(([r, codes]) => (
             <optgroup label={r} key={r}>
@@ -401,7 +403,7 @@ function RegionDealerFilters({ region, setRegion, dealer, setDealer }) {
                 ))}
             </optgroup>
           ))}
-        </select>
+        </SearchableSelect>
       </label>
     </>
   );
@@ -1309,9 +1311,9 @@ function PlanWorkbook() {
       {error && <p className="api-error" role="alert">{error}</p>}{notice && <p className="api-success">{notice}</p>}
 
       <div className="panel plan-filter-tools">
-        <label className="field"><span>Scheduled visit date</span><select value={planDate} onChange={e=>{setPlanDate(e.target.value);setPage(0)}}><option>All dates</option>{dateOptions.map(day=><option key={day} value={day}>{day}</option>)}</select></label>
-        <label className="field"><span>Region</span><select value={planRegion} onChange={e=>{setPlanRegion(e.target.value);setPlanDealer("All Dealers");setPage(0)}}><option>All Regions</option>{regionOptions.map(value=><option key={value}>{value}</option>)}</select></label>
-        <label className="field"><span>Dealer</span><select value={planDealer} onChange={e=>{setPlanDealer(e.target.value);setPage(0)}}><option>All Dealers</option>{dealerOptions.map(value=><option key={value}>{value}</option>)}</select></label>
+        <label className="field"><span>Scheduled visit date</span><SearchableSelect placeholder="Search date…" value={planDate} onChange={e=>{setPlanDate(e.target.value);setPage(0)}}><option>All dates</option>{dateOptions.map(day=><option key={day} value={day}>{day}</option>)}</SearchableSelect></label>
+        <label className="field"><span>Region</span><SearchableSelect placeholder="Search region…" value={planRegion} onChange={e=>{setPlanRegion(e.target.value);setPlanDealer("All Dealers");setPage(0)}}><option>All Regions</option>{regionOptions.map(value=><option key={value}>{value}</option>)}</SearchableSelect></label>
+        <label className="field"><span>Dealer</span><SearchableSelect placeholder="Search dealer…" value={planDealer} onChange={e=>{setPlanDealer(e.target.value);setPage(0)}}><option>All Dealers</option>{dealerOptions.map(value=><option key={value}>{value}</option>)}</SearchableSelect></label>
         <label className="field plan-search"><span>Find a plan row</span><input value={planSearch} onChange={e=>{setPlanSearch(e.target.value);setPage(0)}} placeholder="Employee ID, name, district, commune…"/></label>
       </div>
       <div className="panel table-wrap plan-table-wrap" style={{ marginTop: 16 }}>
@@ -2130,39 +2132,42 @@ function ALPage() {
               onChange={(e) => setToDate(e.target.value)}
             />
           </label>
-          <select
+          <SearchableSelect
             className="sa-al-select"
+            placeholder="Search Telegram group…"
             value={groupFilter}
             onChange={(e) => setGroupFilter(e.target.value)}
-            aria-label="Filter by Telegram group"
+            ariaLabel="Filter by Telegram group"
           >
             <option value="All Telegram groups">All Telegram groups</option>
             {groupOptions.map((g) => (
               <option key={g} value={g}>{g}</option>
             ))}
-          </select>
-          <select
+          </SearchableSelect>
+          <SearchableSelect
             className="sa-al-select"
+            placeholder="Search controller…"
             value={controllerFilter}
             onChange={(e) => setControllerFilter(e.target.value)}
-            aria-label="Filter by controller"
+            ariaLabel="Filter by controller"
           >
             <option value="All controllers">All controllers</option>
             {controllerOptions.map((c) => (
               <option key={c} value={c}>{c}</option>
             ))}
-          </select>
-          <select
+          </SearchableSelect>
+          <SearchableSelect
             className="sa-al-select sa-al-select-status"
+            placeholder="Search status…"
             value={status}
             onChange={(e) => setStatus(e.target.value)}
-            aria-label="Filter by leave status"
+            ariaLabel="Filter by leave status"
           >
             <option value="All SO">All SO</option>
             <option value="On leave">On leave</option>
             <option value="Scheduled">Scheduled</option>
             <option value="No leave">No leave</option>
-          </select>
+          </SearchableSelect>
           <span className="sa-member-count">{attendanceFiltered.length} members</span>
         </div>
 
