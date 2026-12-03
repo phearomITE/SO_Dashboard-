@@ -231,8 +231,15 @@ html.embedded .journey-panel h3{justify-content:space-between}
 .sa-plan-status-pill.is-incorrect{background:#fee2e2;color:#b91c1c}
 .sa-plan-status-pill.is-none{background:#f1f5f9;color:#64748b}
 .kml-commune-label{background:transparent!important;border:0!important;box-shadow:none!important;pointer-events:none!important;display:flex;align-items:center;justify-content:center;text-align:center}
-.kml-commune-label span{font:700 11.5px/1.2 'Kantumruy Pro','DM Sans',sans-serif;color:#1e293b;white-space:nowrap;text-shadow:0 0 4px #fff,0 0 4px #fff,1px 1px 0 #fff,-1px -1px 0 #fff,1px -1px 0 #fff,-1px 1px 0 #fff;letter-spacing:.01em}
-.kml-commune-label.is-highlight span{color:#ffffff;text-shadow:0 1px 3px rgba(0,0,0,.85),0 0 6px rgba(0,0,0,.65);font-size:12px}
+.kml-commune-label span{font:700 11px/1.2 'Kantumruy Pro','DM Sans',sans-serif;color:#1e293b;white-space:nowrap;text-shadow:0 0 4px #fff,0 0 4px #fff,1px 1px 0 #fff,-1px -1px 0 #fff,1px -1px 0 #fff,-1px 1px 0 #fff;letter-spacing:.01em}
+.kml-commune-label.is-highlight span{color:#ffffff;text-shadow:0 1px 3px rgba(0,0,0,.85),0 0 6px rgba(0,0,0,.65);font-size:11.5px}
+.kml-district-label{background:transparent!important;border:0!important;box-shadow:none!important;pointer-events:none!important;display:flex;align-items:center;justify-content:center;text-align:center}
+.kml-district-label span{font:800 13px/1.2 'Kantumruy Pro','DM Sans',sans-serif;color:#15803d;white-space:nowrap;text-shadow:0 0 5px #fff,0 0 5px #fff,1.5px 1.5px 0 #fff,-1.5px -1.5px 0 #fff,1.5px -1.5px 0 #fff,-1.5px 1.5px 0 #fff}
+.sa-mh-pill{display:inline-block;padding:1px 7px;border-radius:999px;font-size:11px;font-weight:700}
+.sa-mh-pill.is-normal{background:#dcfce7;color:#15803d}
+.sa-mh-pill.is-critical{background:#fef3c7;color:#b45309}
+.sa-mh-pill.is-emergency{background:#fee2e2;color:#b91c1c}
+.sa-mh-pill.is-none{background:#f1f5f9;color:#64748b}
 </style><link rel="stylesheet" href="/static/dashboard-compact.css?v=20261113-map-7"><link rel="stylesheet" href="/static/dashboard-sa-theme.css?v=sa-3"><link rel="stylesheet" href="/static/dashboard-responsive.css?v=responsive-2"></head><body>
 <header class="top"><div class="brand"><img class="brand-logo" src="/static/chip_mong_foodbev.jpg" alt="Chip Mong FoodBev"><div class="title">Sales Live Check-In Tracking</div></div><div><span class="live"><i></i><span id="mode">LIVE</span></span><span id="lastTop">Last refresh: —</span><span class="switch">Real time <b>ON</b></span></div></header>
 <section class="filters sa-filters-live">
@@ -254,7 +261,7 @@ html.embedded .journey-panel h3{justify-content:space-between}
 <main class="main"><div class="mapwrap sa-map-card"><div class="sa-map-card-head"><div class="sa-map-card-title"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#156454" stroke-width="2" aria-hidden="true"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/></svg><span>Check-in map</span></div><div class="sa-map-card-actions"><span class="sa-live-10s-pill" id="liveBadge"><i aria-hidden="true"></i><span id="liveBadgeText">Live · 30s</span></span><button type="button" class="sa-refresh-icon-btn" id="refreshNowBtn" title="Refresh check-ins" aria-label="Refresh check-ins">⟳</button></div></div><div class="sa-map-stage"><div id="map"></div><div class="sa-map-toolbar" id="saMapBar" role="group" aria-label="Map type"><span class="sa-layers-icon" aria-hidden="true">◫</span><button type="button" class="sa-map-btn" data-basemap="street" aria-pressed="false">Street</button><button type="button" class="sa-map-btn active" data-basemap="satellite" aria-pressed="true">Satellite</button><button type="button" class="sa-map-btn" data-basemap="areas" aria-pressed="false">Areas</button><label class="sa-dealer-toggle"><input type="checkbox" id="toggleDealers" checked><span>Dealers</span></label><label class="sa-dealer-toggle"><input type="checkbox" id="toggleBoundary" checked><span>Boundary</span></label></div><div class="sa-map-controls" aria-label="Map zoom and fit"><button type="button" id="zoomInBtn" title="Zoom in" aria-label="Zoom in">+</button><button type="button" id="zoomOutBtn" title="Zoom out" aria-label="Zoom out">−</button><button type="button" id="recenterMapBtn" title="Fit visible locations" aria-label="Fit visible locations">⌖</button></div></div><div class="sa-map-footer"><div class="sa-map-legend" aria-label="Map legend"><span><i class="legend-stop"></i>Outlet check-in</span><span><i class="legend-wrong"></i>Wrong plan</span><span><i class="legend-dealer"></i>Dealer origin</span></div><span class="sa-map-credit" id="mapCredit">Esri World Imagery</span><span class="sa-map-tz">Asia/Phnom_Penh</span></div></div><aside class="side"><section class="card panel journey-panel"><div id="employeesListWrap" class="sa-employees-wrap"></div><div id="employeeDetailWrap" hidden><div class="sa-route-top-bar"><button type="button" id="backToEmployeesBtn" class="sa-back-link">← All employees</button></div><div id="employeeProfile" class="sa-route-head-block"></div><section id="employeeReasons" class="sa-written-reasons" aria-live="polite"></section><div id="journeys" class="sa-timeline-wrap"></div><div class="sa-route-foot">Road distances between pins</div></div></section></aside></main>
 <footer class="foot"><span>⟳ Live auto-refresh every 10s</span><span>● Data quality: <b id="dq">Loading</b></span><span>▰ Last successful warehouse sync: <b id="wh">—</b></span><span id="rows">0 rows</span></footer>
 <script>
-const $=id=>document.getElementById(id),CAMBODIA_BOUNDS=[[10.35,102.32],[14.69,107.64]],AREA_PALETTE=['#e2eadb','#dce6d4','#e5ecd9','#d8e3cf','#e0e8d7','#dbe5d2','#e3e8d6','#d6e1cd'],imagery=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,updateWhenIdle:true,keepBuffer:2}),street=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,updateWhenIdle:true,keepBuffer:2}),map=L.map('map',{zoomControl:false,attributionControl:false,preferCanvas:true,minZoom:5,maxZoom:19,scrollWheelZoom:true}).fitBounds(CAMBODIA_BOUNDS);map.createPane('boundaries').style.zIndex=210;map.createPane('boundaryLabels').style.zIndex=230;imagery.addTo(map);let raw=null,layers=L.layerGroup().addTo(map),roadLayer=L.layerGroup().addTo(map),dealerLayer=L.layerGroup().addTo(map),boundaryLayer=L.layerGroup().addTo(map),boundaryLabelLayer=L.layerGroup().addTo(map),areasLayer=L.layerGroup(),areasLoaded=false,timer=null,loadVersion=0,employeeChoices=[],routeCache=new Map(),roadGeomCache=new Map(),roadRequestVersion=0,routeRequestVersion=0,lastBounds=[],routeLoadKey='',markerByPin=new Map(),focusedPinId=null,pendingAlertFocus=null,lastOpenOutletPin=null,activeBasemap='satellite';const ids=['region','dealer','province','district','commune','employee'],esc=s=>String(s??'').replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]));
+const $=id=>document.getElementById(id),CAMBODIA_BOUNDS=[[10.35,102.32],[14.69,107.64]],AREA_PALETTE=['#e2eadb','#dce6d4','#e5ecd9','#d8e3cf','#e0e8d7','#dbe5d2','#e3e8d6','#d6e1cd'],imagery=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,updateWhenIdle:true,keepBuffer:2}),street=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,updateWhenIdle:true,keepBuffer:2}),map=L.map('map',{zoomControl:false,attributionControl:false,preferCanvas:true,minZoom:5,maxZoom:19,scrollWheelZoom:true}).fitBounds(CAMBODIA_BOUNDS);map.createPane('boundaries').style.zIndex=350;map.createPane('boundaryLabels').style.zIndex=450;const boundaryRenderer=L.svg({pane:'boundaries'});imagery.addTo(map);let raw=null,layers=L.layerGroup().addTo(map),roadLayer=L.layerGroup().addTo(map),dealerLayer=L.layerGroup().addTo(map),boundaryLayer=L.layerGroup().addTo(map),boundaryLabelLayer=L.layerGroup().addTo(map),areasLayer=L.layerGroup(),areasLoaded=false,timer=null,loadVersion=0,employeeChoices=[],routeCache=new Map(),roadGeomCache=new Map(),roadRequestVersion=0,routeRequestVersion=0,lastBounds=[],routeLoadKey='',markerByPin=new Map(),focusedPinId=null,pendingAlertFocus=null,lastOpenOutletPin=null,activeBasemap='satellite';const ids=['region','dealer','province','district','commune','employee'],esc=s=>String(s??'').replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]));
 async function ensureAreasLayer(){if(areasLoaded)return;areasLoaded=true;try{const res=await fetch('/static/cambodia-areas.geojson');if(!res.ok)return;const fc=await res.json();L.geoJSON(fc,{pane:'boundaries',style:f=>({color:'#ffffff',weight:1.2,opacity:0.92,fillColor:AREA_PALETTE[(f.properties?.color_idx||0)%AREA_PALETTE.length],fillOpacity:1}),interactive:false}).addTo(areasLayer);(fc.features||[]).forEach(f=>{const c=f.properties?.center,name=f.properties?.name;if(Array.isArray(c)&&name){L.marker(c,{pane:'boundaryLabels',interactive:false,icon:L.divIcon({className:'map-area-name',html:`<span>${esc(name)}</span>`,iconSize:[110,22],iconAnchor:[55,11]})}).addTo(areasLayer)}})}catch{}}
 function setBasemap(name){[imagery,street,areasLayer].forEach(l=>{if(map.hasLayer(l))map.removeLayer(l)});const mapEl=$('map');if(name==='street'){street.addTo(map);mapEl.style.background='#e6ece8';$('mapCredit').textContent='© OpenStreetMap contributors'}else if(name==='areas'){ensureAreasLayer();areasLayer.addTo(map);mapEl.style.background='#eef3ec';$('mapCredit').textContent='Cambodia DoG · OCHA'}else{imagery.addTo(map);mapEl.style.background='#1c2c24';$('mapCredit').textContent='Esri World Imagery';name='satellite'}activeBasemap=name;$('saMapBar')?.querySelectorAll('[data-basemap]').forEach(btn=>{const on=btn.dataset.basemap===name;btn.classList.toggle('active',on);btn.setAttribute('aria-pressed',String(on))})}
 $('zoomInBtn')?.addEventListener('click',()=>map.zoomIn());
@@ -477,26 +484,38 @@ function renderBoundaryLayer(profile){
   }
 
   const bBounds=[];
-  const showLabels=hasScope&&selectedRecs.length<=120;
+  const showLabels=hasScope&&selectedRecs.length<=160;
+  const distCentroids=new Map();
   for(const rec of selectedRecs){
     const isCommHit=Boolean(fComm&&String(rec.n||'').toLowerCase()===fComm);
     const isPlanHit=Boolean(planCodes.size&&planCodes.has(normComCode(rec.c)));
-    const isHighlight=isCommHit||isPlanHit;
+    const mhLow=String(rec.mh||'').toLowerCase();
+    const isEmergency=mhLow==='emergency';
+    const isCritical=mhLow==='critical';
+    const isHighlight=isCommHit||isEmergency;
+    let fillColor='#e5e7eb',fillOpacity=hasScope?0.44:0.22;
+    if(isCommHit||isEmergency){fillColor='#dc2626';fillOpacity=hasScope?0.68:0.55;}
+    else if(isCritical){fillColor='#f59e0b';fillOpacity=hasScope?0.60:0.45;}
     const latlngs=rec.r.map(flat=>{
       const pts=[];
       for(let i=0;i<flat.length;i+=2)pts.push([flat[i+1],flat[i]]);
       return pts;
     });
-    const style=hasScope
-      ?(isHighlight
-          ?{pane:'boundaries',color:'#1e293b',weight:2.2,opacity:0.95,fillColor:'#dc2626',fillOpacity:0.65}
-          :{pane:'boundaries',color:'#1e293b',weight:1.7,opacity:0.9,fillColor:'#ffffff',fillOpacity:0.44})
-      :{pane:'boundaries',color:'#334155',weight:0.9,opacity:0.65,fillColor:'#ffffff',fillOpacity:0.14};
+    const style={
+      pane:'boundaries',
+      renderer:boundaryRenderer,
+      color:isPlanHit?'#0f766e':'#1e293b',
+      weight:isPlanHit?2.8:(hasScope?1.6:0.9),
+      opacity:hasScope?0.95:0.7,
+      fillColor,
+      fillOpacity,
+    };
     const poly=L.polygon(latlngs,style);
     const khTxt=rec.kh?`${rec.kh} · `:'';
-    poly.bindTooltip(`<b>${esc(khTxt)}${esc(rec.n)}</b><br>${esc(rec.d)}, ${esc(rec.p)}${rec.dl?` · Dealer: <b>${esc(rec.dl)}</b>`:''} (${esc(rec.c)})`,{sticky:true,direction:'top'});
+    const mhBadge=rec.mh?` · Market Health (NEW): <b>${esc(rec.mh)}</b>`:'';
+    poly.bindTooltip(`<b>${esc(khTxt)}${esc(rec.n)}</b><br>${esc(rec.d)}, ${esc(rec.p)}${rec.dl?` · Dealer: <b>${esc(rec.dl)}</b>`:''}${mhBadge} (${esc(rec.c)})`,{sticky:true,direction:'top'});
     poly.addTo(boundaryLayer);
-    if(isHighlight||(!fComm&&hasScope)){
+    if(isCommHit||(!fComm&&hasScope)){
       if(Array.isArray(rec.b)&&rec.b.length===4){
         bBounds.push([rec.b[1],rec.b[0]],[rec.b[3],rec.b[2]]);
       }
@@ -511,6 +530,26 @@ function renderBoundaryLayer(profile){
           html:`<span>${esc(labelText)}</span>`,
           iconSize:[120,20],
           iconAnchor:[60,10],
+        }),
+      }).addTo(boundaryLabelLayer);
+      const dk=rec.dk||rec.d;
+      if(dk){
+        const cur=distCentroids.get(dk)||{lat:0,lon:0,n:0};
+        cur.lat+=rec.ct[0];cur.lon+=rec.ct[1];cur.n+=1;
+        distCentroids.set(dk,cur);
+      }
+    }
+  }
+  if(showLabels){
+    for(const [dk,acc] of distCentroids.entries()){
+      L.marker([acc.lat/acc.n,acc.lon/acc.n],{
+        pane:'boundaryLabels',
+        interactive:false,
+        icon:L.divIcon({
+          className:'kml-district-label',
+          html:`<span>${esc(dk)}</span>`,
+          iconSize:[140,22],
+          iconAnchor:[70,11],
         }),
       }).addTo(boundaryLabelLayer);
     }
@@ -652,7 +691,7 @@ function drawRoadRoute(waypoints,hasDealer,journeyList){
   }).catch(()=>{});
 }
 
-function render(){const previouslyOpen=lastOpenOutletPin;const data=filtered();setDashboardState('');const selectedPaths=new Set(data.map(x=>x.path_id)),routeByPin={},distanceFallback={};layers.clearLayers();roadLayer.clearLayers();dealerLayer.clearLayers();markerByPin.clear();(raw.routes||[]).filter(x=>selectedPaths.has(x.path_id)).forEach(x=>{if(x.is_checkin)routeByPin[x.pin_id]=x});const fallbackPaths={};data.forEach(x=>(fallbackPaths[x.path_id]??=[]).push(x));Object.values(fallbackPaths).forEach(points=>{points.sort((a,b)=>Number(a.point_order)-Number(b.point_order));let previous=raw.dealers.find(d=>d.dealer===points[0]?.dealer&&(!points[0]?.region||d.region===points[0].region))||null;points.forEach(point=>{distanceFallback[point.pin_id]=geoKm(previous,point);if(point.road_distance_km==null&&distanceFallback[point.pin_id]!=null)point._distance_km=distanceFallback[point.pin_id];previous=point})});$('active').textContent=new Set(data.map(x=>String(x.telegram_id||x.employee_id))).size;$('total').textContent=data.length;renderActualPlan(data);const missingQuery=$('employee').value.trim().toLowerCase(),scopedMissing=(raw.missing_rows||[]).filter(x=>(!$('region').value||x.region===$('region').value)&&(!$('dealer').value||x.dealer===$('dealer').value)&&(!missingQuery||`${x.employee_id||''} ${x.real_name||''} ${x.telegram_id||''}`.toLowerCase().includes(missingQuery)));$('missing').textContent=raw.missing_rows?scopedMissing.length:(raw.missing_count??0);$('over10').textContent=data.filter(x=>Number(routeByPin[x.pin_id]?.road_distance_km??x.road_distance_km??distanceFallback[x.pin_id])>10).length;const employeeQuery=$('employee').value.trim().toLowerCase(),leaveRows=(raw.leaves||[]).filter(x=>(!$('region').value||x.region===$('region').value)&&(!$('dealer').value||x.dealer===$('dealer').value)&&(!employeeQuery||`${x.employee_id} ${x.real_name} ${x.telegram_id}`.toLowerCase().includes(employeeQuery))),leaveIds=new Set(leaveRows.map(x=>String(x.employee_id||x.telegram_id)));$('al').textContent=leaveIds.size;const actual={provinces:new Set(data.map(x=>x.province).filter(Boolean)).size,districts:new Set(data.map(x=>x.district).filter(Boolean)).size,communes:new Set(data.map(x=>x.commune_code||x.commune).filter(Boolean)).size},master=raw.coverage_master||{provinces:25,districts:210,communes:1651};$('pcover').innerHTML=`${master.provinces}<span class="slash">/</span><span class="actual">${actual.provinces}</span>`;$('dcover').innerHTML=`${master.districts}<span class="slash">/</span><span class="actual">${actual.districts}</span>`;$('ccover').innerHTML=`${master.communes}<span class="slash">/</span><span class="actual">${actual.communes}</span>`;const bounds=[];
+function render(){const previouslyOpen=lastOpenOutletPin;const data=filtered();setDashboardState('');const selectedPaths=new Set(data.map(x=>x.path_id)),routeByPin={},distanceFallback={};layers.clearLayers();roadLayer.clearLayers();dealerLayer.clearLayers();markerByPin.clear();(raw.routes||[]).filter(x=>selectedPaths.has(x.path_id)).forEach(x=>{if(x.is_checkin)routeByPin[x.pin_id]=x});const fallbackPaths={};data.forEach(x=>(fallbackPaths[x.path_id]??=[]).push(x));Object.values(fallbackPaths).forEach(points=>{points.sort((a,b)=>Number(a.point_order)-Number(b.point_order));let previous=raw.dealers.find(d=>d.dealer===points[0]?.dealer&&(!points[0]?.region||d.region===points[0].region))||null;points.forEach(point=>{distanceFallback[point.pin_id]=geoKm(previous,point);if(point.road_distance_km==null&&distanceFallback[point.pin_id]!=null)point._distance_km=distanceFallback[point.pin_id];previous=point})});$('active').textContent=new Set(data.map(x=>String(x.telegram_id||x.employee_id))).size;$('total').textContent=data.length;renderActualPlan(data);const missingQuery=$('employee').value.trim().toLowerCase(),scopedMissing=(raw.missing_rows||[]).filter(x=>(!$('region').value||x.region===$('region').value)&&(!$('dealer').value||x.dealer===$('dealer').value)&&(!missingQuery||`${x.employee_id||''} ${x.real_name||''} ${x.telegram_id||''}`.toLowerCase().includes(missingQuery)));$('missing').textContent=raw.missing_rows?scopedMissing.length:(raw.missing_count??0);$('over10').textContent=data.filter(x=>Number(routeByPin[x.pin_id]?.road_distance_km??x.road_distance_km??distanceFallback[x.pin_id])>10).length;const employeeQuery=$('employee').value.trim().toLowerCase(),leaveRows=(raw.leaves||[]).filter(x=>(!$('region').value||x.region===$('region').value)&&(!$('dealer').value||x.dealer===$('dealer').value)&&(!employeeQuery||`${x.employee_id} ${x.real_name} ${x.telegram_id}`.toLowerCase().includes(employeeQuery))),leaveIds=new Set(leaveRows.map(x=>String(x.employee_id||x.telegram_id)));$('al').textContent=leaveIds.size;const actual={provinces:new Set(data.map(x=>x.province).filter(Boolean)).size,districts:new Set(data.map(x=>x.district).filter(Boolean)).size,communes:new Set(data.map(x=>x.commune_code||x.commune).filter(Boolean)).size},master={provinces:25,districts:210,communes:1652};$('pcover').innerHTML=`${master.provinces}<span class="slash">/</span><span class="actual">${actual.provinces}</span>`;$('dcover').innerHTML=`${master.districts}<span class="slash">/</span><span class="actual">${actual.districts}</span>`;$('ccover').innerHTML=`${master.communes}<span class="slash">/</span><span class="actual">${actual.communes}</span>`;const bounds=[];
  const rg={};(raw.routes||[]).filter(x=>selectedPaths.has(x.path_id)).forEach(x=>(rg[x.path_id]??=[]).push(x));Object.values(rg).forEach(points=>{points.sort((a,b)=>a.point_order-b.point_order);const xy=points.map(p=>[p.latitude,p.longitude]);if(xy.length>1)L.polyline(xy,{color:'#167554',weight:3.5,opacity:.92}).addTo(layers);bounds.push(...xy)});
  const checkinPaths={};data.forEach(x=>(checkinPaths[x.path_id]??=[]).push(x));Object.entries(checkinPaths).forEach(([path,points])=>{points.sort((a,b)=>a.point_order-b.point_order);const station=raw.dealers.find(d=>d.dealer===points[0]?.dealer&&(!points[0]?.region||d.region===points[0].region));let previous=station||null;points.forEach(p=>{distanceFallback[p.pin_id]=geoKm(previous,p);previous=p});if(rg[path]?.length)return;if(station)bounds.push([station.latitude,station.longitude]);bounds.push(...points.map(p=>[p.latitude,p.longitude]))});
  const allEmpPool=[...data,...(raw.roster||[]).filter(x=>(!$('region').value||x.region===$('region').value)&&(!$('dealer').value||x.dealer===$('dealer').value))];
@@ -729,9 +768,12 @@ function render(){const previouslyOpen=lastOpenOutletPin;const data=filtered();s
      const planText=plannedFor(x);
      const planStatus=resolvePlanCheck(x);
      const planCls=planStatus==='Correct'?'is-correct':planStatus==='Incorrect'?'is-incorrect':'is-none';
+     const mhVal=offHit?.mh||'—';
+     const mhLow=String(mhVal).toLowerCase();
+     const mhCls=mhLow==='normal'?'is-normal':mhLow==='critical'?'is-critical':mhLow==='emergency'?'is-emergency':'is-none';
      const outletLine=x.outlet_name?`<div class="sa-tl-outlet">${esc(x.outlet_name)}</div>`:'';
      const kmTxt=distance!=null?`${estimated?'≈ ':''}${Number(distance).toFixed(2)} km ${i===0?'from dealer':'from previous stop'}`:(i===0?'— from dealer':'— from previous stop');
-      return `<div class="sa-tl-item${String(x.pin_id)===String(focusedPinId)?' active':''}" data-stop-pin="${esc(x.pin_id)}"><div class="sa-tl-dot">${i+1}</div><div class="sa-tl-content"><div class="sa-tl-title">${esc(from)} → Outlet ${i+1}</div><div class="sa-tl-meta">${esc(x.pin_time||'—')}</div><div class="sa-tl-plan-box"><div><b>Actual (${esc(dmy)}):</b> ${esc(locParts)}</div><div><b>Plan (${esc(dmy)}):</b> ${esc(planText)}</div><div><b>Plan Check:</b> <span class="sa-plan-status-pill ${planCls}">${esc(planStatus)}</span></div></div>${outletLine}<div class="sa-tl-dist" data-stop-dist-idx="${i}">${esc(kmTxt)}</div><div class="sa-tl-coords">${Number(x.latitude).toFixed(5)}, ${Number(x.longitude).toFixed(5)} · ${esc(x.group_name||`${x.region}-${x.dealer}`)}</div><button type="button" class="sa-tl-map-link" data-pin-id="${esc(x.pin_id)}">Show on map ↗</button></div></div>`;
+      return `<div class="sa-tl-item${String(x.pin_id)===String(focusedPinId)?' active':''}" data-stop-pin="${esc(x.pin_id)}"><div class="sa-tl-dot">${i+1}</div><div class="sa-tl-content"><div class="sa-tl-title">${esc(from)} → Outlet ${i+1}</div><div class="sa-tl-meta">${esc(x.pin_time||'—')}</div><div class="sa-tl-plan-box"><div><b>Actual (${esc(dmy)}):</b> ${esc(locParts)}</div><div><b>Plan (${esc(dmy)}):</b> ${esc(planText)}</div><div><b>Plan Check:</b> <span class="sa-plan-status-pill ${planCls}">${esc(planStatus)}</span></div><div><b>Market Health (NEW):</b> <span class="sa-mh-pill ${mhCls}">${esc(mhVal)}</span></div></div>${outletLine}<div class="sa-tl-dist" data-stop-dist-idx="${i}">${esc(kmTxt)}</div><div class="sa-tl-coords">${Number(x.latitude).toFixed(5)}, ${Number(x.longitude).toFixed(5)} · ${esc(x.group_name||`${x.region}-${x.dealer}`)}</div><button type="button" class="sa-tl-map-link" data-pin-id="${esc(x.pin_id)}">Show on map ↗</button></div></div>`;
    }).join('');
    $('journeys').innerHTML=`<div class="sa-tl-list">${dealerCard}${stopsHtml||'<div class="empty">No check-ins for this employee on the selected date.</div>'}</div>`;
    const roadPts=[];

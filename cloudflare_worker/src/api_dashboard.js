@@ -491,7 +491,7 @@ export async function handleDashboardSnapshot(request, env) {
     missing_count: missingRows.length,
     over_10km_count: over10,
     al_count: alActors.size,
-    coverage_master: { provinces: 25, districts: 210, communes: 1651 },
+    coverage_master: { provinces: 25, districts: 210, communes: 1652 },
     last_refresh: lastRefresh,
     warehouse: {},
     refresh_seconds: winEnd >= todayIso ? 60 : 120,
