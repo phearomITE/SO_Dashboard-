@@ -436,17 +436,19 @@ function ensureOfficialCommunes(){
 ensureOfficialCommunes();
 function formatDmyDate(iso){const p=String(iso||'').slice(0,10).split('-');return p.length===3?`${p[2]}/${p[1]}/${p[0]}`:String(iso||'')}
 function provinceFromCommuneCode(code){const s=String(code||'').trim();if(!s)return '';const z=s.length===5?'0'+s:s;return KH_PROVINCES[z.slice(0,2)]||''}
+function normComCode(v){const s=String(v||'').replace(/\.0$/,'').trim();return s&&/^\d+$/.test(s)?s.padStart(6,'0'):s}
 function plannedFor(visit){
   const matched=matchedPlanRowsFor(visit);
   const values=[...new Map(matched.map(p=>{
     const commune=String(p.planned_commune||'').trim();
     const district=String(p.planned_district||'').trim();
     const province=String(p.planned_province||provinceFromCommuneCode(p.planned_commune_code)||'').trim();
-    return [commune.toLowerCase()+'|'+district.toLowerCase(),{commune,district,province,code:String(p.planned_commune_code||'').trim()}];
+    return [commune.toLowerCase()+'|'+district.toLowerCase(),{commune,district,province,code:normComCode(p.planned_commune_code)}];
   })).values()].filter(p=>p.commune);
   if(!values.length)return 'No plan';
-  const actualCode=String(visit.commune_code||'').trim();
-  const actualNorm=normalizeGeoKey(visit.commune||visit.district);
+  const offHit=locateOfficialCommune(visit.latitude,visit.longitude);
+  const actualCode=normComCode(offHit?.c||visit.commune_code);
+  const actualNorm=normalizeGeoKey(offHit?.n||visit.commune||visit.district);
   const hit=values.find(p=>{
     if(actualCode&&p.code&&actualCode===p.code)return true;
     const pNorm=normalizeGeoKey(p.commune);
@@ -459,11 +461,11 @@ function resolvePlanCheck(visit){
   const matched=matchedPlanRowsFor(visit);
   if(matched.length){
     const offHit=locateOfficialCommune(visit.latitude,visit.longitude);
-    const actualCode=String(offHit?.c||visit.commune_code||'').trim();
+    const actualCode=normComCode(offHit?.c||visit.commune_code);
     const actualNorm=normalizeGeoKey(offHit?.n||visit.commune||visit.district);
     if(!actualNorm&&!actualCode)return 'Incorrect';
     const ok=matched.some(p=>{
-      const pCode=String(p.planned_commune_code||'').trim();
+      const pCode=normComCode(p.planned_commune_code);
       if(actualCode&&pCode&&actualCode===pCode)return true;
       const pNorm=normalizeGeoKey(p.planned_commune);
       if(!actualNorm||!pNorm)return false;

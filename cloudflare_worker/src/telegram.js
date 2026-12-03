@@ -439,9 +439,10 @@ async function evaluatePinPlan(env, dayIso, person, geo) {
   if (!planned.length) return { status: "No plan", issue: "", planned: [], filename };
 
   const actualNorm = normalizeGeoName(geo.commune);
-  const actualCode = String(geo.commune_code || "").trim();
+  const normCode = (v) => { const s = String(v || "").replace(/\.0$/, "").trim(); return s && /^\d+$/.test(s) ? s.padStart(6, "0") : s; };
+  const actualCode = normCode(geo.commune_code);
   const matched = planned.some((p) => {
-    const pCode = String(p.commune_code || "").trim();
+    const pCode = normCode(p.commune_code);
     if (actualCode && pCode && actualCode === pCode) return true;
     const pNorm = normalizeGeoName(p.commune);
     if (!actualNorm || !pNorm) return false;
