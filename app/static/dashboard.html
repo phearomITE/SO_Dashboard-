@@ -560,12 +560,14 @@ function renderBoundaryLayer(profile){
 function ensureOfficialCommunes(){
   if(OFFICIAL_COMMUNES)return Promise.resolve(OFFICIAL_COMMUNES);
   if(OFFICIAL_COMMUNES_LOADING)return OFFICIAL_COMMUNES_LOADING;
-  OFFICIAL_COMMUNES_LOADING=fetch('/static/cambodia-communes.json')
+  OFFICIAL_COMMUNES_LOADING=fetch('/static/cambodia-communes.json?v=20261203-mh2')
     .then(r=>r.ok?r.json():null)
     .then(arr=>{
       if(Array.isArray(arr)){
         OFFICIAL_COMMUNES=arr;
+        lastBoundaryKey='';
         if(raw?.checkins){enrichCheckinsWithOfficialCommunes(raw.checkins);populate();render();}
+        else{renderBoundaryLayer(null);}
       }
       return OFFICIAL_COMMUNES;
     })
