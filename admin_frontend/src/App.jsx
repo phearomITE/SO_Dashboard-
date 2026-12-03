@@ -1307,14 +1307,6 @@ function PlanWorkbook() {
         </div>
       </div>
       {error && <p className="api-error" role="alert">{error}</p>}{notice && <p className="api-success">{notice}</p>}
-      <div className="metrics plan-metrics">
-        <Metric name="Sales IDs in Plan" value={employeeCount.toLocaleString()} />
-        <Metric name="Excel Commune Rows" value={itemRows.length.toLocaleString()} />
-        <Metric name="Unique Commune Codes" value={communeCount.toLocaleString()} />
-        <Metric name="Scheduled Date Cells" value={scheduledCellCount.toLocaleString()} />
-        <Metric name="District Groups" value={districtCount.toLocaleString()} />
-        <Metric name="Dealer Coverage" value={`${dealerCount} / 65`} />
-      </div>
 
       <div className="panel plan-filter-tools">
         <label className="field"><span>Scheduled visit date</span><select value={planDate} onChange={e=>{setPlanDate(e.target.value);setPage(0)}}><option>All dates</option>{dateOptions.map(day=><option key={day} value={day}>{day}</option>)}</select></label>
