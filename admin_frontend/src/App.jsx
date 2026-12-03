@@ -1288,6 +1288,22 @@ function PlanWorkbook() {
     return count+(isScheduledMark(row.schedule?.[day])?1:0);
   },0),0);
   const showingRows=visibleRows.length?`${(currentPage*pageSize+1).toLocaleString()}–${Math.min((currentPage+1)*pageSize,visibleRows.length).toLocaleString()}`:"0";
+  const FROZEN_PLAN_COLS = [
+    { key: "region", width: 68 },
+    { key: "dealer", width: 72 },
+    { key: "employee id", width: 102 },
+    { key: "sale name", width: 155 },
+    { key: "district", width: 130 },
+    { key: "com.code", width: 86 },
+    { key: "commune", width: 165 },
+    { key: "dis. from dealer", width: 108 },
+  ];
+  const frozenMeta = {};
+  let frozenLeft = 0;
+  FROZEN_PLAN_COLS.forEach((fc, idx) => {
+    frozenMeta[fc.key] = { left: frozenLeft, width: fc.width, isLast: idx === FROZEN_PLAN_COLS.length - 1 };
+    frozenLeft += fc.width;
+  });
   return (
     <>
       <div className="section-title">
@@ -1318,17 +1334,36 @@ function PlanWorkbook() {
       </div>
       <div className="panel table-wrap plan-table-wrap" style={{ marginTop: 16 }}>
         <div className="panel-head plan-table-head"><div><h2>Plan communes</h2></div></div>
-        <div style={{ overflowX: "auto", width: "100%" }}>
-        <table className="data-table plan-wide-table">
+        <div style={{ overflowX: "auto", overflowY: "auto", maxHeight: "72vh", width: "100%", position: "relative" }}>
+        <table className="data-table plan-wide-table" style={{ borderCollapse: "separate", borderSpacing: 0 }}>
           <thead>
             <tr>
-              {columns.map(column=>(
+              {columns.map(column=>{
+                const fm = frozenMeta[column.key];
+                const stickyStyle = fm
+                  ? {
+                      position: "sticky",
+                      left: fm.left,
+                      top: 0,
+                      zIndex: 4,
+                      minWidth: fm.width,
+                      maxWidth: fm.width,
+                      width: fm.width,
+                      boxSizing: "border-box",
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      borderRight: fm.isLast ? "2px solid #cbd5e1" : "1px solid rgba(255,255,255,0.18)",
+                      boxShadow: fm.isLast ? "3px 0 8px -2px rgba(15,23,42,0.18)" : undefined,
+                    }
+                  : { position: "sticky", top: 0, zIndex: 2 };
+                return (
                 <th
                   key={column.key}
                   title={column.type === "schedule" ? `${column.fullDate} (${column.weekday})` : column.label}
                   style={
                     column.type === "schedule"
                       ? {
+                          ...stickyStyle,
                           textAlign: "center",
                           minWidth: 44,
                           padding: "8px 6px",
@@ -1336,6 +1371,7 @@ function PlanWorkbook() {
                           color: column.isSunday ? "#b91c1c" : "#1e293b",
                         }
                       : {
+                          ...stickyStyle,
                           whiteSpace: "nowrap",
                           background: "#4d7c3f",
                           color: "#ffffff",
@@ -1349,7 +1385,7 @@ function PlanWorkbook() {
                     </div>
                   ) : column.label}
                 </th>
-              ))}
+              );})}
             </tr>
           </thead>
           <tbody>
@@ -1378,7 +1414,25 @@ function PlanWorkbook() {
                 const value=getValue(r,column.key);
                 const distanceText=String(value??"").trim();
                 const display=column.key==="dis. from dealer"&&distanceText&&!/(?:km|kilomet(?:er|re)s?)\s*$/i.test(distanceText)?`${distanceText} km`:value;
-                return <td key={column.key} style={{ whiteSpace: "nowrap" }}>{display}</td>;
+                const fm = frozenMeta[column.key];
+                const tdStyle = fm
+                  ? {
+                      position: "sticky",
+                      left: fm.left,
+                      zIndex: 1,
+                      minWidth: fm.width,
+                      maxWidth: fm.width,
+                      width: fm.width,
+                      boxSizing: "border-box",
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      whiteSpace: "nowrap",
+                      background: i % 2 === 1 ? "#f8faf9" : "#ffffff",
+                      borderRight: fm.isLast ? "2px solid #cbd5e1" : "1px solid #eef2f0",
+                      boxShadow: fm.isLast ? "3px 0 8px -2px rgba(15,23,42,0.12)" : undefined,
+                    }
+                  : { whiteSpace: "nowrap" };
+                return <td key={column.key} style={tdStyle} title={String(display ?? "")}>{display}</td>;
               })}
             </tr>)}
             {visibleRows.length===0&&<tr><td className="empty" colSpan={columns.length||1}>No plan rows match these filters.</td></tr>}
