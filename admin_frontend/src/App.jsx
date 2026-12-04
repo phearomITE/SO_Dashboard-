@@ -133,7 +133,6 @@ const CCTV_SUBPAGES = [
 
 const PERFORMANCE_SUBPAGES = [
   ["Performance", "Operations overview", ChartBar],
-  ["Performance District", "Count Visit by District", Stack],
   ["Performance Commune", "Count Visit by Commune", MapPin],
 ];
 
@@ -232,7 +231,7 @@ function Sidebar({ page, setPage, apiHealth, session, onLogout }) {
   });
   const managementItems = nav.filter(([name]) => name === "Setting" && allowedSet.has("Setting"));
   const isCctvActive = page === "CCTV Overview" || page === "CCTV Map";
-  const isPerfActive = page === "Performance" || page === "Performance District" || page === "Performance Commune";
+  const isPerfActive = page === "Performance" || page === "Performance Commune";
   const userInitials = (session?.email || "SO").slice(0, 2).toUpperCase();
   const roleLabel =
     session?.scope === "all"
@@ -634,7 +633,6 @@ function Performance({ onSwitchSubPage }) {
     <div className="sa-perf-page">
       <div className="plan-view-tabs" role="tablist" aria-label="Performance sub pages" style={{ marginBottom: 14 }}>
         <button type="button" role="tab" aria-selected={true} className="selected" onClick={() => onSwitchSubPage?.("Performance")}>Operations overview</button>
-        <button type="button" role="tab" aria-selected={false} onClick={() => onSwitchSubPage?.("Performance District")}>Count Visit by District</button>
         <button type="button" role="tab" aria-selected={false} onClick={() => onSwitchSubPage?.("Performance Commune")}>Count Visit by Commune</button>
       </div>
       <div className="sa-perf-header">
@@ -2735,7 +2733,7 @@ export default function App() {
 
   const isPageAllowed = (p) =>
     allowedPages.includes(p) ||
-    ((p === "Performance District" || p === "Performance Commune") && allowedPages.includes("Performance"));
+    (p === "Performance Commune" && allowedPages.includes("Performance"));
 
   // Enforce per-user allowed_pages
   useEffect(() => {
@@ -2893,10 +2891,8 @@ export default function App() {
       <CctvMapPage />
     ) : effectivePage === "Performance" ? (
       <Performance onSwitchSubPage={setPage} />
-    ) : effectivePage === "Performance District" ? (
-      <PerformanceLocationPage mode="district" onSwitchSubPage={setPage} />
     ) : effectivePage === "Performance Commune" ? (
-      <PerformanceLocationPage mode="commune" onSwitchSubPage={setPage} />
+      <PerformanceLocationPage onSwitchSubPage={setPage} />
     ) : effectivePage === "Master Sale" ? (
       <Master />
     ) : effectivePage === "Plan Sale" ? (

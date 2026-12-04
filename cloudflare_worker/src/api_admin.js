@@ -305,16 +305,30 @@ async function handlePerformance(request, env) {
       if (comm) dRec.communes.add(comm);
       dRec.days.add(dayIso);
     }
-    if (commName || commCode) {
-      const ck = `${rUp}|${dUp}|${prov}|${dist}|${commCode || commName}`.toLowerCase();
+    if (commName || commCode || dist) {
+      const ck = `${dayIso}|${pkey}|${rUp}|${dUp}|${prov}|${dist}|${commCode || commName || "unknown"}`.toLowerCase();
       let cRec = commVisitMap.get(ck);
       if (!cRec) {
-        cRec = { region: rUp, dealer: dUp, province: prov || "—", district: dist || "—", commune: commName || commCode, commune_code: commCode, visits: 0, actors: new Set(), days: new Set() };
+        cRec = {
+          date: dayIso,
+          employee_id: rObj?.employee || String(pjson.employee || ""),
+          name: rObj?.name || pjson.name || String(ev.uid || "—"),
+          region: rUp,
+          dealer: dUp,
+          province: prov || "—",
+          district: dist || "—",
+          commune_actual: commName || commCode || "—",
+          commune_code: commCode,
+          lat: Number(d.lat),
+          lon: Number(d.lon),
+          visits: 0,
+          reasons: [],
+        };
         commVisitMap.set(ck, cRec);
       }
       cRec.visits += 1;
-      cRec.actors.add(pkey);
-      cRec.days.add(dayIso);
+      const wpReason = String(d.wrong_plan_reason || "").trim();
+      if (wpReason && !cRec.reasons.includes(wpReason)) cRec.reasons.push(wpReason);
     }
 
     totalCheckins++;
@@ -523,19 +537,51 @@ async function handlePerformance(request, env) {
     }))
     .sort((a, b) => b.visits - a.visits || a.province.localeCompare(b.province) || a.district.localeCompare(b.district));
 
+  // Load planned communes for dates in range (compact D1 state: 1 row/day)
+  const planByEmpDay = new Map();
+  try {
+    const dayStates = await getStatesByPrefix(db, "cf_plan_by_day:");
+    for (const [k, arr] of Object.entries(dayStates || {})) {
+      const dayIso = k.slice("cf_plan_by_day:".length);
+      if (dayIso < start || dayIso > end || !Array.isArray(arr)) continue;
+      for (const row of arr) {
+        const emp = String(row.employee || "").trim();
+        if (!emp) continue;
+        const pk = `${emp}:${dayIso}`;
+        if (!planByEmpDay.has(pk)) planByEmpDay.set(pk, []);
+        planByEmpDay.get(pk).push({
+          commune: String(row.commune || "").trim(),
+          commune_code: String(row.commune_code || "").replace(/\.0$/, "").trim(),
+          district: String(row.district || "").trim(),
+        });
+      }
+    }
+  } catch {}
+
   const commune_visits = [...commVisitMap.values()]
-    .map((x) => ({
-      region: x.region,
-      dealer: x.dealer,
-      province: x.province,
-      district: x.district,
-      commune: x.commune,
-      commune_code: x.commune_code,
-      visits: x.visits,
-      active_so: x.actors.size,
-      days: x.days.size,
-    }))
-    .sort((a, b) => b.visits - a.visits || a.province.localeCompare(b.province) || a.commune.localeCompare(b.commune));
+    .map((x) => {
+      const plans = planByEmpDay.get(`${x.employee_id}:${x.date}`) || [];
+      const planNames = [...new Set(plans.map((p) => p.commune).filter(Boolean))];
+      const planCodes = [...new Set(plans.map((p) => p.commune_code).filter(Boolean))];
+      return {
+        date: x.date,
+        employee_id: x.employee_id,
+        name: x.name,
+        region: x.region,
+        dealer: x.dealer,
+        province: x.province,
+        district: x.district,
+        commune_actual: x.commune_actual,
+        commune_code: x.commune_code,
+        lat: x.lat,
+        lon: x.lon,
+        commune_plan: planNames.join("; ") || "No plan",
+        commune_plan_codes: planCodes,
+        visits: x.visits,
+        reason: x.reasons.join("; ") || "",
+      };
+    })
+    .sort((a, b) => b.date.localeCompare(a.date) || b.visits - a.visits || a.name.localeCompare(b.name));
 
   return jsonResp({
     start,

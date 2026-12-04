@@ -12,7 +12,37 @@ function todayIct() {
   }).format(new Date());
 }
 
-export default function PerformanceLocationPage({ mode = "district", onSwitchSubPage }) {
+function normCode(v) {
+  const s = String(v || "").replace(/\.0$/, "").trim();
+  return s && /^\d+$/.test(s) ? s.padStart(6, "0") : s;
+}
+
+function pipFlatRing(px, py, flat) {
+  let inside = false;
+  const n = flat.length >> 1;
+  let j = n - 1;
+  for (let i = 0; i < n; i++) {
+    const xi = flat[i * 2], yi = flat[i * 2 + 1];
+    const xj = flat[j * 2], yj = flat[j * 2 + 1];
+    if ((yi > py) !== (yj > py) && px < ((xj - xi) * (py - yi)) / (yj - yi || 1e-12) + xi) {
+      inside = !inside;
+    }
+    j = i;
+  }
+  return inside;
+}
+
+function mhBadgeStyle(val) {
+  const low = String(val || "").toLowerCase();
+  if (low === "normal") return { background: "#dcfce7", color: "#15803d" };
+  if (low === "critical") return { background: "#fef3c7", color: "#b45309" };
+  if (low === "emergency") return { background: "#fee2e2", color: "#b91c1c" };
+  return { background: "#f1f5f9", color: "#64748b" };
+}
+
+let COMMUNES_CACHE = null;
+
+export default function PerformanceLocationPage({ onSwitchSubPage }) {
   const today = todayIct();
   const [start, setStart] = useState(today);
   const [end, setEnd] = useState(today);
@@ -20,12 +50,31 @@ export default function PerformanceLocationPage({ mode = "district", onSwitchSub
   const [dealer, setDealer] = useState("All Dealers");
   const [province, setProvince] = useState("All Provinces");
   const [district, setDistrict] = useState("All Districts");
+  const [communeFilter, setCommuneFilter] = useState("All Communes");
   const [search, setSearch] = useState("");
   const [data, setData] = useState(null);
+  const [communesPoly, setCommunesPoly] = useState(COMMUNES_CACHE);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [pageIdx, setPageIdx] = useState(1);
   const pageSize = 50;
+
+  useEffect(() => {
+    if (COMMUNES_CACHE) return;
+    let alive = true;
+    fetch("/static/cambodia-communes.json?v=20261203-mh2")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((arr) => {
+        if (alive && Array.isArray(arr)) {
+          COMMUNES_CACHE = arr;
+          setCommunesPoly(arr);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -53,62 +102,190 @@ export default function PerformanceLocationPage({ mode = "district", onSwitchSub
     };
   }, [start, end, region, dealer]);
 
-  const rawRows = useMemo(() => {
-    if (!data) return [];
-    return mode === "commune" ? data.commune_visits || [] : data.district_visits || [];
-  }, [data, mode]);
+  const mhByCode = useMemo(() => {
+    const m = new Map();
+    for (const rec of communesPoly || []) {
+      if (rec.c && rec.mh) m.set(normCode(rec.c), rec.mh);
+    }
+    return m;
+  }, [communesPoly]);
 
-  const regionOptions = useMemo(() => [...new Set(rawRows.map((x) => x.region).filter(Boolean))].sort(), [rawRows]);
+  const mhByName = useMemo(() => {
+    const m = new Map();
+    for (const rec of communesPoly || []) {
+      if (rec.n && rec.mh) m.set(String(rec.n).trim().toLowerCase(), rec.mh);
+    }
+    return m;
+  }, [communesPoly]);
+
+  const locateOfficial = useMemo(() => {
+    return (lat, lon) => {
+      if (!communesPoly || lat == null || lon == null) return null;
+      const x = Number(lon), y = Number(lat);
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+      for (let i = 0; i < communesPoly.length; i++) {
+        const rec = communesPoly[i];
+        const b = rec.b;
+        if (x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3]) {
+          for (let k = 0; k < rec.r.length; k++) {
+            if (pipFlatRing(x, y, rec.r[k])) return rec;
+          }
+        }
+      }
+      return null;
+    };
+  }, [communesPoly]);
+
+  // Enrich rows with official Cambodia Commune_Actual, District, Province, Market Health Actual & Market Health Plan,
+  // and re-aggregate rows that map to the same (date, employee_id, official commune)
+  const enrichedRows = useMemo(() => {
+    const raw = data?.commune_visits || [];
+    const merged = new Map();
+    for (const r of raw) {
+      const hit = locateOfficial(r.lat, r.lon);
+      const prov = hit?.p || r.province || "—";
+      const dist = hit?.d || r.district || "—";
+      const commActual = hit?.n || r.commune_actual || "—";
+      const commCode = hit?.c ? normCode(hit.c) : normCode(r.commune_code);
+      const mhActual = hit?.mh || mhByCode.get(commCode) || mhByName.get(String(commActual).toLowerCase()) || "—";
+
+      // Resolve Market Health Plan from planned commune codes or names
+      const planCodes = Array.isArray(r.commune_plan_codes) ? r.commune_plan_codes : [];
+      const planNames = String(r.commune_plan || "")
+        .split(";")
+        .map((s) => s.trim())
+        .filter((s) => s && s !== "No plan");
+      const mhPlanSet = new Set();
+      for (const pc of planCodes) {
+        const mh = mhByCode.get(normCode(pc));
+        if (mh) mhPlanSet.add(mh);
+      }
+      if (!mhPlanSet.size) {
+        for (const pn of planNames) {
+          const mh = mhByName.get(pn.toLowerCase());
+          if (mh) mhPlanSet.add(mh);
+        }
+      }
+      const mhPlan = mhPlanSet.size ? [...mhPlanSet].join(" / ") : "—";
+
+      const key = `${r.date}|${r.employee_id || r.name}|${r.region}|${r.dealer}|${commCode || commActual}`.toLowerCase();
+      let cur = merged.get(key);
+      if (!cur) {
+        cur = {
+          date: r.date || start,
+          employee_id: r.employee_id || "",
+          name: r.name || "—",
+          region: r.region || "—",
+          dealer: r.dealer || "—",
+          province: prov,
+          district: dist,
+          commune_actual: commActual,
+          mh_actual: mhActual,
+          commune_plan: r.commune_plan || "No plan",
+          mh_plan: mhPlan,
+          visits: 0,
+          reasons: [],
+        };
+        merged.set(key, cur);
+      }
+      cur.visits += Number(r.visits || 0);
+      if (r.reason && !cur.reasons.includes(r.reason)) cur.reasons.push(r.reason);
+    }
+    return [...merged.values()]
+      .map((x) => ({ ...x, reason: x.reasons.join("; ") || "—" }))
+      .sort((a, b) => b.date.localeCompare(a.date) || b.visits - a.visits || a.name.localeCompare(b.name));
+  }, [data, locateOfficial, mhByCode, mhByName, start]);
+
   const dealerOptions = useMemo(
     () =>
-      [...new Set(rawRows.filter((x) => region === "All Regions" || x.region === region).map((x) => x.dealer).filter(Boolean))].sort(),
-    [rawRows, region]
+      [...new Set(enrichedRows.filter((x) => region === "All Regions" || x.region === region).map((x) => x.dealer).filter(Boolean))].sort(),
+    [enrichedRows, region]
   );
-  const provinceOptions = useMemo(() => [...new Set(rawRows.map((x) => x.province).filter(Boolean))].sort(), [rawRows]);
+  const provinceOptions = useMemo(() => [...new Set(enrichedRows.map((x) => x.province).filter((x) => x && x !== "—"))].sort(), [enrichedRows]);
   const districtOptions = useMemo(
     () =>
-      [...new Set(rawRows.filter((x) => province === "All Provinces" || x.province === province).map((x) => x.district).filter(Boolean))].sort(),
-    [rawRows, province]
+      [...new Set(enrichedRows.filter((x) => province === "All Provinces" || x.province === province).map((x) => x.district).filter((x) => x && x !== "—"))].sort(),
+    [enrichedRows, province]
+  );
+  const communeOptions = useMemo(
+    () =>
+      [
+        ...new Set(
+          enrichedRows
+            .filter(
+              (x) =>
+                (province === "All Provinces" || x.province === province) &&
+                (district === "All Districts" || x.district === district)
+            )
+            .map((x) => x.commune_actual)
+            .filter((x) => x && x !== "—")
+        ),
+      ].sort(),
+    [enrichedRows, province, district]
   );
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return rawRows.filter((r) => {
+    return enrichedRows.filter((r) => {
       if (province !== "All Provinces" && r.province !== province) return false;
       if (district !== "All Districts" && r.district !== district) return false;
+      if (communeFilter !== "All Communes" && r.commune_actual !== communeFilter) return false;
       if (!q) return true;
-      return [r.region, r.dealer, r.province, r.district, r.commune, r.commune_code]
+      return [r.date, r.name, r.employee_id, r.region, r.dealer, r.province, r.district, r.commune_actual, r.mh_actual, r.commune_plan, r.mh_plan, r.reason]
         .filter(Boolean)
         .join(" ")
         .toLowerCase()
         .includes(q);
     });
-  }, [rawRows, province, district, search]);
+  }, [enrichedRows, province, district, communeFilter, search]);
 
   useEffect(() => {
     setPageIdx(1);
-  }, [start, end, region, dealer, province, district, search, mode]);
+  }, [start, end, region, dealer, province, district, communeFilter, search]);
 
   const totalVisits = useMemo(() => filtered.reduce((s, r) => s + Number(r.visits || 0), 0), [filtered]);
+  const uniqueCommunes = useMemo(() => new Set(filtered.map((r) => `${r.province}|${r.district}|${r.commune_actual}`)).size, [filtered]);
+  const uniqueDistricts = useMemo(() => new Set(filtered.map((r) => `${r.province}|${r.district}`)).size, [filtered]);
   const uniqueProvinces = useMemo(() => new Set(filtered.map((r) => r.province).filter((x) => x && x !== "—")).size, [filtered]);
-  const uniqueDistricts = useMemo(() => new Set(filtered.map((r) => `${r.province}|${r.district}`).filter(Boolean)).size, [filtered]);
   const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
   const safePage = Math.min(pageIdx, pageCount);
   const pageRows = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
 
   const exportCsv = () => {
-    const headers =
-      mode === "commune"
-        ? ["Region", "Dealer", "Province", "District", "Commune", "Com.Code", "Visit Count", "Active SO", "Active Days"]
-        : ["Region", "Dealer", "Province", "District", "Visit Count", "Active SO", "Communes Visited", "Active Days"];
+    const headers = [
+      "#",
+      "Date",
+      "Name",
+      "Region",
+      "Dealer",
+      "Province",
+      "District",
+      "Commune_Actual",
+      "Market Health Actual",
+      "Commune_Plan",
+      "Market Health Plan",
+      "Visit Count",
+      "Reason",
+    ];
     const quote = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
     const lines = [
       headers.map(quote).join(","),
-      ...filtered.map((r) =>
-        (mode === "commune"
-          ? [r.region, r.dealer, r.province, r.district, r.commune, r.commune_code || "", r.visits, r.active_so, r.days]
-          : [r.region, r.dealer, r.province, r.district, r.visits, r.active_so, r.communes, r.days]
-        )
+      ...filtered.map((r, i) =>
+        [
+          i + 1,
+          r.date,
+          r.name,
+          r.region,
+          r.dealer,
+          r.province,
+          r.district,
+          r.commune_actual,
+          r.mh_actual,
+          r.commune_plan,
+          r.mh_plan,
+          r.visits,
+          r.reason,
+        ]
           .map(quote)
           .join(",")
       ),
@@ -116,16 +293,10 @@ export default function PerformanceLocationPage({ mode = "district", onSwitchSub
     const url = URL.createObjectURL(new Blob(["\ufeff" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" }));
     const a = document.createElement("a");
     a.href = url;
-    a.download = `Count_Visit_by_${mode === "commune" ? "Commune" : "District"}_${start}_${end}.csv`;
+    a.download = `Count_Visit_by_Commune_${start}_${end}.csv`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
-
-  const title = mode === "commune" ? "Count Visit by Commune" : "Count Visit by District";
-  const subtitle =
-    mode === "commune"
-      ? "Total outlet check-in visits grouped by Commune, District, Province, and Dealer."
-      : "Total outlet check-in visits grouped by District, Province, and Dealer.";
 
   return (
     <section className="sa-perf-page">
@@ -133,18 +304,15 @@ export default function PerformanceLocationPage({ mode = "district", onSwitchSub
         <button type="button" role="tab" aria-selected={false} onClick={() => onSwitchSubPage?.("Performance")}>
           Operations overview
         </button>
-        <button type="button" role="tab" aria-selected={mode === "district"} className={mode === "district" ? "selected" : ""} onClick={() => onSwitchSubPage?.("Performance District")}>
-          Count Visit by District
-        </button>
-        <button type="button" role="tab" aria-selected={mode === "commune"} className={mode === "commune" ? "selected" : ""} onClick={() => onSwitchSubPage?.("Performance Commune")}>
+        <button type="button" role="tab" aria-selected={true} className="selected" onClick={() => onSwitchSubPage?.("Performance Commune")}>
           Count Visit by Commune
         </button>
       </div>
 
       <div className="sa-perf-head">
         <div>
-          <h2 className="sa-perf-title">{title}</h2>
-          <p className="sa-perf-sub">{subtitle}</p>
+          <h2 className="sa-perf-title">Count Visit by Commune</h2>
+          <p className="sa-perf-sub">Daily SO outlet visit counts comparing Commune Actual vs Commune Plan and Market Health.</p>
         </div>
         <div className="sa-perf-controls">
           <label className="sa-date-pill">
@@ -170,20 +338,20 @@ export default function PerformanceLocationPage({ mode = "district", onSwitchSub
 
       <div className="metrics" style={{ marginBottom: 14 }}>
         <div className="metric-card">
-          <span>{mode === "commune" ? "Communes Visited" : "Districts Visited"}</span>
-          <strong>{filtered.length.toLocaleString()}</strong>
-        </div>
-        <div className="metric-card">
           <span>Total Visit Count</span>
           <strong>{totalVisits.toLocaleString()}</strong>
         </div>
         <div className="metric-card">
-          <span>Provinces Covered</span>
-          <strong>{uniqueProvinces.toLocaleString()}</strong>
+          <span>Unique Communes</span>
+          <strong>{uniqueCommunes.toLocaleString()}</strong>
         </div>
         <div className="metric-card">
-          <span>Districts Covered</span>
+          <span>Unique Districts</span>
           <strong>{uniqueDistricts.toLocaleString()}</strong>
+        </div>
+        <div className="metric-card">
+          <span>Provinces Covered</span>
+          <strong>{uniqueProvinces.toLocaleString()}</strong>
         </div>
       </div>
 
@@ -221,6 +389,7 @@ export default function PerformanceLocationPage({ mode = "district", onSwitchSub
             onChange={(e) => {
               setProvince(e.target.value);
               setDistrict("All Districts");
+              setCommuneFilter("All Communes");
             }}
           >
             <option>All Provinces</option>
@@ -231,77 +400,119 @@ export default function PerformanceLocationPage({ mode = "district", onSwitchSub
         </label>
         <label className="field">
           <span>District</span>
-          <SearchableSelect placeholder="Search district…" value={district} onChange={(e) => setDistrict(e.target.value)}>
+          <SearchableSelect
+            placeholder="Search district…"
+            value={district}
+            onChange={(e) => {
+              setDistrict(e.target.value);
+              setCommuneFilter("All Communes");
+            }}
+          >
             <option>All Districts</option>
             {districtOptions.map((d) => (
               <option key={d}>{d}</option>
             ))}
           </SearchableSelect>
         </label>
+        <label className="field">
+          <span>Commune</span>
+          <SearchableSelect placeholder="Search commune…" value={communeFilter} onChange={(e) => setCommuneFilter(e.target.value)}>
+            <option>All Communes</option>
+            {communeOptions.map((c) => (
+              <option key={c}>{c}</option>
+            ))}
+          </SearchableSelect>
+        </label>
         <label className="field plan-search">
           <span>Search</span>
-          <input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder={mode === "commune" ? "Province, district, commune, dealer…" : "Province, district, dealer…"}
-          />
+          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Name, dealer, commune, reason…" />
         </label>
       </div>
 
       <div className="panel table-wrap">
         <div className="panel-head">
-          <h2>
-            {title} ({filtered.length.toLocaleString()})
-          </h2>
+          <h2>Count Visit by Commune ({filtered.length.toLocaleString()} rows)</h2>
         </div>
-        <table className="data-table">
-          <thead>
-            <tr>
-              <th>#</th>
-              <th>Region</th>
-              <th>Dealer</th>
-              <th>Province</th>
-              <th>District</th>
-              {mode === "commune" && <th>Commune</th>}
-              {mode === "commune" && <th>Com.Code</th>}
-              <th style={{ textAlign: "right" }}>Visit Count</th>
-              <th style={{ textAlign: "right" }}>Active SO</th>
-              {mode === "district" && <th style={{ textAlign: "right" }}>Communes</th>}
-              <th style={{ textAlign: "right" }}>Active Days</th>
-            </tr>
-          </thead>
-          <tbody>
-            {loading && !data ? (
+        <div style={{ overflowX: "auto", width: "100%" }}>
+          <table className="data-table">
+            <thead>
               <tr>
-                <td colSpan={mode === "commune" ? 10 : 9} className="empty">
-                  Loading visit counts…
-                </td>
+                <th>#</th>
+                <th style={{ whiteSpace: "nowrap" }}>Date</th>
+                <th style={{ whiteSpace: "nowrap" }}>Name</th>
+                <th>Region</th>
+                <th>Dealer</th>
+                <th>Province</th>
+                <th>District</th>
+                <th style={{ whiteSpace: "nowrap" }}>Commune_Actual</th>
+                <th style={{ whiteSpace: "nowrap" }}>Market Health Actual</th>
+                <th style={{ whiteSpace: "nowrap" }}>Commune_Plan</th>
+                <th style={{ whiteSpace: "nowrap" }}>Market Health Plan</th>
+                <th style={{ textAlign: "right", whiteSpace: "nowrap" }}>Visit Count</th>
+                <th>Reason</th>
               </tr>
-            ) : pageRows.length === 0 ? (
-              <tr>
-                <td colSpan={mode === "commune" ? 10 : 9} className="empty">
-                  No visit records match these filters.
-                </td>
-              </tr>
-            ) : (
-              pageRows.map((r, idx) => (
-                <tr key={`${r.region}-${r.dealer}-${r.province}-${r.district}-${r.commune || ""}-${idx}`}>
-                  <td>{(safePage - 1) * pageSize + idx + 1}</td>
-                  <td>{r.region}</td>
-                  <td>{r.dealer}</td>
-                  <td>{r.province}</td>
-                  <td>{r.district}</td>
-                  {mode === "commune" && <td style={{ fontWeight: 600 }}>{r.commune}</td>}
-                  {mode === "commune" && <td>{r.commune_code || "—"}</td>}
-                  <td style={{ textAlign: "right", fontWeight: 700, color: "#0d7a5f" }}>{Number(r.visits || 0).toLocaleString()}</td>
-                  <td style={{ textAlign: "right" }}>{r.active_so}</td>
-                  {mode === "district" && <td style={{ textAlign: "right" }}>{r.communes}</td>}
-                  <td style={{ textAlign: "right" }}>{r.days}</td>
+            </thead>
+            <tbody>
+              {loading && !data ? (
+                <tr>
+                  <td colSpan={13} className="empty">
+                    Loading commune visit counts…
+                  </td>
                 </tr>
-              ))
-            )}
-          </tbody>
-        </table>
+              ) : pageRows.length === 0 ? (
+                <tr>
+                  <td colSpan={13} className="empty">
+                    No visit records match these filters.
+                  </td>
+                </tr>
+              ) : (
+                pageRows.map((r, idx) => (
+                  <tr key={`${r.date}-${r.employee_id}-${r.commune_actual}-${idx}`}>
+                    <td>{(safePage - 1) * pageSize + idx + 1}</td>
+                    <td style={{ whiteSpace: "nowrap" }}>{r.date}</td>
+                    <td style={{ whiteSpace: "nowrap", fontWeight: 600 }}>{r.name}</td>
+                    <td>{r.region}</td>
+                    <td>{r.dealer}</td>
+                    <td style={{ whiteSpace: "nowrap" }}>{r.province}</td>
+                    <td style={{ whiteSpace: "nowrap" }}>{r.district}</td>
+                    <td style={{ whiteSpace: "nowrap", fontWeight: 600 }}>{r.commune_actual}</td>
+                    <td style={{ whiteSpace: "nowrap" }}>
+                      <span
+                        style={{
+                          ...mhBadgeStyle(r.mh_actual),
+                          display: "inline-block",
+                          padding: "2px 8px",
+                          borderRadius: 999,
+                          fontSize: 11.5,
+                          fontWeight: 700,
+                        }}
+                      >
+                        {r.mh_actual}
+                      </span>
+                    </td>
+                    <td style={{ whiteSpace: "nowrap" }}>{r.commune_plan}</td>
+                    <td style={{ whiteSpace: "nowrap" }}>
+                      <span
+                        style={{
+                          ...mhBadgeStyle(r.mh_plan.split("/")[0]?.trim()),
+                          display: "inline-block",
+                          padding: "2px 8px",
+                          borderRadius: 999,
+                          fontSize: 11.5,
+                          fontWeight: 700,
+                        }}
+                      >
+                        {r.mh_plan}
+                      </span>
+                    </td>
+                    <td style={{ textAlign: "right", fontWeight: 700, color: "#0d7a5f" }}>{Number(r.visits || 0).toLocaleString()}</td>
+                    <td style={{ maxWidth: 260 }}>{r.reason}</td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
         {filtered.length > pageSize && (
           <div className="plan-pagination">
             <span>
