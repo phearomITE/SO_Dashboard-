@@ -754,8 +754,25 @@ function render(){const previouslyOpen=lastOpenOutletPin;const data=filtered();s
    const communes=new Set(journey.map(x=>x.commune_code||x.commune).filter(Boolean)).size;
    const posText=profile.position||profile.role||'unavailable';
    const distLabel=distanceRows.length?`${routeApprox?'≈ ':''}${routeKm.toFixed(2)} km`:'Incomplete';
+   const soPlans=[...new Map(matchedPlanRowsFor(profile).map(p=>{
+     const commune=String(p.planned_commune||'').trim();
+     const district=String(p.planned_district||'').trim();
+     const province=String(p.planned_province||provinceFromCommuneCode(p.planned_commune_code)||'').trim();
+     const code=normComCode(p.planned_commune_code);
+     return [(code||commune.toLowerCase())+'|'+district.toLowerCase(),{commune,district,province,code}];
+   })).values()].filter(p=>p.commune);
+   const soPlanHtml=soPlans.length
+     ? soPlans.map(p=>{
+         const off=Array.isArray(OFFICIAL_COMMUNES)?OFFICIAL_COMMUNES.find(c=>(p.code&&c.c===p.code)||normalizeGeoKey(c.n)===normalizeGeoKey(p.commune)):null;
+         const mh=off?.mh||'';
+         const mhLow=String(mh).toLowerCase();
+         const mhCls=mhLow==='normal'?'is-normal':mhLow==='critical'?'is-critical':mhLow==='emergency'?'is-emergency':'is-none';
+         const loc=[p.commune,p.district,p.province].filter(Boolean).join(', ');
+         return `<span style="display:inline-flex;align-items:center;gap:4px;margin-right:6px;margin-top:2px;"><b>${esc(loc)}</b>${mh?`<span class="sa-mh-pill ${mhCls}">${esc(mh)}</span>`:''}</span>`;
+       }).join('')
+     : '<span style="color:#64748b;">No plan</span>';
    $('employeeProfile').className='sa-route-head-block';
-   $('employeeProfile').innerHTML=`<h2 class="sa-route-emp-name">${esc(profile.real_name||'Sales employee')}</h2><div class="sa-route-emp-sub">Telegram ID ${esc(profile.telegram_id||'—')} · Position: ${esc(profile.position||profile.role||'unavailable')}</div><div class="sa-route-summary-block"><div class="sa-route-summary-title">Employee route · ${journey.length} Check In</div><div>${empCountInRange} employees in range · ${districts} districts · ${communes} communes</div><div id="routeTotalDistance">Route distance · ${esc(distLabel)}</div><div>First ${esc(first?.pin_time||'—')} · Latest ${esc(latest?.pin_time||'—')}</div><div>Status · ${esc(routeState)}</div></div>`;
+   $('employeeProfile').innerHTML=`<h2 class="sa-route-emp-name">${esc(profile.real_name||'Sales employee')}</h2><div class="sa-route-emp-sub">Telegram ID ${esc(profile.telegram_id||'—')} · Position: ${esc(profile.position||profile.role||'unavailable')}</div><div class="sa-route-summary-block"><div class="sa-route-summary-title">Employee route · ${journey.length} Check In</div><div>${empCountInRange} employees in range · ${districts} districts · ${communes} communes</div><div id="routeTotalDistance">Route distance · ${esc(distLabel)}</div><div>First ${esc(first?.pin_time||'—')} · Latest ${esc(latest?.pin_time||'—')}</div><div>Status · ${esc(routeState)}</div><div style="margin-top:3px;">Plan by SO · ${soPlanHtml}</div></div>`;
    refreshEmployeeReasons(profile);
    const station=(raw.dealers||[]).find(d=>d.dealer===profile.dealer&&(!profile.region||d.region===profile.region));
    const dealerCard=`<div class="sa-tl-item sa-tl-dealer"><div class="sa-tl-dot is-dealer" aria-hidden="true">🏢</div><div class="sa-tl-content"><div class="sa-tl-title">Dealer · ${esc(profile.dealer||'—')}</div><div class="sa-tl-meta">${esc(profile.region||'—')} · ${station?`${Number(station.latitude).toFixed(5)}, ${Number(station.longitude).toFixed(5)}`:'Coordinates missing'}</div></div></div>`;
