@@ -3,6 +3,8 @@ import { sessionFetch, restoreSession, logoutSession } from "./dashboardSession.
 import ActualPlan from "./ActualPlan.jsx";
 import { parsePlanWorkbookFile } from "./planExcelParser.js";
 import SearchableSelect from "./SearchableSelect.jsx";
+import PerformanceLocationPage from "./PerformanceLocationPage.jsx";
+import PlanAlertRulesPanel from "./PlanAlertRulesPanel.jsx";
 import ReasonSummaryPage from './ReasonSummaryPage.jsx';
 import DashboardErrorBoundary from './DashboardErrorBoundary.jsx';
 import GPReport from './GPReport.jsx';
@@ -129,6 +131,12 @@ const CCTV_SUBPAGES = [
   ["CCTV Map", "Map", MapPin],
 ];
 
+const PERFORMANCE_SUBPAGES = [
+  ["Performance", "Operations overview", ChartBar],
+  ["Performance District", "Count Visit by District", Stack],
+  ["Performance Commune", "Count Visit by Commune", MapPin],
+];
+
 function cambodiaMapPosition(latitude, longitude) {
   const lat = Number(latitude);
   const lon = Number(longitude);
@@ -216,6 +224,7 @@ function Sidebar({ page, setPage, apiHealth, session, onLogout }) {
   const hasCctv = allowedSet.has("CCTV Overview") || allowedSet.has("CCTV Map");
   const isAdmin = allowedSet.has("Live Map Check In");
   const [cctvOpen, setCctvOpen] = useState(true);
+  const [perfOpen, setPerfOpen] = useState(true);
   const workspaceItems = nav.filter(([name]) => {
     if (name === "Setting") return false;
     if (name === "CCTV") return hasCctv;
@@ -223,6 +232,7 @@ function Sidebar({ page, setPage, apiHealth, session, onLogout }) {
   });
   const managementItems = nav.filter(([name]) => name === "Setting" && allowedSet.has("Setting"));
   const isCctvActive = page === "CCTV Overview" || page === "CCTV Map";
+  const isPerfActive = page === "Performance" || page === "Performance District" || page === "Performance Commune";
   const userInitials = (session?.email || "SO").slice(0, 2).toUpperCase();
   const roleLabel =
     session?.scope === "all"
@@ -278,6 +288,47 @@ function Sidebar({ page, setPage, apiHealth, session, onLogout }) {
                         style={{ paddingTop: 7, paddingBottom: 7, fontSize: 13 }}
                       >
                         <SubIcon size={16} />
+                        <span>{label}</span>
+                        {page === pageId && <i className="sa-nav-dot" aria-hidden="true" />}
+                      </motion.button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          }
+          if (name === "Performance") {
+            return (
+              <div key="Performance" style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                <motion.button
+                  whileHover={{ x: 2 }}
+                  whileTap={{ scale: 0.99 }}
+                  className={isPerfActive ? "active" : ""}
+                  aria-expanded={perfOpen}
+                  onClick={() => {
+                    setPerfOpen((v) => !v);
+                    if (!isPerfActive) setPage("Performance");
+                  }}
+                >
+                  {perfOpen ? <CaretDown size={14} weight="bold" /> : <CaretRight size={14} weight="bold" />}
+                  <Icon size={18} />
+                  <span>Performance</span>
+                </motion.button>
+                {perfOpen && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 2, paddingLeft: 20 }}>
+                    {PERFORMANCE_SUBPAGES.map(([pageId, label, SubIcon]) => (
+                      <motion.button
+                        whileHover={{ x: 2 }}
+                        whileTap={{ scale: 0.99 }}
+                        key={pageId}
+                        className={page === pageId ? "active" : ""}
+                        aria-label={label}
+                        title={`Performance · ${label}`}
+                        aria-current={page === pageId ? "page" : undefined}
+                        onClick={() => setPage(pageId)}
+                        style={{ paddingTop: 7, paddingBottom: 7, fontSize: 12.5 }}
+                      >
+                        <SubIcon size={15} />
                         <span>{label}</span>
                         {page === pageId && <i className="sa-nav-dot" aria-hidden="true" />}
                       </motion.button>
@@ -426,7 +477,7 @@ function LiveMap({ target }) {
     </div>
   );
 }
-function Performance() {
+function Performance({ onSwitchSubPage }) {
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Phnom_Penh", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
   const [region, setRegion] = useState("All Regions");
   const [dealer, setDealer] = useState("All Dealers");
@@ -581,6 +632,11 @@ function Performance() {
 
   return (
     <div className="sa-perf-page">
+      <div className="plan-view-tabs" role="tablist" aria-label="Performance sub pages" style={{ marginBottom: 14 }}>
+        <button type="button" role="tab" aria-selected={true} className="selected" onClick={() => onSwitchSubPage?.("Performance")}>Operations overview</button>
+        <button type="button" role="tab" aria-selected={false} onClick={() => onSwitchSubPage?.("Performance District")}>Count Visit by District</button>
+        <button type="button" role="tab" aria-selected={false} onClick={() => onSwitchSubPage?.("Performance Commune")}>Count Visit by Commune</button>
+      </div>
       <div className="sa-perf-header">
         <div>
           <div className="sa-perf-eyebrow">— {eyebrowDate}</div>
@@ -1180,22 +1236,80 @@ function Master() {
 }
 
 function Plan() {
-  const [view,setView]=useState('workbook');
-  return <div className="plan-page"><div className="plan-view-tabs" role="tablist" aria-label="Plan SO pages"><button role="tab" aria-selected={view==='workbook'} className={view==='workbook'?'selected':''} onClick={()=>setView('workbook')}>Plan workbook</button><button role="tab" aria-selected={view==='actual'} className={view==='actual'?'selected':''} onClick={()=>setView('actual')}>Actual Plan · All employees</button></div>{view==='actual'?<ActualPlan api={adminApi} RegionDealerFilters={RegionDealerFilters} Metric={Metric}/>:<PlanWorkbook/>}</div>
-}
-function PlanWorkbook() {
+  const [view, setView] = useState("workbook");
   const [plan, setPlan] = useState({ latest: {}, items: [], dates: [], columns: [] });
   const [error, setError] = useState("");
+  const refresh = () => adminApi("/api/v1/admin/plans").then(setPlan).catch((e) => setError(e.message));
+  useEffect(() => { refresh(); }, []);
+  return (
+    <div className="plan-page">
+      <div className="plan-view-tabs" role="tablist" aria-label="Plan SO pages">
+        <button role="tab" aria-selected={view === "workbook"} className={view === "workbook" ? "selected" : ""} onClick={() => setView("workbook")}>Plan workbook</button>
+        <button role="tab" aria-selected={view === "actual"} className={view === "actual" ? "selected" : ""} onClick={() => setView("actual")}>Actual Plan · All employees</button>
+        <button role="tab" aria-selected={view === "alerts"} className={view === "alerts" ? "selected" : ""} onClick={() => setView("alerts")}>Alert Settings (By Day &amp; SO)</button>
+      </div>
+      {view === "actual" ? (
+        <ActualPlan api={adminApi} RegionDealerFilters={RegionDealerFilters} Metric={Metric} />
+      ) : view === "alerts" ? (
+        <PlanAlertRulesPanel plan={plan} />
+      ) : (
+        <PlanWorkbook plan={plan} setPlan={setPlan} parentError={error} setParentError={setError} refreshPlan={refresh} />
+      )}
+    </div>
+  );
+}
+function PlanWorkbook({ plan, setPlan, parentError, setParentError, refreshPlan }) {
+  const error = parentError;
+  const setError = setParentError;
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
-  const [planDate,setPlanDate]=useState("All dates");
-  const [planRegion,setPlanRegion]=useState("All Regions");
-  const [planDealer,setPlanDealer]=useState("All Dealers");
-  const [planSearch,setPlanSearch]=useState("");
-  const [page,setPage]=useState(0);
-  const pageSize=100;
-  const refresh = () => adminApi("/api/v1/admin/plans").then(setPlan).catch(e=>setError(e.message));
-  useEffect(() => { refresh(); }, []);
+  const [editMode, setEditMode] = useState(false);
+  const [pendingEdits, setPendingEdits] = useState({});
+  const [planDate, setPlanDate] = useState("All dates");
+  const [planRegion, setPlanRegion] = useState("All Regions");
+  const [planDealer, setPlanDealer] = useState("All Dealers");
+  const [planSearch, setPlanSearch] = useState("");
+  const [page, setPage] = useState(0);
+  const pageSize = 100;
+  const EDIT_MARKS = ["", "RWS", "ALL", "HOR", "R"];
+  const cellEditKey = (row, day) => `${row.source_sheet || ""}::${row.source_row || 0}::${row.values?.["employee id"] || ""}::${row.values?.commune || ""}::${day}`;
+  const toggleScheduleCell = (row, day) => {
+    const k = cellEditKey(row, day);
+    const curVal = pendingEdits[k] !== undefined ? pendingEdits[k].value : String(row.schedule?.[day] ?? "").trim();
+    const curIdx = EDIT_MARKS.indexOf(curVal.toUpperCase());
+    const nextVal = EDIT_MARKS[(curIdx + 1) % EDIT_MARKS.length];
+    setPendingEdits((prev) => ({
+      ...prev,
+      [k]: {
+        source_sheet: row.source_sheet,
+        source_row: row.source_row,
+        employee_id: row.values?.["employee id"] || "",
+        commune: row.values?.commune || "",
+        day,
+        value: nextVal,
+      },
+    }));
+  };
+  const pendingList = Object.values(pendingEdits);
+  async function savePlanEdits() {
+    if (!pendingList.length) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const res = await adminApi("/api/v1/admin/plans/update-cells", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ changes: pendingList }),
+      });
+      setPendingEdits({});
+      setEditMode(false);
+      await refreshPlan();
+      setNotice(`Saved ${res.updated_cells || pendingList.length} schedule edit(s) to database.`);
+    } catch (e) {
+      setError(e.message || "Failed to save edits");
+    } finally {
+      setBusy(false);
+    }
+  }
   async function upload(event) {
     const file = event.target.files?.[0]; event.target.value = "";
     if (!file) return;
@@ -1314,6 +1428,22 @@ function PlanWorkbook() {
         <div className="master-actions">
           <button
             type="button"
+            className={editMode ? "primary" : "secondary"}
+            disabled={busy || itemRows.length === 0}
+            onClick={() => {
+              if (editMode) { setEditMode(false); setPendingEdits({}); }
+              else { setEditMode(true); setNotice("Edit Mode ON — click any schedule date cell to cycle RWS / ALL / HOR / R / Blank, then click Save Edits."); }
+            }}
+          >
+            <PencilSimple /> {editMode ? "Cancel Edit" : "Edit Plan"}
+          </button>
+          {editMode && pendingList.length > 0 && (
+            <button type="button" className="primary" disabled={busy} onClick={savePlanEdits}>
+              <FloppyDisk /> Save Edits ({pendingList.length})
+            </button>
+          )}
+          <button
+            type="button"
             className="secondary master-delete"
             disabled={busy || (itemRows.length === 0 && !plan.latest?.filename && !plan.latest?.batch)}
             onClick={removeOldPlan}
@@ -1392,22 +1522,28 @@ function PlanWorkbook() {
             {pageRows.map((r,i)=><tr key={`${r.source_sheet}-${r.source_row}-${i}`}>
               {columns.map(column=>{
                 if (column.type === "schedule") {
-                  const mark = String(r.schedule?.[column.key] ?? "").trim();
+                  const ek = cellEditKey(r, column.key);
+                  const hasPending = pendingEdits[ek] !== undefined;
+                  const mark = hasPending ? pendingEdits[ek].value : String(r.schedule?.[column.key] ?? "").trim();
                   const active = isScheduledMark(mark);
                   return (
                     <td
                       key={column.key}
+                      onClick={editMode ? () => toggleScheduleCell(r, column.key) : undefined}
+                      title={editMode ? `Click to change ${column.fullDate} (${mark || "Off"})` : undefined}
                       style={{
                         textAlign: "center",
                         padding: "6px 4px",
-                        background: column.isSunday ? "#fff5f5" : active ? "#ecfdf5" : undefined,
-                        fontWeight: active ? 700 : 400,
-                        color: active ? "#047857" : "#94a3b8",
+                        background: hasPending ? "#fef3c7" : column.isSunday ? "#fff5f5" : active ? "#ecfdf5" : undefined,
+                        fontWeight: active || hasPending ? 700 : 400,
+                        color: hasPending ? "#b45309" : active ? "#047857" : "#94a3b8",
                         fontSize: 11,
                         whiteSpace: "nowrap",
+                        cursor: editMode ? "pointer" : "default",
+                        outline: hasPending ? "1.5px solid #f59e0b" : undefined,
                       }}
                     >
-                      {active ? mark : ""}
+                      {active ? mark : editMode ? "·" : ""}
                     </td>
                   );
                 }
@@ -2597,9 +2733,13 @@ export default function App() {
     return () => clearInterval(timer);
   }, [session?.authenticated, session?.status]);
 
+  const isPageAllowed = (p) =>
+    allowedPages.includes(p) ||
+    ((p === "Performance District" || p === "Performance Commune") && allowedPages.includes("Performance"));
+
   // Enforce per-user allowed_pages
   useEffect(() => {
-    if (session?.authenticated && session?.status === "approved" && allowedPages.length > 0 && !allowedPages.includes(page)) {
+    if (session?.authenticated && session?.status === "approved" && allowedPages.length > 0 && !isPageAllowed(page)) {
       setPage(allowedPages[0]);
     }
   }, [session?.authenticated, session?.status, allowedPages, page]);
@@ -2743,7 +2883,7 @@ export default function App() {
     );
   }
 
-  const effectivePage = allowedPages.includes(page) ? page : allowedPages[0];
+  const effectivePage = isPageAllowed(page) ? page : allowedPages[0];
   const content =
     effectivePage === "Live Map Check In" ? (
       <LiveMap target={mapTarget} />
@@ -2752,7 +2892,11 @@ export default function App() {
     ) : effectivePage === "CCTV Map" ? (
       <CctvMapPage />
     ) : effectivePage === "Performance" ? (
-      <Performance />
+      <Performance onSwitchSubPage={setPage} />
+    ) : effectivePage === "Performance District" ? (
+      <PerformanceLocationPage mode="district" onSwitchSubPage={setPage} />
+    ) : effectivePage === "Performance Commune" ? (
+      <PerformanceLocationPage mode="commune" onSwitchSubPage={setPage} />
     ) : effectivePage === "Master Sale" ? (
       <Master />
     ) : effectivePage === "Plan Sale" ? (

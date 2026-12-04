@@ -482,8 +482,15 @@ async function sendPinOperationalAlerts(env, chatId, msg, uid, atTs, person, gro
 
   // 1. Wrong Plan Alert -> Group_SO_Controll -> Wrong_Plan topic
   if (planEval?.status === "Incorrect") {
-    const qSettings = await getQuestionSettings(db);
-    if (qSettings.wrong_plan !== false) {
+    const [qSettings, alertRules] = await Promise.all([
+      getQuestionSettings(db),
+      getState(db, "plan_alert_overrides_v1", {}),
+    ]);
+    const empId = String(person?.employee || "").trim();
+    const isDayMuted = Array.isArray(alertRules?.disabled_days) && alertRules.disabled_days.includes(dayIso);
+    const isEmpMuted = empId && Array.isArray(alertRules?.disabled_employees) && alertRules.disabled_employees.includes(empId);
+    const isEmpDayMuted = empId && Boolean(alertRules?.disabled_emp_days?.[`${empId}:${dayIso}`]);
+    if (qSettings.wrong_plan !== false && !isDayMuted && !isEmpMuted && !isEmpDayMuted) {
       const dedupeKey = `plan_alert:${chatId}:${msg.message_id}`;
       const already = await getState(db, dedupeKey, {});
       if (!already?.sent) {

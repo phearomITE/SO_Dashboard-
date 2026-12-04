@@ -249,6 +249,8 @@ async function handlePerformance(request, env) {
   const activeSaleAll = new Set(),
     allDist = new Set(),
     allComm = new Set();
+  const distVisitMap = new Map();
+  const commVisitMap = new Map();
   const latestChat = new Map();
   let totalCheckins = 0,
     totalOver10 = 0,
@@ -280,13 +282,40 @@ async function handlePerformance(request, env) {
 
     const dayIso = String(ev.at).slice(0, 10);
     const geo = d.geo || {};
+    const prov = String(geo.province || "").trim();
     const dist = String(geo.district || "").trim();
-    const comm = String(geo.commune_code || geo.commune || "").trim();
+    const commName = String(geo.commune || "").trim();
+    const commCode = String(geo.commune_code || "").trim();
+    const comm = String(commCode || commName).trim();
     const km = Number(d.route?.distance_km || 0);
     const rUp = reg || "—";
     const dUp = dlr || "—";
     const rdKey = `${rUp}|${dUp}`;
     const cKey = `${dayIso}|${rUp}|${dUp}`;
+
+    if (dist) {
+      const dk = `${rUp}|${dUp}|${prov}|${dist}`.toLowerCase();
+      let dRec = distVisitMap.get(dk);
+      if (!dRec) {
+        dRec = { region: rUp, dealer: dUp, province: prov || "—", district: dist, visits: 0, actors: new Set(), communes: new Set(), days: new Set() };
+        distVisitMap.set(dk, dRec);
+      }
+      dRec.visits += 1;
+      dRec.actors.add(pkey);
+      if (comm) dRec.communes.add(comm);
+      dRec.days.add(dayIso);
+    }
+    if (commName || commCode) {
+      const ck = `${rUp}|${dUp}|${prov}|${dist}|${commCode || commName}`.toLowerCase();
+      let cRec = commVisitMap.get(ck);
+      if (!cRec) {
+        cRec = { region: rUp, dealer: dUp, province: prov || "—", district: dist || "—", commune: commName || commCode, commune_code: commCode, visits: 0, actors: new Set(), days: new Set() };
+        commVisitMap.set(ck, cRec);
+      }
+      cRec.visits += 1;
+      cRec.actors.add(pkey);
+      cRec.days.add(dayIso);
+    }
 
     totalCheckins++;
     activeSaleAll.add(pkey);
@@ -481,9 +510,38 @@ async function handlePerformance(request, env) {
 
   const totalAlDays = Object.values(personAlDays).reduce((acc, s) => acc + s.size, 0);
 
+  const district_visits = [...distVisitMap.values()]
+    .map((x) => ({
+      region: x.region,
+      dealer: x.dealer,
+      province: x.province,
+      district: x.district,
+      visits: x.visits,
+      active_so: x.actors.size,
+      communes: x.communes.size,
+      days: x.days.size,
+    }))
+    .sort((a, b) => b.visits - a.visits || a.province.localeCompare(b.province) || a.district.localeCompare(b.district));
+
+  const commune_visits = [...commVisitMap.values()]
+    .map((x) => ({
+      region: x.region,
+      dealer: x.dealer,
+      province: x.province,
+      district: x.district,
+      commune: x.commune,
+      commune_code: x.commune_code,
+      visits: x.visits,
+      active_so: x.actors.size,
+      days: x.days.size,
+    }))
+    .sort((a, b) => b.visits - a.visits || a.province.localeCompare(b.province) || a.commune.localeCompare(b.commune));
+
   return jsonResp({
     start,
     end,
+    district_visits,
+    commune_visits,
     totals: {
       checkins: totalCheckins,
       active_sale: activeSaleAll.size,
@@ -1147,6 +1205,152 @@ async function handleDeletePlans(env, actor) {
   });
 }
 
+async function handleUpdatePlanCells(request, env, actor) {
+  const db = env.DB;
+  if (!db) return errResp("D1 database binding is not configured.", 500);
+  const body = await request.json().catch(() => null);
+  const changes = Array.isArray(body?.changes) ? body.changes : [];
+  if (!changes.length) return errResp("No plan cell changes provided.", 422);
+
+  const [latest, targetsState, meta, gridStates] = await Promise.all([
+    getState(db, "plan_latest", {}),
+    getState(db, "cf_plan_targets", {}),
+    getState(db, "cf_plan_grid_meta", {}),
+    getStatesByPrefix(db, "cf_plan_grid:"),
+  ]);
+  const chunks = Number(meta.chunks || 0);
+  if (chunks <= 0) return errResp("No active plan found to edit.", 404);
+
+  const chunkLists = [];
+  for (let i = 0; i < chunks; i++) {
+    chunkLists.push(Array.isArray(gridStates[`cf_plan_grid:${i}`]?.rows) ? gridStates[`cf_plan_grid:${i}`].rows : []);
+  }
+
+  const isMark = (v) => !["", "0", "no", "off", "-", "al"].includes(String(v ?? "").trim().toLowerCase());
+  const touchedChunks = new Set();
+  const touchedDays = new Set();
+  let updatedCount = 0;
+
+  for (const ch of changes) {
+    const day = String(ch.day || "").trim();
+    if (!day) continue;
+    const val = String(ch.value ?? "").trim();
+    const targetRow = Number(ch.source_row || 0);
+    const targetSheet = String(ch.source_sheet || "");
+    const targetEmp = String(ch.employee_id || "").trim();
+    const targetComm = String(ch.commune || "").trim();
+
+    for (let ci = 0; ci < chunkLists.length; ci++) {
+      const list = chunkLists[ci];
+      for (const item of list) {
+        const matchRow = targetRow > 0 && Number(item.source_row) === targetRow && (!targetSheet || item.source_sheet === targetSheet);
+        const matchKey = !matchRow && targetEmp && targetComm && String(item.values?.["employee id"] || "").trim() === targetEmp && String(item.values?.commune || "").trim() === targetComm;
+        if (matchRow || matchKey) {
+          if (!item.schedule || typeof item.schedule !== "object") item.schedule = {};
+          if (isMark(val)) item.schedule[day] = val;
+          else delete item.schedule[day];
+          touchedChunks.add(ci);
+          touchedDays.add(day);
+          updatedCount += 1;
+          break;
+        }
+      }
+    }
+  }
+
+  if (!updatedCount) return errResp("No matching plan rows found.", 404);
+
+  // Rebuild by_day only for touched days + recount total scheduled rows
+  const allItems = chunkLists.flat();
+  let totalScheduled = 0;
+  for (const item of allItems) {
+    for (const m of Object.values(item.schedule || {})) {
+      if (isMark(m)) totalScheduled += 1;
+    }
+  }
+
+  const upsertSql = "INSERT INTO so_states_v1 (key, data) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET data = excluded.data";
+  const stmts = [];
+  for (const ci of touchedChunks) {
+    stmts.push(db.prepare(upsertSql).bind(`cf_plan_grid:${ci}`, JSON.stringify({ rows: chunkLists[ci] })));
+  }
+  const daySet = new Set(Array.isArray(targetsState.days) ? targetsState.days : []);
+  for (const day of touchedDays) {
+    const dayRows = [];
+    for (const item of allItems) {
+      if (isMark(item.schedule?.[day])) {
+        const v = item.values || {};
+        dayRows.push({
+          employee: String(v["employee id"] || "").trim(),
+          region: String(v.region || "").trim().toUpperCase(),
+          dealer: String(v.dealer || "").trim().toUpperCase(),
+          district: String(v.district || "").trim(),
+          commune: String(v.commune || "").trim(),
+          commune_code: String(v["com.code"] || "").trim(),
+        });
+      }
+    }
+    if (dayRows.length) daySet.add(day);
+    stmts.push(db.prepare(upsertSql).bind(`cf_plan_by_day:${day}`, JSON.stringify(dayRows)));
+  }
+
+  const newLatest = { ...latest, rows: totalScheduled, updated_at: formatIctIso() };
+  stmts.push(db.prepare(upsertSql).bind("plan_latest", JSON.stringify(newLatest)));
+  stmts.push(db.prepare(upsertSql).bind("cf_plan_targets", JSON.stringify({ ...targetsState, days: [...daySet].sort() })));
+
+  for (let i = 0; i < stmts.length; i += 40) {
+    await db.batch(stmts.slice(i, i + 40));
+  }
+
+  invalidatePlanCache();
+  await clearSnapshotCache(env).catch(() => {});
+  try {
+    await writeAudit(db, actor, "edit", "plan", String(newLatest.batch || "state"), null, {
+      updated_cells: updatedCount,
+      days: [...touchedDays],
+    });
+  } catch {}
+
+  return jsonResp({ ok: true, updated_cells: updatedCount, rows: totalScheduled, latest: newLatest });
+}
+
+async function handleGetPlanAlertRules(env) {
+  const saved = await getState(env.DB, "plan_alert_overrides_v1", {});
+  return jsonResp({
+    disabled_days: Array.isArray(saved.disabled_days) ? saved.disabled_days : [],
+    disabled_employees: Array.isArray(saved.disabled_employees) ? saved.disabled_employees : [],
+    disabled_emp_days: saved.disabled_emp_days && typeof saved.disabled_emp_days === "object" ? saved.disabled_emp_days : {},
+    updated_at: saved.updated_at || null,
+    updated_by: saved.updated_by || null,
+  });
+}
+
+async function handleSavePlanAlertRules(request, env, actor) {
+  const body = await request.json().catch(() => null);
+  if (!body || typeof body !== "object") return errResp("Invalid alert rules payload.", 422);
+  const payload = {
+    disabled_days: [...new Set((Array.isArray(body.disabled_days) ? body.disabled_days : []).map((d) => String(d).trim()).filter(Boolean))].sort(),
+    disabled_employees: [...new Set((Array.isArray(body.disabled_employees) ? body.disabled_employees : []).map((e) => String(e).trim()).filter(Boolean))].sort(),
+    disabled_emp_days: {},
+    updated_at: formatIctIso(),
+    updated_by: actor,
+  };
+  if (body.disabled_emp_days && typeof body.disabled_emp_days === "object") {
+    for (const [k, v] of Object.entries(body.disabled_emp_days)) {
+      if (v) payload.disabled_emp_days[String(k).trim()] = true;
+    }
+  }
+  await putState(env.DB, "plan_alert_overrides_v1", payload);
+  try {
+    await writeAudit(env.DB, actor, "update", "plan_alert_rules", "global", null, {
+      disabled_days: payload.disabled_days.length,
+      disabled_employees: payload.disabled_employees.length,
+      disabled_emp_days: Object.keys(payload.disabled_emp_days).length,
+    });
+  } catch {}
+  return jsonResp({ ok: true, ...payload });
+}
+
 async function handleActualPlan(request, env) {
   const db = env.DB;
   const url = new URL(request.url);
@@ -1564,6 +1768,9 @@ export async function handleAdminRoutes(request, env, path) {
   if (path === "/api/v1/admin/plans" && method === "DELETE") return handleDeletePlans(env, actor);
   if (path === "/api/v1/admin/plans/clear" && method === "POST") return handleDeletePlans(env, actor);
   if (path === "/api/v1/admin/plans/upload-json" && method === "POST") return handleUploadPlanJson(request, env, actor);
+  if (path === "/api/v1/admin/plans/update-cells" && method === "POST") return handleUpdatePlanCells(request, env, actor);
+  if (path === "/api/v1/admin/plans/alert-rules" && method === "GET") return handleGetPlanAlertRules(env);
+  if (path === "/api/v1/admin/plans/alert-rules" && method === "PUT") return handleSavePlanAlertRules(request, env, actor);
   if (path === "/api/v1/admin/plans/actual" && method === "GET") return handleActualPlan(request, env);
 
   // AL
