@@ -82,24 +82,31 @@ def morning_talk_full_day_leave_entries(text):
     entries=[]
     for raw in cleaned.splitlines():
         line=re.sub(r'[*_`~]','',raw).strip()
-        if re.search(r'(?i)competitor|compititor|focus\s+(?:new\s+)?product|\bposm\b',line):break
-        numbered=re.match(r'^\s*\d+\s*[.)-]?\s*(.+?)\s*$',line)
-        if not numbered:continue
-        value=numbered.group(1).strip()
+        if not line:continue
+        if re.search(r'(?i)competitor|compititor|focus\s+(?:new\s+)?product|\bposm\b|\bbanner\b|\bposter\b',line):break
+        if re.match(r'(?i)^\s*(?:morning\s+talk|date\s*[:៖-]|attain|attend|thanks?\.?$)',line):continue
+        numbered=re.match(r'^\s*(?:\d+\s*[.):-]\s*|\d+\s+(?=(?:employee\s*)?id\b|\d{5,}|[A-Za-z\u1780-\u17ff])|[-–—•·]\s*)(.+?)\s*$',line,re.I)
+        value=(numbered.group(1) if numbered else line).strip()
+        if not value:continue
         # Only an explicit terminal leave marker counts; never classify a bare "No"
         # or a half-day entry as full-day leave.
         if re.search(r'(?i)\bhalf[ -]?(?:morning|afternoon|day)\b|\b(?:morning|afternoon)\s+(?:AL|A/L)\b',value):
             continue
-        match=re.match(r'^(.*?)\s*(?:[:៖=-]\s*)?(?:No\s*\(\s*A\s*/?\s*L\s*\)|\(?\s*A\s*/?\s*L\s*\)?)\s*[.!。]*\s*$',value,re.I)
+        match=re.match(r'^(.*?)\s*(?:[:៖=-]\s*)?(?:No\s*\(\s*A\s*/?\s*L\s*\)|\(?\s*(?:A\s*/?\s*L|Annual\s*Leave|Sick\s*Leave|S\s*/?\s*L|Unpaid\s*Leave|U\s*/?\s*L|Maternity\s*Leave|Special\s*Leave|Compensator(?:y|ies)?(?:\s+[^,.;]+)?|Compensat(?:e|ion)(?:\s+[^,.;]+)?|Comp\s*(?:leave|day|off)|Holl?y\s*day|Holiday|Day\s*off|Public\s*Holiday|សម្រាក)\s*\)?)\s*[.!。]*\s*$',value,re.I)
         if not match:continue
-        identity=re.sub(r'\s*\([^)]*\)\s*$','',match.group(1)).strip(' :៖=-')
+        identity=re.sub(r'\s*[:៖=-]?\s*\([^)]*\)\s*$','',match.group(1)).strip(' :៖=-')
         employee_id='';name=identity
         id_match=re.match(
-            r'(?i)^(?:employee\s*)?id\s*[:：#]?\s*([0-9A-Za-z]+)'
-            r'(?:\s*[-–—]\s*(.*?))?\s*$',identity)
+            r'(?i)^(?:employee\s*)?id\s*[:：#-]?[\s]*([0-9A-Za-z]+)'
+            r'(?:(?:\s*[-–—:/|]\s*|\s+)(.*?))?\s*$',identity)
         if id_match:
             employee_id=id_match.group(1).strip()
             name=(id_match.group(2) or '').strip(' :៖=-')
+        else:
+            bare_id=re.match(r'^(\d{5,12})(?:(?:\s*[-–—:/|]\s*|\s+)(.*?))?\s*$',identity)
+            if bare_id:
+                employee_id=bare_id.group(1).strip()
+                name=(bare_id.group(2) or '').strip(' :៖=-')
         if normalized_employee_id(employee_id) or normalized_person_name(name):
             entries.append({'employee_id':employee_id,'name':name})
     return entries

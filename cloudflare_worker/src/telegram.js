@@ -717,13 +717,41 @@ async function handleMorningTalk(env, msg, uid, text, atTs, group) {
     for (let i = 0; i < b.length - 1; i++) if (sa.has(b.slice(i, i + 2))) hit++;
     return (2 * hit) / (sa.size + lenB);
   };
+  const tokenKey = (s) =>
+    String(s || "")
+      .split(/\s+/)
+      .filter(Boolean)
+      .sort()
+      .join(" ");
+  const byGroupName = new Map();
+  const byGroupToken = new Map();
+  const byToken = new Map();
+  for (const r of rosterRows || []) {
+    if (r.name) {
+      const tk = tokenKey(normalizedPersonName(r.name));
+      if (tk && !byToken.has(tk)) byToken.set(tk, r);
+    }
+  }
+  for (const r of groupRoster) {
+    if (r.name) {
+      const nk = normalizedPersonName(r.name);
+      if (nk && !byGroupName.has(nk)) byGroupName.set(nk, r);
+      const tk = tokenKey(nk);
+      if (tk && !byGroupToken.has(tk)) byGroupToken.set(tk, r);
+    }
+  }
   const dayStart = `${dayIso} 00:00:00`;
   const dayEnd = `${addDaysIso(dayIso, 1)} 00:00:00`;
   for (const entry of entries) {
     const normTarget = entry.name ? normalizedPersonName(entry.name) : "";
+    const targetToken = normTarget ? tokenKey(normTarget) : "";
+    // Case 1: Match by Employee ID; Case 2: Match by Name (same dealer group first, then reversed tokens, then global, then fuzzy)
     let r =
       (entry.employee_id ? byEmp.get(normalizedEmployeeId(entry.employee_id)) : null) ||
-      (normTarget ? byName.get(normTarget) : null);
+      (normTarget ? byGroupName.get(normTarget) : null) ||
+      (targetToken ? byGroupToken.get(targetToken) : null) ||
+      (normTarget ? byName.get(normTarget) : null) ||
+      (targetToken ? byToken.get(targetToken) : null);
     // Fuzzy fallback inside the same dealer group (e.g. "Kao Kakrona" -> "KAO Kakrouna")
     if (!r && normTarget && groupRoster.length) {
       let best = null,
@@ -737,17 +765,18 @@ async function handleMorningTalk(env, msg, uid, text, atTs, group) {
       }
       if (best && bestScore >= 0.78) r = best;
     }
-    if (!r || !r.uid) continue;
+    if (!r) continue;
+    const leaveUid = Number(r.uid || 0);
     await db
       .prepare(
         `INSERT OR IGNORE INTO so_leave_v1 (chat, uid, employee, name, region, dealer, position, start, end, source, source_message_id, recorded_by, recorded_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Morning Talk', ?, ?, ?)`
       )
-      .bind(chatId, r.uid, r.employee || "", r.name || "", r.region || "", r.dealer || "", normalizePosition(r.position), dayStart, dayEnd, msg.message_id, uid, atTs)
+      .bind(chatId, leaveUid, r.employee || "", r.name || "", r.region || "", r.dealer || "", normalizePosition(r.position), dayStart, dayEnd, msg.message_id, uid, atTs)
       .run();
     await sendCentralAlert(
       env,
-      `al_mt:${chatId}:${r.uid}:${dayIso}`,
+      `al_mt:${chatId}:${r.employee || leaveUid}:${dayIso}`,
       `🏖️ User AL Recorded\nDate: ${dayIso}\nName: ${escapeHtml(r.name)}\nEmployee ID: ${escapeHtml(r.employee)}\nDealer: ${escapeHtml(r.region)}-${escapeHtml(r.dealer)}\nSource: Morning Talk`,
       { parseMode: "HTML", category: "user_al", force: true }
     );

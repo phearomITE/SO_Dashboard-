@@ -210,22 +210,35 @@ export function morningTalkFullDayLeaveEntries(text) {
   const entries = [];
   for (const raw of cleaned.split(/\r?\n/)) {
     const line = raw.replace(/[*_`~]/g, "").trim();
-    if (/competitor|compititor|focus\s+(?:new\s+)?product|\bposm\b/i.test(line)) break;
-    const numbered = line.match(/^\s*\d+\s*[.)-]\s*(.+?)\s*$/);
-    if (!numbered) continue;
-    const value = numbered[1].trim();
+    if (!line) continue;
+    if (/competitor|compititor|focus\s+(?:new\s+)?product|\bposm\b|\bbanner\b|\bposter\b/i.test(line)) break;
+    if (/^\s*(?:morning\s+talk|date\s*[:៖\-]|attain|attend|thanks?\.?$)/i.test(line)) continue;
+    const stripped = line.match(/^\s*(?:\d+\s*[.):\-]\s*|\d+\s+(?=(?:employee\s*)?id\b|\d{5,}|[A-Za-z\u1780-\u17ff])|[-–—•·]\s*)(.+?)\s*$/i);
+    const value = (stripped ? stripped[1] : line).trim();
+    if (!value) continue;
     if (/\bhalf[ -]?(?:morning|afternoon|day)\b|\b(?:morning|afternoon)\s+(?:AL|A\/L)\b/i.test(value)) continue;
     const m = value.match(
-      /^(.*?)\s*(?:[:៖=\-]\s*)?(?:No\s*\(\s*A\s*\/?\s*L\s*\)|\(?\s*(?:A\s*\/?\s*L|Annual\s*Leave|Sick\s*Leave|Compensator(?:y|ies)?(?:\s+[^,.;]+)?|Compensat(?:e|ion)(?:\s+[^,.;]+)?|Comp\s*(?:leave|day|off)|Holl?y\s*day|Holiday|Day\s*off|Public\s*Holiday|សម្រាក)\s*\)?)\s*[.!。]*\s*$/i
+      /^(.*?)\s*(?:[:៖=\-]\s*)?(?:No\s*\(\s*A\s*\/?\s*L\s*\)|\(?\s*(?:A\s*\/?\s*L|Annual\s*Leave|Sick\s*Leave|S\s*\/?\s*L|Unpaid\s*Leave|U\s*\/?\s*L|Maternity\s*Leave|Special\s*Leave|Compensator(?:y|ies)?(?:\s+[^,.;]+)?|Compensat(?:e|ion)(?:\s+[^,.;]+)?|Comp\s*(?:leave|day|off)|Holl?y\s*day|Holiday|Day\s*off|Public\s*Holiday|សម្រាក)\s*\)?)\s*[.!。]*\s*$/i
     );
     if (!m) continue;
-    const identity = m[1].replace(/\s*\([^)]*\)\s*$/, "").replace(/^[\s:៖=\-]+|[\s:៖=\-]+$/g, "");
+    // Strip role suffix like "(SA)", ":(SA)", "(SO)", "(SS)", "(ASM)" and outer separators
+    const identity = m[1]
+      .replace(/\s*[:៖=\-]?\s*\([^)]*\)\s*$/, "")
+      .replace(/^[\s:៖=\-]+|[\s:៖=\-]+$/g, "");
     let employee_id = "";
     let name = identity;
-    const idm = identity.match(/^(?:employee\s*)?id\s*[:：#]?\s*([0-9A-Za-z]+)(?:\s*[-–—]\s*(.*?))?\s*$/i);
+    // Case A: Explicit "ID:90027592-Phenyl Vasana" / "ID: 90027592 Phenyl Vasana" / "ID:90027592"
+    const idm = identity.match(/^(?:employee\s*)?id\s*[:：#\-]?\s*([0-9A-Za-z]+)(?:(?:\s*[-–—:/|]\s*|\s+)(.*?))?\s*$/i);
     if (idm) {
       employee_id = idm[1].trim();
       name = (idm[2] || "").replace(/^[\s:៖=\-]+|[\s:៖=\-]+$/g, "");
+    } else {
+      // Case B: Bare leading numeric Employee ID "90027592-Phenyl Vasana" / "90027592 Phenyl Vasana" / "90027592"
+      const bareId = identity.match(/^(\d{5,12})(?:(?:\s*[-–—:/|]\s*|\s+)(.*?))?\s*$/);
+      if (bareId) {
+        employee_id = bareId[1].trim();
+        name = (bareId[2] || "").replace(/^[\s:៖=\-]+|[\s:៖=\-]+$/g, "");
+      }
     }
     if (normalizedEmployeeId(employee_id) || normalizedPersonName(name)) {
       entries.push({ employee_id, name });
