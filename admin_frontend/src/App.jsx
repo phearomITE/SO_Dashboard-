@@ -2723,7 +2723,12 @@ export default function App() {
         if (fresh?.authenticated) {
           setSession(fresh);
           if (fresh.status === "approved" && Array.isArray(fresh.allowed_pages) && fresh.allowed_pages.length) {
-            setPage((cur) => (fresh.allowed_pages.includes(cur) ? cur : fresh.allowed_pages[0]));
+            setPage((cur) => {
+              const allowed =
+                fresh.allowed_pages.includes(cur) ||
+                (cur === "Performance Commune" && fresh.allowed_pages.includes("Performance"));
+              return allowed ? cur : fresh.allowed_pages[0];
+            });
           }
         }
       });
