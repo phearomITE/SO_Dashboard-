@@ -679,7 +679,7 @@ async function handlePerformanceMonthly(request, env) {
   const dlrFilter = String(url.searchParams.get("dealer") || "").trim().toUpperCase();
 
   const [ref, aggRes, leaveRes] = await Promise.all([
-    loadReferenceData(db),
+    loadRefMaps(db, regFilter || null, dlrFilter || null),
     db
       .prepare(
         `SELECT substr(at, 1, 10) AS day, chat, uid, COUNT(*) AS visits,
