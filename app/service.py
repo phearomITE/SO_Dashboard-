@@ -150,6 +150,10 @@ async def check_window(app,gid,start,end):
             if v['pin']
             and start <= v['event'].at <= grace_end
             and start <= v['pin'].at <= grace_end
+        } | {
+            ev.uid
+            for ev in es
+            if ev.kind == 'pin' and start <= ev.at <= grace_end
         }
         state_map=_load_states_by_prefix(s,'roster_override:',f'excluded:{gid}:',f'leave:{gid}:','leave:0:')
         leave_pairs=set()
@@ -248,13 +252,18 @@ async def _check_window_batch(app,pending_gids,start,end):
                 g=groups.get(gid)
                 if not g:
                     continue
-                visits=link_visits(events_by_chat.get(gid,[]))
+                chat_events=events_by_chat.get(gid,[])
+                visits=link_visits(chat_events)
                 submitted={
                     v['event'].uid
                     for v in visits
                     if v['pin']
                     and start <= v['event'].at <= grace_end
                     and start <= v['pin'].at <= grace_end
+                } | {
+                    ev.uid
+                    for ev in chat_events
+                    if ev.kind == 'pin' and start <= ev.at <= grace_end
                 }
                 group_missing=[]
                 for r in members(s,g,_roster=roster_rows,_states=state_map):

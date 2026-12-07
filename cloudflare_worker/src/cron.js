@@ -179,8 +179,17 @@ export async function runMissReportTick(env) {
         const gid = Number(g.id);
         const gCode = String(g.code || "").toUpperCase();
         const testUids = parseJson(g.test_uids, []);
-        const visits = linkVisits(eventsByChat.get(gid) || []);
+        const chatEvs = eventsByChat.get(gid) || [];
+        const visits = linkVisits(chatEvs);
         const submitted = new Set();
+        // Accept ANY GPS pin location sent in the window (even without a report/photo)
+        for (const ev of chatEvs) {
+          if (ev.kind !== "pin") continue;
+          const pinMs = parseIctTimestamp(ev.at)?.getTime() || 0;
+          if (pinMs >= startMs && pinMs <= endMs + BOUNDARY_GRACE_MS) {
+            submitted.add(Number(ev.uid));
+          }
+        }
         for (const v of visits) {
           if (!v.pin) continue;
           const evMs = v.event._ms;
