@@ -157,9 +157,9 @@ export default function PerformanceMonthlyPage({ onSwitchSubPage }) {
 
       {error && <p className="api-error" role="alert">{error}</p>}
 
-      <div className="panel sa-card-unified" style={{ marginBottom: 14, padding: "12px 16px" }}>
+      <div className="panel sa-card-unified" style={{ marginBottom: 14, padding: "12px 16px", overflow: "visible", position: "relative", zIndex: 20 }}>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
-          <div style={{ minWidth: 140 }}>
+          <div style={{ minWidth: 150, position: "relative", zIndex: 30 }}>
             <SearchableSelect
               value={region}
               onChange={(v) => { setRegion(v); setDealer("All Dealers"); }}
@@ -167,7 +167,7 @@ export default function PerformanceMonthlyPage({ onSwitchSubPage }) {
               placeholder="All Regions"
             />
           </div>
-          <div style={{ minWidth: 145 }}>
+          <div style={{ minWidth: 155, position: "relative", zIndex: 29 }}>
             <SearchableSelect
               value={dealer}
               onChange={setDealer}
