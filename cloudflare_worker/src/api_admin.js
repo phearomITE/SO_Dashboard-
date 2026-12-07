@@ -803,6 +803,255 @@ async function handlePerformanceMonthly(request, env) {
   });
 }
 
+// --- 2C. PERFORMANCE COMPARISON ISSUE MONTHLY (Full-Year SQL GROUP BY) ---
+function classifyComparisonReason(raw) {
+  const t = String(raw || "").trim().toLowerCase();
+  if (!t) return "Other";
+  if (/meeting|ប្រជុំ|briefing|morning talk/i.test(t)) return "Meeting";
+  if (/long\s*trip|travel|far|distance|ផ្លូវឆ្ងាយ|ដំណើរឆ្ងាយ|ឆ្ងាយ|drive|driving|on the way/i.test(t)) return "Long trip";
+  if (/doc|document|report|paper|excel|invoice|ឯកសារ|របាយការណ៍/i.test(t)) return "Complete Document";
+  if (/dealer|ដេប៉ូ|dep[oô]|distributor|warehouse|stock\s*out/i.test(t)) return "Attach with Dealer";
+  if (/stock|count|inventory|រាប់ស្តុក|ស្តុក/i.test(t)) return "Count Stock";
+  if (/customer|outlet|shop|discussion|អតិថិជន|ហាង|ចរចា/i.test(t)) return "Customer discussion";
+  if (/team|asm|ss\b|supervisor|manager|ក្រុម|ជាមួយ/i.test(t)) return "Attach with team";
+  if (/rain|ភ្លៀង/i.test(t)) return "Raining";
+  if (/weather|storm|flood|អាកាសធាតុ|ព្យុះ|ទឹកជំនន់/i.test(t)) return "Weather";
+  if (/no\s*service|signal|internet|network|offline|សេវា|អ៊ីនធឺណិត|គ្មានសេវា/i.test(t)) return "No service";
+  if (/personal|sick|family|busy|ផ្ទាល់ខ្លួន|ឈឺ|គ្រួសារ|រវល់|ម៉ូតូ|ខូច/i.test(t)) return "Personal";
+  return "Other";
+}
+
+async function handlePerformanceComparison(request, env) {
+  const db = env.DB;
+  const url = new URL(request.url);
+  const today = formatIctDate();
+  const year = Math.min(2099, Math.max(2020, Number(url.searchParams.get("year") || today.slice(0, 4)) || Number(today.slice(0, 4))));
+  const startTs = `${year}-01-01 00:00:00`;
+  const endTs = `${year + 1}-01-01 00:00:00`;
+
+  const [ref, pinAggRes, missAggRes, reasonRes] = await Promise.all([
+    loadRefMaps(db, null, null),
+    db
+      .prepare(
+        `SELECT substr(at, 1, 7) AS ym, substr(at, 1, 10) AS day, chat, uid,
+                COUNT(*) AS visits, MIN(substr(at, 12, 5)) AS start_hm, MAX(substr(at, 12, 5)) AS finish_hm
+         FROM so_events_v1
+         WHERE kind = 'pin' AND at >= ? AND at < ? AND chat != -1004303041907
+         GROUP BY substr(at, 1, 10), chat, uid`
+      )
+      .bind(startTs, endTs)
+      .all(),
+    db
+      .prepare(
+        `SELECT substr(start, 1, 7) AS ym, chat, uid, COUNT(*) AS cnt
+         FROM so_missing_v1
+         WHERE start >= ? AND start < ? AND alert_mid IS NOT NULL AND chat != -1004303041907
+         GROUP BY substr(start, 1, 7), chat, uid`
+      )
+      .bind(startTs, endTs)
+      .all(),
+    db
+      .prepare(
+        `SELECT substr(start, 1, 7) AS ym, reason
+         FROM so_missing_v1
+         WHERE start >= ? AND start < ? AND alert_mid IS NOT NULL AND reason IS NOT NULL AND trim(reason) != ''`
+      )
+      .bind(startTs, endTs)
+      .all(),
+  ]);
+
+  const { excludedChats, groupById, rosterByUid, rosterList } = ref;
+  const resolveRegDlr = (cid, uid) => {
+    const r = rosterByUid.get(Number(uid));
+    if (r?.region && r?.dealer) return [r.region, r.dealer];
+    const g = groupById.get(Number(cid));
+    const code = String(g?.code || "").toUpperCase();
+    if (code.includes("-")) {
+      const [rg, dl] = code.split("-", 2);
+      return [rg || "—", dl || "—"];
+    }
+    return [r?.region || "—", r?.dealer || "—"];
+  };
+
+  // Merge pin rows by (day, uid) across chats in case an SO checked in across chats
+  const byDayUid = new Map();
+  const activeMonthsSet = new Set();
+  for (const row of pinAggRes.results || []) {
+    const cid = Number(row.chat);
+    const grp = groupById.get(cid);
+    if (excludedChats.has(cid) || (grp && isTestGroup(grp.title, grp.code))) continue;
+    const uid = Number(row.uid || 0);
+    if (!uid) continue;
+    const mIdx = Number(String(row.ym || "").slice(5, 7));
+    if (mIdx < 1 || mIdx > 12) continue;
+    activeMonthsSet.add(mIdx);
+    const [reg, dlr] = resolveRegDlr(cid, uid);
+    if (!reg || reg === "—") continue;
+    const k = `${row.day}|${uid}`;
+    const prev = byDayUid.get(k);
+    const v = Number(row.visits || 0);
+    const s = String(row.start_hm || "");
+    const f = String(row.finish_hm || "");
+    if (!prev) {
+      byDayUid.set(k, { m: mIdx, reg, dlr, v, s, f });
+    } else {
+      prev.v += v;
+      if (s && (!prev.s || s < prev.s)) prev.s = s;
+      if (f && (!prev.f || f > prev.f)) prev.f = f;
+    }
+  }
+
+  const initArr = () => Array(12).fill(0);
+  const metrics = ["late_830", "miss_30m", "finish_before_5pm", "less_20_visit"];
+  const regData = {};
+  const dlrData = {};
+  for (const m of metrics) {
+    regData[m] = {};
+    dlrData[m] = {};
+  }
+  const ensureReg = (m, reg) => {
+    if (!regData[m][reg]) regData[m][reg] = initArr();
+    return regData[m][reg];
+  };
+  const ensureDlr = (m, reg, dlr) => {
+    const k = `${reg}|${dlr}`;
+    if (!dlrData[m][k]) dlrData[m][k] = { region: reg, dealer: dlr, months: initArr() };
+    return dlrData[m][k].months;
+  };
+
+  // Seed all canonical regions & roster dealers so zero-count regions still appear cleanly
+  for (const r of rosterList) {
+    for (const m of metrics) {
+      if (r.region) ensureReg(m, r.region);
+      if (r.region && r.dealer) ensureDlr(m, r.region, r.dealer);
+    }
+  }
+
+  for (const rec of byDayUid.values()) {
+    const idx = rec.m - 1;
+    if (rec.s && rec.s > "08:30") {
+      ensureReg("late_830", rec.reg)[idx] += 1;
+      ensureDlr("late_830", rec.reg, rec.dlr)[idx] += 1;
+    }
+    if (rec.f && rec.f < "17:00") {
+      ensureReg("finish_before_5pm", rec.reg)[idx] += 1;
+      ensureDlr("finish_before_5pm", rec.reg, rec.dlr)[idx] += 1;
+    }
+    if (rec.v > 0 && rec.v < 20) {
+      ensureReg("less_20_visit", rec.reg)[idx] += 1;
+      ensureDlr("less_20_visit", rec.reg, rec.dlr)[idx] += 1;
+    }
+  }
+
+  for (const row of missAggRes.results || []) {
+    const cid = Number(row.chat);
+    const grp = groupById.get(cid);
+    if (excludedChats.has(cid) || (grp && isTestGroup(grp.title, grp.code))) continue;
+    const mIdx = Number(String(row.ym || "").slice(5, 7));
+    if (mIdx < 1 || mIdx > 12) continue;
+    activeMonthsSet.add(mIdx);
+    const [reg, dlr] = resolveRegDlr(cid, row.uid);
+    if (!reg || reg === "—") continue;
+    const c = Number(row.cnt || 0);
+    ensureReg("miss_30m", reg)[mIdx - 1] += c;
+    ensureDlr("miss_30m", reg, dlr)[mIdx - 1] += c;
+  }
+
+  const reasonCounts = {};
+  for (const row of reasonRes.results || []) {
+    const mIdx = Number(String(row.ym || "").slice(5, 7));
+    if (mIdx < 1 || mIdx > 12) continue;
+    const cat = classifyComparisonReason(row.reason);
+    if (!reasonCounts[cat]) reasonCounts[cat] = initArr();
+    reasonCounts[cat][mIdx - 1] += 1;
+  }
+
+  const activeMonths = [...activeMonthsSet].sort((a, b) => a - b);
+  const latestMonth = activeMonths.length ? activeMonths[activeMonths.length - 1] : Number(today.slice(5, 7));
+  const prevMonth = activeMonths.length >= 2 ? activeMonths[activeMonths.length - 2] : latestMonth > 1 ? latestMonth - 1 : null;
+
+  const calcMom = (arr) => {
+    if (!prevMonth || !latestMonth) return null;
+    const cur = arr[latestMonth - 1] || 0;
+    const prv = arr[prevMonth - 1] || 0;
+    if (prv === 0) return cur > 0 ? 100 : 0;
+    return Math.round(((cur - prv) / prv) * 100);
+  };
+
+  const buildRegionTable = (m) => {
+    const totals = initArr();
+    const rows = Object.entries(regData[m])
+      .map(([region, months]) => {
+        months.forEach((v, i) => { totals[i] += v; });
+        return {
+          region,
+          months,
+          total: months.reduce((a, b) => a + b, 0),
+          mom_pct: calcMom(months),
+        };
+      })
+      .sort((a, b) => (b.mom_pct ?? -9999) - (a.mom_pct ?? -9999) || b.total - a.total || a.region.localeCompare(b.region));
+    return { rows, totals, grand_total: totals.reduce((a, b) => a + b, 0), total_mom_pct: calcMom(totals) };
+  };
+
+  const buildDealerByRegion = (m) => {
+    const grouped = {};
+    for (const item of Object.values(dlrData[m])) {
+      const total = item.months.reduce((a, b) => a + b, 0);
+      if (!grouped[item.region]) grouped[item.region] = [];
+      grouped[item.region].push({ dealer: item.dealer, months: item.months, total });
+    }
+    const out = {};
+    for (const reg of Object.keys(grouped).sort()) {
+      const list = grouped[reg].sort((a, b) => b.total - a.total || a.dealer.localeCompare(b.dealer));
+      const totals = initArr();
+      list.forEach((x) => x.months.forEach((v, i) => { totals[i] += v; }));
+      out[reg] = { rows: list, totals, grand_total: totals.reduce((a, b) => a + b, 0) };
+    }
+    return out;
+  };
+
+  const regionSummary = {};
+  const allRegs = [...new Set(rosterList.map((r) => r.region).filter(Boolean))].sort();
+  for (const reg of allRegs) {
+    regionSummary[reg] = [
+      { key: "less_20_visit", label: "Less than 20 visit", months: regData.less_20_visit[reg] || initArr() },
+      { key: "late_830", label: "Late report after 8:30 am", months: regData.late_830[reg] || initArr() },
+      { key: "finish_before_5pm", label: "Finish Before 5:00 PM", months: regData.finish_before_5pm[reg] || initArr() },
+      { key: "miss_30m", label: "Miss Report in 30 min", months: regData.miss_30m[reg] || initArr() },
+    ].map((x) => ({ ...x, total: x.months.reduce((a, b) => a + b, 0) }));
+  }
+
+  const reasonTotals = initArr();
+  const reasons = Object.entries(reasonCounts)
+    .map(([issue, months]) => {
+      months.forEach((v, i) => { reasonTotals[i] += v; });
+      return { issue, months, total: months.reduce((a, b) => a + b, 0) };
+    })
+    .sort((a, b) => b.total - a.total);
+
+  return jsonResp({
+    year,
+    active_months: activeMonths,
+    latest_month: latestMonth,
+    prev_month: prevMonth,
+    by_region: {
+      late_830: buildRegionTable("late_830"),
+      miss_30m: buildRegionTable("miss_30m"),
+      finish_before_5pm: buildRegionTable("finish_before_5pm"),
+      less_20_visit: buildRegionTable("less_20_visit"),
+    },
+    by_dealer: {
+      late_830: buildDealerByRegion("late_830"),
+      miss_30m: buildDealerByRegion("miss_30m"),
+      finish_before_5pm: buildDealerByRegion("finish_before_5pm"),
+      less_20_visit: buildDealerByRegion("less_20_visit"),
+    },
+    region_summary: regionSummary,
+    reasons: { rows: reasons, totals: reasonTotals, grand_total: reasonTotals.reduce((a, b) => a + b, 0) },
+  });
+}
+
 // --- 3. ANNUAL LEAVE (AL) ---
 async function handleGetAl(request, env) {
   const db = env.DB;
@@ -1990,6 +2239,11 @@ export async function handleAdminRoutes(request, env, path) {
   // Performance Monthly Matrix (SQL GROUP BY — fast full-month grid)
   if (path === "/api/v1/admin/performance/monthly" && method === "GET") {
     return handlePerformanceMonthly(request, env);
+  }
+
+  // Performance Comparison Issue Monthly (Full-Year SQL GROUP BY)
+  if (path === "/api/v1/admin/performance/comparison" && method === "GET") {
+    return handlePerformanceComparison(request, env);
   }
 
   // Performance (180s KV cache)

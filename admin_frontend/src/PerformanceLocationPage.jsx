@@ -310,6 +310,9 @@ export default function PerformanceLocationPage({ onSwitchSubPage }) {
         <button type="button" role="tab" aria-selected={false} onClick={() => onSwitchSubPage?.("Performance Monthly")}>
           Monthly Visit Matrix
         </button>
+        <button type="button" role="tab" aria-selected={false} onClick={() => onSwitchSubPage?.("Performance Comparison")}>
+          Comparison Issue Monthly
+        </button>
       </div>
 
       <div className="sa-perf-head">

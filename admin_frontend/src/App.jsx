@@ -5,6 +5,7 @@ import { parsePlanWorkbookFile } from "./planExcelParser.js";
 import SearchableSelect from "./SearchableSelect.jsx";
 import PerformanceLocationPage from "./PerformanceLocationPage.jsx";
 import PerformanceMonthlyPage from "./PerformanceMonthlyPage.jsx";
+import PerformanceComparisonPage from "./PerformanceComparisonPage.jsx";
 import PlanAlertRulesPanel from "./PlanAlertRulesPanel.jsx";
 import ReasonSummaryPage from './ReasonSummaryPage.jsx';
 import DashboardErrorBoundary from './DashboardErrorBoundary.jsx';
@@ -136,6 +137,7 @@ const PERFORMANCE_SUBPAGES = [
   ["Performance", "Operations overview", ChartBar],
   ["Performance Commune", "Count Visit by Commune", MapPin],
   ["Performance Monthly", "Monthly Visit Matrix", CalendarBlank],
+  ["Performance Comparison", "Comparison Issue Monthly", TrendUp],
 ];
 
 function cambodiaMapPosition(latitude, longitude) {
@@ -233,7 +235,7 @@ function Sidebar({ page, setPage, apiHealth, session, onLogout }) {
   });
   const managementItems = nav.filter(([name]) => name === "Setting" && allowedSet.has("Setting"));
   const isCctvActive = page === "CCTV Overview" || page === "CCTV Map";
-  const isPerfActive = page === "Performance" || page === "Performance Commune" || page === "Performance Monthly";
+  const isPerfActive = page === "Performance" || page === "Performance Commune" || page === "Performance Monthly" || page === "Performance Comparison";
   const userInitials = (session?.email || "SO").slice(0, 2).toUpperCase();
   const roleLabel =
     session?.scope === "all"
@@ -662,6 +664,7 @@ function Performance({ onSwitchSubPage }) {
         <button type="button" role="tab" aria-selected={true} className="selected" onClick={() => onSwitchSubPage?.("Performance")}>Operations overview</button>
         <button type="button" role="tab" aria-selected={false} onClick={() => onSwitchSubPage?.("Performance Commune")}>Count Visit by Commune</button>
         <button type="button" role="tab" aria-selected={false} onClick={() => onSwitchSubPage?.("Performance Monthly")}>Monthly Visit Matrix</button>
+        <button type="button" role="tab" aria-selected={false} onClick={() => onSwitchSubPage?.("Performance Comparison")}>Comparison Issue Monthly</button>
       </div>
       <div className="sa-perf-header">
         <div>
@@ -2793,7 +2796,7 @@ export default function App() {
             setPage((cur) => {
               const allowed =
                 fresh.allowed_pages.includes(cur) ||
-                ((cur === "Performance Commune" || cur === "Performance Monthly") && fresh.allowed_pages.includes("Performance"));
+                ((cur === "Performance Commune" || cur === "Performance Monthly" || cur === "Performance Comparison") && fresh.allowed_pages.includes("Performance"));
               return allowed ? cur : fresh.allowed_pages[0];
             });
           }
@@ -2805,7 +2808,7 @@ export default function App() {
 
   const isPageAllowed = (p) =>
     allowedPages.includes(p) ||
-    ((p === "Performance Commune" || p === "Performance Monthly") && allowedPages.includes("Performance"));
+    ((p === "Performance Commune" || p === "Performance Monthly" || p === "Performance Comparison") && allowedPages.includes("Performance"));
 
   // Enforce per-user allowed_pages
   useEffect(() => {
@@ -2967,6 +2970,8 @@ export default function App() {
       <PerformanceLocationPage onSwitchSubPage={setPage} />
     ) : effectivePage === "Performance Monthly" ? (
       <PerformanceMonthlyPage onSwitchSubPage={setPage} />
+    ) : effectivePage === "Performance Comparison" ? (
+      <PerformanceComparisonPage onSwitchSubPage={setPage} />
     ) : effectivePage === "Master Sale" ? (
       <Master />
     ) : effectivePage === "Plan Sale" ? (
