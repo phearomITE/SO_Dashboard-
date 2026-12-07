@@ -11,3 +11,4 @@ data/*.lock
 cloudflare_worker/public/
 cloudflare_worker/node_modules/
 cloudflare_worker/.wrangler/
+deploy/linux/
