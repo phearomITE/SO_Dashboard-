@@ -658,6 +658,7 @@ async function handlePerformance(request, env) {
 
 // --- 2B. PERFORMANCE MONTHLY MATRIX (SQL GROUP BY — handles full 31-day month fast) ---
 async function handlePerformanceMonthly(request, env) {
+  const pad2 = (n) => String(n).padStart(2, "0");
   const db = env.DB;
   const url = new URL(request.url);
   const today = formatIctDate();
