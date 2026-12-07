@@ -610,21 +610,46 @@ function Performance({ onSwitchSubPage }) {
   const missBreakdown = useMemo(() => buildBreakdown("miss_reports"), [summary, dealerRows, region]);
   const alBreakdown = useMemo(() => buildBreakdown("al_count"), [summary, dealerRows, region]);
 
-  const pageSize = 20;
-  const totalPages = Math.max(1, Math.ceil(individualRows.length / pageSize));
-  const pagedIndividuals = individualRows.slice((pageIdx - 1) * pageSize, pageIdx * pageSize);
+  const filteredDealers = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return dealerRows.filter((x) => {
+      if (!q) return true;
+      return `${x.region} ${x.dealer}`.toLowerCase().includes(q);
+    });
+  }, [dealerRows, search]);
 
-  const initialsOf = (name) =>
-    String(name || "?").trim().split(/\s+/).map((x) => x[0] || "").join("").slice(0, 2).toUpperCase() || "?";
+  const regionTotals = useMemo(() => summary.reduce((acc, r) => ({
+    roster: acc.roster + Number(r.roster_count || 0),
+    active: acc.active + Number(r.active_sale || 0),
+    visits: acc.visits + Number(r.checkins || 0),
+    late830: acc.late830 + Number(r.late_after_830 || 0),
+    before5: acc.before5 + Number(r.finish_before_5pm || 0),
+    less20: acc.less20 + Number(r.less_than_20_visits || 0),
+  }), { roster: 0, active: 0, visits: 0, late830: 0, before5: 0, less20: 0 }), [summary]);
 
-  function exportRows(targetTab = tab) {
-    const items = targetTab === "By Region" ? summary : targetTab === "By Dealer" ? dealerRows : individualRows;
+  const dealerTotals = useMemo(() => filteredDealers.reduce((acc, r) => ({
+    roster: acc.roster + Number(r.roster_count || 0),
+    active: acc.active + Number(r.active_sale || 0),
+    visits: acc.visits + Number(r.checkins || 0),
+    late830: acc.late830 + Number(r.late_after_830 || 0),
+    before5: acc.before5 + Number(r.finish_before_5pm || 0),
+    less20: acc.less20 + Number(r.less_than_20_visits || 0),
+  }), { roster: 0, active: 0, visits: 0, late830: 0, before5: 0, less20: 0 }), [filteredDealers]);
+
+  function exportRows(targetTab = "By Dealer") {
+    const isReg = targetTab === "By Region";
+    const items = isReg ? summary : filteredDealers;
     if (!items.length) return;
-    const keys = Object.keys(items[0]);
-    const csv = [keys.join(","), ...items.map((x) => keys.map((k) => `"${String(x[k] ?? "").replaceAll('"', '""')}"`).join(","))].join("\n");
+    const headers = isReg
+      ? ["Region", "Roster", "Active SO", "Total Visits", "Late Report (> 8:30 AM)", "Finish Before 5:00 PM", "Less Than 20 Visits"]
+      : ["Region", "Dealer", "Roster", "Active SO", "Total Visits", "Late Report (> 8:30 AM)", "Finish Before 5:00 PM", "Less Than 20 Visits"];
+    const toRow = (x) => isReg
+      ? [x.region, x.roster_count, x.active_sale, x.checkins, x.late_after_830 || 0, x.finish_before_5pm || 0, x.less_than_20_visits || 0]
+      : [x.region, x.dealer, x.roster_count, x.active_sale, x.checkins, x.late_after_830 || 0, x.finish_before_5pm || 0, x.less_than_20_visits || 0];
+    const csv = [headers.join(","), ...items.map((x) => toRow(x).map((v) => `"${String(v ?? "").replaceAll('"', '""')}"`).join(","))].join("\n");
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" }));
-    a.download = `SO_Operations_${targetTab.replaceAll(" ", "_")}_${start}_${end}.csv`;
+    a.download = `SO_Compliance_${targetTab.replaceAll(" ", "_")}_${start}_${end}.csv`;
     a.click();
     URL.revokeObjectURL(a.href);
   }
@@ -650,7 +675,7 @@ function Performance({ onSwitchSubPage }) {
             <span>To Date</span>
             <input type="date" value={end} min={start} max={today} onChange={(e) => setEnd(e.target.value)} />
           </label>
-          <button type="button" className="sa-btn-emerald" onClick={() => exportRows("SO Summary")} disabled={loading || !report}>
+          <button type="button" className="sa-btn-emerald" onClick={() => exportRows("By Dealer")} disabled={loading || !report}>
             <DownloadSimple size={16} weight="bold" />
             <span>Export report</span>
           </button>
@@ -788,128 +813,167 @@ function Performance({ onSwitchSubPage }) {
       <div className="panel sa-card-unified" style={{ marginTop: 16 }}>
         <div className="panel-head sa-recent-head">
           <div>
-            <h2>Recent activity · SO Visit &amp; Miss Summary</h2>
-            <p>{individualRows.length.toLocaleString()} SO in view · {summary.length} regions · {dealerRows.length} dealers</p>
+            <h2>Compliance Analytics · All Regions</h2>
+            <p>
+              {summary.length} regions · Late after 8:30 AM: <b>{regionTotals.late830.toLocaleString()}</b> · Finish before 5:00 PM: <b>{regionTotals.before5.toLocaleString()}</b> · Less than 20 visits: <b>{regionTotals.less20.toLocaleString()}</b>
+            </p>
           </div>
           <div className="sa-recent-tools">
-            <div className="tabs">
-              {["SO Summary", "By Region", "By Dealer"].map((t) => (
-                <button key={t} type="button" className={tab === t ? "active" : ""} onClick={() => setTab(t)}>{t}</button>
-              ))}
+            <button type="button" className="secondary" onClick={() => exportRows("By Region")} disabled={loading || !summary.length}>Export CSV</button>
+          </div>
+        </div>
+
+        {summary.length > 0 && (
+          <div style={{ width: "100%", height: 240, padding: "8px 16px 4px" }}>
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={summary} margin={{ top: 8, right: 16, left: 0, bottom: 4 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#e5ebe7" />
+                <XAxis dataKey="region" tick={{ fontSize: 12, fill: "#334155", fontWeight: 600 }} />
+                <YAxis tick={{ fontSize: 11, fill: "#64748b" }} allowDecimals={false} />
+                <Tooltip />
+                <Legend wrapperStyle={{ fontSize: 12 }} />
+                <Bar dataKey="late_after_830" name="Late Report (> 8:30 AM)" fill="#f59e0b" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="finish_before_5pm" name="Finish Before 5:00 PM" fill="#ef4444" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="less_than_20_visits" name="Less Than 20 Visits" fill="#8b5cf6" radius={[4, 4, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        )}
+
+        <div className="table-wrap">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Region</th>
+                <th>Roster</th>
+                <th>Active SO</th>
+                <th>Total Visits</th>
+                <th>Late Report (&gt; 8:30 AM)</th>
+                <th>Finish Before 5:00 PM</th>
+                <th>Less Than 20 Visits</th>
+              </tr>
+            </thead>
+            <tbody>
+              {loading ? (
+                <tr><td className="empty" colSpan={7}>Loading region analytics…</td></tr>
+              ) : summary.length ? (
+                <>
+                  {summary.map((r) => (
+                    <tr key={r.region}>
+                      <td><span className="region-tag">{r.region}</span></td>
+                      <td>{r.roster_count}</td>
+                      <td>{r.active_sale}</td>
+                      <td><b>{Number(r.checkins || 0).toLocaleString()}</b></td>
+                      <td>
+                        <span style={{ display: "inline-block", minWidth: 34, textAlign: "center", padding: "2px 8px", borderRadius: 999, fontWeight: 700, fontSize: 12, background: (r.late_after_830 || 0) > 0 ? "#fef3c7" : "#f1f5f9", color: (r.late_after_830 || 0) > 0 ? "#92400e" : "#64748b" }}>
+                          {Number(r.late_after_830 || 0).toLocaleString()}
+                        </span>
+                      </td>
+                      <td>
+                        <span style={{ display: "inline-block", minWidth: 34, textAlign: "center", padding: "2px 8px", borderRadius: 999, fontWeight: 700, fontSize: 12, background: (r.finish_before_5pm || 0) > 0 ? "#fee2e2" : "#f1f5f9", color: (r.finish_before_5pm || 0) > 0 ? "#991b1b" : "#64748b" }}>
+                          {Number(r.finish_before_5pm || 0).toLocaleString()}
+                        </span>
+                      </td>
+                      <td>
+                        <span style={{ display: "inline-block", minWidth: 34, textAlign: "center", padding: "2px 8px", borderRadius: 999, fontWeight: 700, fontSize: 12, background: (r.less_than_20_visits || 0) > 0 ? "#ede9fe" : "#f1f5f9", color: (r.less_than_20_visits || 0) > 0 ? "#5b21b6" : "#64748b" }}>
+                          {Number(r.less_than_20_visits || 0).toLocaleString()}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                  <tr style={{ background: "#f8fafc", fontWeight: 700 }}>
+                    <td>Grand Total</td>
+                    <td>{regionTotals.roster.toLocaleString()}</td>
+                    <td>{regionTotals.active.toLocaleString()}</td>
+                    <td>{regionTotals.visits.toLocaleString()}</td>
+                    <td>{regionTotals.late830.toLocaleString()}</td>
+                    <td>{regionTotals.before5.toLocaleString()}</td>
+                    <td>{regionTotals.less20.toLocaleString()}</td>
+                  </tr>
+                </>
+              ) : (
+                <tr><td className="empty" colSpan={7}>No region records for this period.</td></tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div className="panel sa-card-unified" style={{ marginTop: 16 }}>
+        <div className="panel-head sa-recent-head">
+          <div>
+            <h2>Compliance Analytics · All Dealers</h2>
+            <p>
+              {filteredDealers.length} dealers · Late after 8:30 AM: <b>{dealerTotals.late830.toLocaleString()}</b> · Finish before 5:00 PM: <b>{dealerTotals.before5.toLocaleString()}</b> · Less than 20 visits: <b>{dealerTotals.less20.toLocaleString()}</b>
+            </p>
+          </div>
+          <div className="sa-recent-tools">
+            <div className="sa-inline-search">
+              <MagnifyingGlass size={15} />
+              <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search region or dealer…" />
             </div>
-            {tab === "SO Summary" && (
-              <div className="sa-inline-search">
-                <MagnifyingGlass size={15} />
-                <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search SO, ID, group…" />
-              </div>
-            )}
-            <button type="button" className="secondary" onClick={() => exportRows(tab)} disabled={loading || !report}>Export CSV</button>
+            <button type="button" className="secondary" onClick={() => exportRows("By Dealer")} disabled={loading || !filteredDealers.length}>Export CSV</button>
           </div>
         </div>
 
         <div className="table-wrap">
-          {tab === "By Region" ? (
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Region</th><th>Roster</th><th>Active SO</th><th>Check-ins</th><th>Miss Reports</th>
-                  <th>Districts</th><th>Communes</th><th>Over 10 km</th><th>AL</th><th>Completion</th>
-                </tr>
-              </thead>
-              <tbody>
-                {summary.map((r) => (
-                  <tr key={r.region}>
-                    <td><span className="region-tag">{r.region}</span></td>
-                    <td>{r.roster_count}</td>
-                    <td>{r.active_sale}</td>
-                    <td><b>{Number(r.checkins).toLocaleString()}</b></td>
-                    <td>{Number(r.miss_reports || 0).toLocaleString()}</td>
-                    <td>{r.districts}</td><td>{r.communes}</td><td>{r.over_10km}</td><td>{r.al_count}</td>
-                    <td><span className="status">{r.roster_count ? `${Math.round((100 * r.active_sale) / r.roster_count)}%` : "—"}</span></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          ) : tab === "By Dealer" ? (
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Region</th><th>Dealer</th><th>Roster</th><th>Active SO</th><th>Check-ins</th>
-                  <th>Miss Reports</th><th>Districts</th><th>Communes</th><th>Over 10 km</th><th>AL</th>
-                </tr>
-              </thead>
-              <tbody>
-                {dealerRows.map((r) => (
-                  <tr key={`${r.region}-${r.dealer}`}>
-                    <td>{r.region}</td>
-                    <td><span className="dealer-tag">{r.dealer}</span></td>
-                    <td>{r.roster_count}</td><td>{r.active_sale}</td>
-                    <td><b>{Number(r.checkins).toLocaleString()}</b></td>
-                    <td>{Number(r.miss_reports || 0).toLocaleString()}</td>
-                    <td>{r.districts}</td><td>{r.communes}</td><td>{r.over_10km}</td><td>{r.al_count}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          ) : (
-            <>
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>SO NAME</th><th>EMPLOYEE ID</th><th>TELEGRAM ID</th><th>GROUP</th><th>CONTROLLER</th>
-                    <th>CHECK IN</th><th>MISS REPORT</th><th>AL</th><th>OVER 10 KM</th><th>STATUS</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {loading ? (
-                    <tr><td className="empty" colSpan={10}>Loading SO summary…</td></tr>
-                  ) : pagedIndividuals.length ? pagedIndividuals.map((x) => (
-                    <tr key={`${x.employee_id || x.telegram_id}-${x.region}-${x.dealer}`}>
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Region</th>
+                <th>Dealer</th>
+                <th>Roster</th>
+                <th>Active SO</th>
+                <th>Total Visits</th>
+                <th>Late Report (&gt; 8:30 AM)</th>
+                <th>Finish Before 5:00 PM</th>
+                <th>Less Than 20 Visits</th>
+              </tr>
+            </thead>
+            <tbody>
+              {loading ? (
+                <tr><td className="empty" colSpan={8}>Loading dealer analytics…</td></tr>
+              ) : filteredDealers.length ? (
+                <>
+                  {filteredDealers.map((r) => (
+                    <tr key={`${r.region}-${r.dealer}`}>
+                      <td><span className="region-tag">{r.region}</span></td>
+                      <td><span className="dealer-tag">{r.dealer}</span></td>
+                      <td>{r.roster_count}</td>
+                      <td>{r.active_sale}</td>
+                      <td><b>{Number(r.checkins || 0).toLocaleString()}</b></td>
                       <td>
-                        <div className="sa-name-cell">
-                          <div className="sa-avatar">
-                            <span>{initialsOf(x.real_name)}</span>
-                            {x.telegram_id && (
-                              <img src={`/api/v1/dashboard/telegram-avatar/${encodeURIComponent(x.telegram_id)}`} alt="" loading="lazy"
-                                onError={(e) => { e.currentTarget.style.display = "none"; }} />
-                            )}
-                          </div>
-                          <div className="sa-name-copy">
-                            <b>{x.real_name}</b>
-                            <small>{x.position || "SO"} · {x.dealer || "—"}</small>
-                          </div>
-                        </div>
+                        <span style={{ display: "inline-block", minWidth: 34, textAlign: "center", padding: "2px 8px", borderRadius: 999, fontWeight: 700, fontSize: 12, background: (r.late_after_830 || 0) > 0 ? "#fef3c7" : "#f1f5f9", color: (r.late_after_830 || 0) > 0 ? "#92400e" : "#64748b" }}>
+                          {Number(r.late_after_830 || 0).toLocaleString()}
+                        </span>
                       </td>
-                      <td className="sa-mono">{x.employee_id || "—"}</td>
-                      <td className="sa-mono">{x.telegram_id || "—"}</td>
-                      <td>{x.telegram_group || `${x.region}-${x.dealer}`}</td>
-                      <td>{x.controller || "—"}</td>
-                      <td><b>{Number(x.checkins || 0).toLocaleString()}</b></td>
-                      <td>{Number(x.miss_count || 0).toLocaleString()}</td>
-                      <td>{Number(x.al_days || 0)}</td>
-                      <td>{Number(x.over_10km || 0)}</td>
                       <td>
-                        <span className={`sa-al-status-pill ${x.attendance === "Present" ? "is-scheduled" : x.attendance === "AL" ? "is-on-leave" : "is-no-leave"}`}>
-                          <i>•</i> {x.attendance}
+                        <span style={{ display: "inline-block", minWidth: 34, textAlign: "center", padding: "2px 8px", borderRadius: 999, fontWeight: 700, fontSize: 12, background: (r.finish_before_5pm || 0) > 0 ? "#fee2e2" : "#f1f5f9", color: (r.finish_before_5pm || 0) > 0 ? "#991b1b" : "#64748b" }}>
+                          {Number(r.finish_before_5pm || 0).toLocaleString()}
+                        </span>
+                      </td>
+                      <td>
+                        <span style={{ display: "inline-block", minWidth: 34, textAlign: "center", padding: "2px 8px", borderRadius: 999, fontWeight: 700, fontSize: 12, background: (r.less_than_20_visits || 0) > 0 ? "#ede9fe" : "#f1f5f9", color: (r.less_than_20_visits || 0) > 0 ? "#5b21b6" : "#64748b" }}>
+                          {Number(r.less_than_20_visits || 0).toLocaleString()}
                         </span>
                       </td>
                     </tr>
-                  )) : (
-                    <tr><td className="empty" colSpan={10}>No matching SO records for this period.</td></tr>
-                  )}
-                </tbody>
-              </table>
-              {individualRows.length > pageSize && (
-                <div className="plan-pagination" style={{ padding: "12px 16px", borderTop: "1px solid #edf1ed" }}>
-                  <span>Showing {(pageIdx - 1) * pageSize + 1}–{Math.min(pageIdx * pageSize, individualRows.length)} of {individualRows.length}</span>
-                  <div style={{ display: "flex", gap: 8 }}>
-                    <button type="button" className="secondary" disabled={pageIdx <= 1} onClick={() => setPageIdx((p) => Math.max(1, p - 1))}>Previous</button>
-                    <button type="button" className="secondary" disabled={pageIdx >= totalPages} onClick={() => setPageIdx((p) => Math.min(totalPages, p + 1))}>Next</button>
-                  </div>
-                </div>
+                  ))}
+                  <tr style={{ background: "#f8fafc", fontWeight: 700 }}>
+                    <td colSpan={2}>Grand Total</td>
+                    <td>{dealerTotals.roster.toLocaleString()}</td>
+                    <td>{dealerTotals.active.toLocaleString()}</td>
+                    <td>{dealerTotals.visits.toLocaleString()}</td>
+                    <td>{dealerTotals.late830.toLocaleString()}</td>
+                    <td>{dealerTotals.before5.toLocaleString()}</td>
+                    <td>{dealerTotals.less20.toLocaleString()}</td>
+                  </tr>
+                </>
+              ) : (
+                <tr><td className="empty" colSpan={8}>No matching dealer records for this period.</td></tr>
               )}
-            </>
-          )}
+            </tbody>
+          </table>
         </div>
       </div>
     </div>

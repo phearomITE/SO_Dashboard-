@@ -251,6 +251,7 @@ async function handlePerformance(request, env) {
     allComm = new Set();
   const distVisitMap = new Map();
   const commVisitMap = new Map();
+  const personDayStats = new Map();
   const latestChat = new Map();
   let totalCheckins = 0,
     totalOver10 = 0,
@@ -281,6 +282,7 @@ async function handlePerformance(request, env) {
     if (dlrFilter && dlr !== dlrFilter) continue;
 
     const dayIso = String(ev.at).slice(0, 10);
+    const timeHms = String(ev.at).slice(11, 19);
     const geo = d.geo || {};
     const prov = String(geo.province || "").trim();
     const dist = String(geo.district || "").trim();
@@ -292,6 +294,16 @@ async function handlePerformance(request, env) {
     const dUp = dlr || "—";
     const rdKey = `${rUp}|${dUp}`;
     const cKey = `${dayIso}|${rUp}|${dUp}`;
+
+    const pdKey = `${dayIso}|${pkey}`;
+    let pdRec = personDayStats.get(pdKey);
+    if (!pdRec) {
+      pdRec = { day: dayIso, pkey, region: rUp, dealer: dUp, rdKey, firstTime: timeHms, lastTime: timeHms, visits: 0 };
+      personDayStats.set(pdKey, pdRec);
+    }
+    if (timeHms && (!pdRec.firstTime || timeHms < pdRec.firstTime)) pdRec.firstTime = timeHms;
+    if (timeHms && (!pdRec.lastTime || timeHms > pdRec.lastTime)) pdRec.lastTime = timeHms;
+    pdRec.visits += 1;
 
     if (dist) {
       const dk = `${rUp}|${dUp}|${prov}|${dist}`.toLowerCase();
@@ -433,6 +445,33 @@ async function handlePerformance(request, env) {
     allDlrs.add(`${rUp}|${dUp}`);
   }
 
+  const regLate830 = {},
+    regFinishBefore5 = {},
+    regLess20 = {},
+    regActiveDays = {};
+  const dlrLate830 = {},
+    dlrFinishBefore5 = {},
+    dlrLess20 = {},
+    dlrActiveDays = {};
+  for (const st of personDayStats.values()) {
+    const rUp = st.region;
+    const rdKey = st.rdKey;
+    regActiveDays[rUp] = (regActiveDays[rUp] || 0) + 1;
+    dlrActiveDays[rdKey] = (dlrActiveDays[rdKey] || 0) + 1;
+    if (st.firstTime && st.firstTime > "08:30:59") {
+      regLate830[rUp] = (regLate830[rUp] || 0) + 1;
+      dlrLate830[rdKey] = (dlrLate830[rdKey] || 0) + 1;
+    }
+    if (st.lastTime && st.lastTime < "17:00:00") {
+      regFinishBefore5[rUp] = (regFinishBefore5[rUp] || 0) + 1;
+      dlrFinishBefore5[rdKey] = (dlrFinishBefore5[rdKey] || 0) + 1;
+    }
+    if (st.visits < 20) {
+      regLess20[rUp] = (regLess20[rUp] || 0) + 1;
+      dlrLess20[rdKey] = (dlrLess20[rdKey] || 0) + 1;
+    }
+  }
+
   const by_region = [...allRegs].sort().map((rUp) => {
     const rc = regRoster[rUp] || 0;
     const act = regActive[rUp]?.size || 0;
@@ -441,12 +480,16 @@ async function handlePerformance(request, env) {
       region: rUp,
       roster_count: rc,
       active_sale: act,
+      active_so_days: regActiveDays[rUp] || 0,
       checkins: regCheckins[rUp] || 0,
       miss_reports: regMiss[rUp] || 0,
       districts: regDist[rUp]?.size || 0,
       communes: regComm[rUp]?.size || 0,
       over_10km: regOver10[rUp] || 0,
       al_count: al || Math.max(0, rc - act),
+      late_after_830: regLate830[rUp] || 0,
+      finish_before_5pm: regFinishBefore5[rUp] || 0,
+      less_than_20_visits: regLess20[rUp] || 0,
     };
   });
 
@@ -460,12 +503,16 @@ async function handlePerformance(request, env) {
       dealer: dUp,
       roster_count: rc,
       active_sale: act,
+      active_so_days: dlrActiveDays[rdKey] || 0,
       checkins: dlrCheckins[rdKey] || 0,
       miss_reports: dlrMiss[rdKey] || 0,
       districts: dlrDist[rdKey]?.size || 0,
       communes: dlrComm[rdKey]?.size || 0,
       over_10km: dlrOver10[rdKey] || 0,
       al_count: al || Math.max(0, rc - act),
+      late_after_830: dlrLate830[rdKey] || 0,
+      finish_before_5pm: dlrFinishBefore5[rdKey] || 0,
+      less_than_20_visits: dlrLess20[rdKey] || 0,
     };
   });
 
