@@ -80,10 +80,13 @@ def members(s,g,*,_roster=None,_states=None):
         result.append(r)
     return result
 
-def _is_paused_cached(gid,uid,start,end,leave_pairs,state_map):
-    if (gid,uid) in leave_pairs:
+def _is_paused_cached(gid,uid,start,end,leave_pairs,state_map,employee=''):
+    if (gid,uid) in leave_pairs or (0,uid) in leave_pairs or ('uid',uid) in leave_pairs:
         return True
-    p=state_map.get(f'leave:{gid}:{uid}')
+    emp_key=str(employee or '').strip().lower()
+    if emp_key and ('emp',emp_key) in leave_pairs:
+        return True
+    p=state_map.get(f'leave:{gid}:{uid}') or state_map.get(f'leave:0:{uid}')
     if not p:
         return False
     try:
@@ -91,11 +94,15 @@ def _is_paused_cached(gid,uid,start,end,leave_pairs,state_map):
     except (KeyError,TypeError,ValueError):
         return False
 
-def paused(s,g,uid,start,end):
+def paused(s,g,uid,start,end,employee=''):
     if s.scalar(select(Leave.id).where(
-            Leave.chat==g.id,Leave.uid==uid,Leave.start<end,Leave.end>start)):
+            Leave.uid==uid,Leave.start<end,Leave.end>start)):
         return True
-    p=state(s,f'leave:{g.id}:{uid}')
+    emp_key=str(employee or '').strip()
+    if emp_key and s.scalar(select(Leave.id).where(
+            Leave.employee==emp_key,Leave.start<end,Leave.end>start)):
+        return True
+    p=state(s,f'leave:{g.id}:{uid}') or state(s,f'leave:0:{uid}')
     return bool(p and datetime.fromisoformat(p['start'])<end and datetime.fromisoformat(p['end'])>start)
 
 def mention(uid,name,username=''):
@@ -144,8 +151,13 @@ async def check_window(app,gid,start,end):
             and start <= v['event'].at <= grace_end
             and start <= v['pin'].at <= grace_end
         }
-        state_map=_load_states_by_prefix(s,'roster_override:',f'excluded:{gid}:',f'leave:{gid}:')
-        leave_pairs={(gid,uid) for uid in s.scalars(select(Leave.uid).where(Leave.chat==gid,Leave.start<end,Leave.end>start))}
+        state_map=_load_states_by_prefix(s,'roster_override:',f'excluded:{gid}:',f'leave:{gid}:','leave:0:')
+        leave_pairs=set()
+        for l_chat,l_uid,l_emp in s.execute(select(Leave.chat,Leave.uid,Leave.employee).where(Leave.start<end,Leave.end>start)).all():
+            if l_uid:
+                leave_pairs.add((l_chat,l_uid)); leave_pairs.add(('uid',l_uid))
+            if l_emp:
+                leave_pairs.add(('emp',str(l_emp).strip().lower()))
         existing_rows=list(s.scalars(select(Missing).where(Missing.chat==gid,Missing.start>=day_start,Missing.start<=start)))
         by_uid_window={(m.uid,m.start):m for m in existing_rows}
         count_by_uid={}
@@ -153,7 +165,7 @@ async def check_window(app,gid,start,end):
             count_by_uid[m.uid]=count_by_uid.get(m.uid,0)+1
         missing=[]
         for r in members(s,g,_states=state_map):
-            if r.uid in submitted or _is_paused_cached(gid,r.uid,start,end,leave_pairs,state_map):continue
+            if r.uid in submitted or _is_paused_cached(gid,r.uid,start,end,leave_pairs,state_map,r.employee):continue
             m=by_uid_window.get((r.uid,start))
             if m is None:
                 m=Missing(chat=gid,uid=r.uid,start=start,end=end,person=person(r));s.add(m);s.flush()
@@ -206,9 +218,14 @@ async def _check_window_batch(app,pending_gids,start,end):
             active_gids=list(groups.keys())
             roster_rows=list(s.scalars(select(Roster).where(Roster.active==1)))
             state_map=_load_states_by_prefix(s,'roster_override:','excluded:','leave:')
-            leave_pairs=set(s.execute(select(Leave.chat,Leave.uid).where(
-                Leave.chat.in_(active_gids),Leave.start<end,Leave.end>start
-            )).all())
+            leave_pairs=set()
+            for l_chat,l_uid,l_emp in s.execute(select(Leave.chat,Leave.uid,Leave.employee).where(
+                Leave.start<end,Leave.end>start
+            )).all():
+                if l_uid:
+                    leave_pairs.add((l_chat,l_uid)); leave_pairs.add(('uid',l_uid))
+                if l_emp:
+                    leave_pairs.add(('emp',str(l_emp).strip().lower()))
             events_by_chat={}
             for ev in s.scalars(select(Event).where(Event.chat.in_(active_gids),Event.at>=day_start,Event.at<=grace_end)):
                 events_by_chat.setdefault(ev.chat,[]).append(ev)
@@ -241,7 +258,7 @@ async def _check_window_batch(app,pending_gids,start,end):
                 }
                 group_missing=[]
                 for r in members(s,g,_roster=roster_rows,_states=state_map):
-                    if r.uid in submitted or _is_paused_cached(gid,r.uid,start,end,leave_pairs,state_map):
+                    if r.uid in submitted or _is_paused_cached(gid,r.uid,start,end,leave_pairs,state_map,r.employee):
                         continue
                     m=by_key.get((gid,r.uid,start))
                     if m is None:
@@ -345,16 +362,23 @@ async def followups(app,at):
             chat_ids=list({m.chat for m in raw_items})
             groups={g.id:g for g in s.scalars(select(Group).where(Group.id.in_(chat_ids))) if enabled(g)}
             if not groups:return []
-            leaves=list(s.scalars(select(Leave).where(Leave.chat.in_(list(groups.keys())))))
-            leave_by_cu={}
+            leaves=list(s.scalars(select(Leave)))
+            leave_by_uid={}
+            leave_by_emp={}
             for lv in leaves:
-                leave_by_cu.setdefault((lv.chat,lv.uid),[]).append((lv.start,lv.end))
+                if lv.uid:
+                    leave_by_uid.setdefault(lv.uid,[]).append((lv.start,lv.end))
+                if lv.employee:
+                    leave_by_emp.setdefault(str(lv.employee).strip().lower(),[]).append((lv.start,lv.end))
             state_map=_load_states_by_prefix(s,'leave:')
             grouped={}
             for m in raw_items:
                 g=groups.get(m.chat)
                 if not g:continue
-                is_leave=any(ls<m.end and le>m.start for ls,le in leave_by_cu.get((m.chat,m.uid),()))
+                emp_key=str((m.person or {}).get('employee') or '').strip().lower()
+                is_leave=any(ls<m.end and le>m.start for ls,le in leave_by_uid.get(m.uid,())) or (
+                    bool(emp_key) and any(ls<m.end and le>m.start for ls,le in leave_by_emp.get(emp_key,()))
+                )
                 if not is_leave:
                     p=state_map.get(f'leave:{m.chat}:{m.uid}')
                     if p:

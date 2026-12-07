@@ -137,7 +137,7 @@ export async function runMissReportTick(env) {
           .bind(`${todayIso} 00:00:00`, graceEndStr)
           .all(),
         db
-          .prepare("SELECT chat, uid FROM so_leave_v1 WHERE start < ? AND end > ?")
+          .prepare("SELECT chat, uid, employee FROM so_leave_v1 WHERE start < ? AND end > ?")
           .bind(win.end, win.start)
           .all(),
         db
@@ -152,7 +152,18 @@ export async function runMissReportTick(env) {
         if (!eventsByChat.has(cid)) eventsByChat.set(cid, []);
         eventsByChat.get(cid).push({ ...e, data: parseJson(e.data, {}) });
       }
-      const leavePairs = new Set((leaveRes.results || []).map((l) => `${l.chat}:${l.uid}`));
+      const leavePairs = new Set();
+      const leaveUids = new Set();
+      const leaveEmps = new Set();
+      for (const l of leaveRes.results || []) {
+        const lUid = Number(l.uid || 0);
+        const lEmp = String(l.employee || "").trim().toLowerCase();
+        if (lUid > 0) {
+          leavePairs.add(`${l.chat}:${lUid}`);
+          leaveUids.add(lUid);
+        }
+        if (lEmp) leaveEmps.add(lEmp);
+      }
       const existingByKey = new Map();
       const countByChatUid = new Map();
       for (const m of missRes.results || []) {
@@ -200,8 +211,9 @@ export async function runMissReportTick(env) {
           if (normName) seenNames.add(normName);
 
           if (submitted.has(uid)) continue;
-          if (leavePairs.has(`${gid}:${uid}`)) continue;
-          const stLeave = leaveStates[`leave:${gid}:${uid}`];
+          const rEmpKey = String(r.employee || "").trim().toLowerCase();
+          if (leavePairs.has(`${gid}:${uid}`) || leaveUids.has(uid) || (rEmpKey && leaveEmps.has(rEmpKey))) continue;
+          const stLeave = leaveStates[`leave:${gid}:${uid}`] || leaveStates[`leave:0:${uid}`];
           if (stLeave?.start && stLeave?.end && stLeave.start < win.end && stLeave.end > win.start) continue;
 
           const existing = existingByKey.get(`${gid}:${uid}:${win.start}`);
@@ -319,21 +331,39 @@ async function runFollowupQuestions(env, nowD) {
   const cutoff = formatIctTimestamp(new Date(nowD.getTime() - 5 * 60 * 1000));
   const { results } = await db
     .prepare(
-      `SELECT id, chat, uid, alert_mid, person FROM so_missing_v1
+      `SELECT id, chat, uid, start, end, alert_mid, person FROM so_missing_v1
        WHERE sent >= ? AND sent <= ? AND alert_mid IS NOT NULL AND question_mid IS NULL AND (reason IS NULL OR trim(reason) = '')`
     )
     .bind(`${todayIso} 00:00:00`, cutoff)
     .all();
   if (!results?.length) return 0;
 
-  const { results: gRows } = await db.prepare("SELECT id, topic FROM so_groups_v1 WHERE active = 1").all();
+  const [{ results: gRows }, { results: dayLeaves }] = await Promise.all([
+    db.prepare("SELECT id, topic FROM so_groups_v1 WHERE active = 1").all(),
+    db
+      .prepare("SELECT uid, employee, start, end FROM so_leave_v1 WHERE start < ? AND end > ?")
+      .bind(`${addDaysIso(todayIso, 1)} 00:00:00`, `${todayIso} 00:00:00`)
+      .all(),
+  ]);
   const topicByChat = new Map((gRows || []).map((g) => [Number(g.id), g.topic ? Number(g.topic) : null]));
+  const isOnLeaveForWindow = (uid, emp, wStart, wEnd) => {
+    const nUid = Number(uid || 0);
+    const nEmp = String(emp || "").trim().toLowerCase();
+    for (const lv of dayLeaves || []) {
+      if (!(lv.start < wEnd && lv.end > wStart)) continue;
+      if (nUid > 0 && Number(lv.uid || 0) === nUid) return true;
+      if (nEmp && String(lv.employee || "").trim().toLowerCase() === nEmp) return true;
+    }
+    return false;
+  };
 
   const grouped = new Map();
   for (const r of results) {
+    const pObj = parseJson(r.person, {});
+    if (isOnLeaveForWindow(r.uid, pObj.employee, r.start, r.end)) continue;
     const key = `${r.chat}:${r.alert_mid}`;
     if (!grouped.has(key)) grouped.set(key, { chat: Number(r.chat), alertMid: Number(r.alert_mid), items: [] });
-    grouped.get(key).items.push({ id: r.id, uid: Number(r.uid), person: parseJson(r.person, {}) });
+    grouped.get(key).items.push({ id: r.id, uid: Number(r.uid), person: pObj });
   }
 
   let sentCount = 0;
