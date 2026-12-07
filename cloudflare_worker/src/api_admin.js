@@ -656,6 +656,152 @@ async function handlePerformance(request, env) {
   });
 }
 
+// --- 2B. PERFORMANCE MONTHLY MATRIX (SQL GROUP BY — handles full 31-day month fast) ---
+async function handlePerformanceMonthly(request, env) {
+  const db = env.DB;
+  const url = new URL(request.url);
+  const today = formatIctDate();
+  const rawMonth = String(url.searchParams.get("month") || today.slice(0, 7)).trim();
+  const mMatch = rawMonth.match(/^(\d{4})-(\d{2})$/);
+  const year = mMatch ? Number(mMatch[1]) : Number(today.slice(0, 4));
+  const monthNum = mMatch ? Math.min(12, Math.max(1, Number(mMatch[2]))) : Number(today.slice(5, 7));
+  const monthStr = `${year}-${pad2(monthNum)}`;
+  const daysInMonth = new Date(Date.UTC(year, monthNum, 0)).getUTCDate();
+  const startIso = `${monthStr}-01`;
+  const nextYear = monthNum === 12 ? year + 1 : year;
+  const nextMonth = monthNum === 12 ? 1 : monthNum + 1;
+  const endExclIso = `${nextYear}-${pad2(nextMonth)}-01`;
+  const startTs = `${startIso} 00:00:00`;
+  const endTs = `${endExclIso} 00:00:00`;
+
+  const regFilter = String(url.searchParams.get("region") || "").trim().toUpperCase();
+  const dlrFilter = String(url.searchParams.get("dealer") || "").trim().toUpperCase();
+
+  const [ref, aggRes, leaveRes] = await Promise.all([
+    loadReferenceData(db),
+    db
+      .prepare(
+        `SELECT substr(at, 1, 10) AS day, chat, uid, COUNT(*) AS visits,
+                MIN(substr(at, 12, 5)) AS start_hm, MAX(substr(at, 12, 5)) AS finish_hm
+         FROM so_events_v1
+         WHERE kind = 'pin' AND at >= ? AND at < ? AND chat != -1004303041907
+         GROUP BY substr(at, 1, 10), chat, uid`
+      )
+      .bind(startTs, endTs)
+      .all(),
+    db
+      .prepare("SELECT uid, employee, start, end FROM so_leave_v1 WHERE start < ? AND end > ?")
+      .bind(endTs, startTs)
+      .all(),
+  ]);
+
+  const { excludedChats, groupById, rosterList } = ref;
+  const dowNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  const monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const monthLabel = `${monthNames[monthNum - 1]}-${String(year).slice(2)}`;
+  const days = [];
+  for (let d = 1; d <= daysInMonth; d++) {
+    const dt = new Date(Date.UTC(year, monthNum - 1, d));
+    const dow = dowNames[dt.getUTCDay()];
+    days.push({ day: d, date: `${monthStr}-${pad2(d)}`, dow, is_sun: dt.getUTCDay() === 0 });
+  }
+
+  // Merge grouped SQL rows by (uid, day) excluding test chats
+  const byUidDay = new Map();
+  for (const row of aggRes.results || []) {
+    const cid = Number(row.chat);
+    const grp = groupById.get(cid);
+    if (excludedChats.has(cid) || (grp && isTestGroup(grp.title, grp.code))) continue;
+    const uid = Number(row.uid || 0);
+    if (!uid) continue;
+    const dayNum = Number(String(row.day || "").slice(8, 10));
+    if (!dayNum) continue;
+    const k = `${uid}:${dayNum}`;
+    const prev = byUidDay.get(k);
+    const v = Number(row.visits || 0);
+    const s = String(row.start_hm || "");
+    const f = String(row.finish_hm || "");
+    if (!prev) {
+      byUidDay.set(k, { v, s, f });
+    } else {
+      prev.v += v;
+      if (s && (!prev.s || s < prev.s)) prev.s = s;
+      if (f && (!prev.f || f > prev.f)) prev.f = f;
+    }
+  }
+
+  // Index AL by uid and employee per day
+  const alByUid = new Set();
+  const alByEmp = new Set();
+  for (const lv of leaveRes.results || []) {
+    const ls = String(lv.start || "").slice(0, 10);
+    const le = String(lv.end || "").slice(0, 10);
+    const uid = Number(lv.uid || 0);
+    const emp = String(lv.employee || "").trim().toLowerCase();
+    for (let d = 1; d <= daysInMonth; d++) {
+      const iso = `${monthStr}-${pad2(d)}`;
+      if (iso >= ls && iso < le) {
+        if (uid) alByUid.add(`${uid}:${d}`);
+        if (emp) alByEmp.add(`${emp}:${d}`);
+      }
+    }
+  }
+
+  const rows = [];
+  const totals = { less_20_visit: 0, over_20_visit: 0, total_visit: 0, late_visit_830: 0, early_visit_430: 0 };
+
+  const sortedRoster = [...rosterList]
+    .filter((r) => (!regFilter || r.region === regFilter) && (!dlrFilter || r.dealer === dlrFilter))
+    .sort((a, b) => a.region.localeCompare(b.region) || a.dealer.localeCompare(b.dealer) || a.name.localeCompare(b.name));
+
+  for (const r of sortedRoster) {
+    const uid = Number(r.uid || 0);
+    const empKey = String(r.employee || "").trim().toLowerCase();
+    let less20 = 0, over20 = 0, totalV = 0, late830 = 0, early430 = 0;
+    const dayMap = {};
+    for (let d = 1; d <= daysInMonth; d++) {
+      const rec = uid ? byUidDay.get(`${uid}:${d}`) : null;
+      if (rec && rec.v > 0) {
+        totalV += rec.v;
+        if (rec.v < 20) less20++;
+        else over20++;
+        if (rec.s && rec.s > "08:30") late830++;
+        if (rec.f && rec.f < "16:30") early430++;
+        dayMap[d] = { v: rec.v, s: rec.s, f: rec.f };
+      } else if ((uid && alByUid.has(`${uid}:${d}`)) || (empKey && alByEmp.has(`${empKey}:${d}`))) {
+        dayMap[d] = { v: 0, s: "", f: "", al: true };
+      }
+    }
+    totals.less_20_visit += less20;
+    totals.over_20_visit += over20;
+    totals.total_visit += totalV;
+    totals.late_visit_830 += late830;
+    totals.early_visit_430 += early430;
+    rows.push({
+      region: r.region,
+      dealer: r.dealer,
+      employee_id: r.employee || "",
+      name: r.name || "—",
+      position: r.position || "SO",
+      less_20_visit: less20,
+      over_20_visit: over20,
+      total_visit: totalV,
+      late_visit_830: late830,
+      early_visit_430: early430,
+      days: dayMap,
+    });
+  }
+
+  return jsonResp({
+    month: monthStr,
+    month_label: monthLabel,
+    days_in_month: daysInMonth,
+    days,
+    totals,
+    rows,
+  });
+}
+
 // --- 3. ANNUAL LEAVE (AL) ---
 async function handleGetAl(request, env) {
   const db = env.DB;
@@ -1838,6 +1984,11 @@ export async function handleAdminRoutes(request, env, path) {
     await putState(db, "roster_dashboard_deleted_ids", { employee_ids: [...set].sort() });
     await writeAudit(db, actor, "delete", "roster_master", emp, existing, { active: false, hidden: true });
     return jsonResp({ employee_id: emp, deleted: true, history_retained: true });
+  }
+
+  // Performance Monthly Matrix (SQL GROUP BY — fast full-month grid)
+  if (path === "/api/v1/admin/performance/monthly" && method === "GET") {
+    return handlePerformanceMonthly(request, env);
   }
 
   // Performance (180s KV cache)
