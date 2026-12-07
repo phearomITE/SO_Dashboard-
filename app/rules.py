@@ -92,7 +92,7 @@ def morning_talk_full_day_leave_entries(text):
         # or a half-day entry as full-day leave.
         if re.search(r'(?i)\bhalf[ -]?(?:morning|afternoon|day)\b|\b(?:morning|afternoon)\s+(?:AL|A/L)\b',value):
             continue
-        match=re.match(r'^(.*?)\s*(?:[:៖=-]\s*)?(?:No\s*\(\s*A\s*/?\s*L\s*\)|\(?\s*(?:A\s*/?\s*L|Annual\s*Leave|Sick\s*Leave|S\s*/?\s*L|Unpaid\s*Leave|U\s*/?\s*L|Maternity\s*Leave|Special\s*Leave|Compensator(?:y|ies)?(?:\s+[^,.;]+)?|Compensat(?:e|ion)(?:\s+[^,.;]+)?|Comp\s*(?:leave|day|off)|Holl?y\s*day|Holiday|Day\s*off|Public\s*Holiday|សម្រាក)\s*\)?)\s*[.!。]*\s*$',value,re.I)
+        match=re.match(r'^(.*?)\s*(?:[:៖=-]\s*)?(?:No\s*(?:[:៖=-]\s*)?\(?\s*(?:A\s*/?\s*L|Day[\s/_.-]*off|Off[\s/_.-]*day|D\s*/\s*O)\s*\)?|\(?\s*(?:A\s*/?\s*L|Annual\s*Leave|Sick\s*Leave|S\s*/?\s*L|Unpaid\s*Leave|U\s*/?\s*L|Maternity\s*Leave|Special\s*Leave|Compensator(?:y|ies)?(?:\s+[^,.;]+)?|Compensat(?:e|ion)(?:\s+[^,.;]+)?|Comp\s*(?:leave|day|off)|Holl?y\s*day|Holiday|Day[\s/_.-]*off|Off[\s/_.-]*day|D\s*/\s*O|Public\s*Holiday|សម្រាក)\s*\)?)\s*[.!。]*\s*$',value,re.I)
         if not match:continue
         identity=re.sub(r'\s*[:៖=-]?\s*\([^)]*\)\s*$','',match.group(1)).strip(' :៖=-')
         employee_id='';name=identity

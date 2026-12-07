@@ -218,7 +218,7 @@ export function morningTalkFullDayLeaveEntries(text) {
     if (!value) continue;
     if (/\bhalf[ -]?(?:morning|afternoon|day)\b|\b(?:morning|afternoon)\s+(?:AL|A\/L)\b/i.test(value)) continue;
     const m = value.match(
-      /^(.*?)\s*(?:[:៖=\-]\s*)?(?:No\s*\(\s*A\s*\/?\s*L\s*\)|\(?\s*(?:A\s*\/?\s*L|Annual\s*Leave|Sick\s*Leave|S\s*\/?\s*L|Unpaid\s*Leave|U\s*\/?\s*L|Maternity\s*Leave|Special\s*Leave|Compensator(?:y|ies)?(?:\s+[^,.;]+)?|Compensat(?:e|ion)(?:\s+[^,.;]+)?|Comp\s*(?:leave|day|off)|Holl?y\s*day|Holiday|Day\s*off|Public\s*Holiday|សម្រាក)\s*\)?)\s*[.!。]*\s*$/i
+      /^(.*?)\s*(?:[:៖=\-]\s*)?(?:No\s*(?:[:៖=\-]\s*)?\(?\s*(?:A\s*\/?\s*L|Day[\s\/_.\-]*off|Off[\s\/_.\-]*day|D\s*\/\s*O)\s*\)?|\(?\s*(?:A\s*\/?\s*L|Annual\s*Leave|Sick\s*Leave|S\s*\/?\s*L|Unpaid\s*Leave|U\s*\/?\s*L|Maternity\s*Leave|Special\s*Leave|Compensator(?:y|ies)?(?:\s+[^,.;]+)?|Compensat(?:e|ion)(?:\s+[^,.;]+)?|Comp\s*(?:leave|day|off)|Holl?y\s*day|Holiday|Day[\s\/_.\-]*off|Off[\s\/_.\-]*day|D\s*\/\s*O|Public\s*Holiday|សម្រាក)\s*\)?)\s*[.!。]*\s*$/i
     );
     if (!m) continue;
     // Strip role suffix like "(SA)", ":(SA)", "(SO)", "(SS)", "(ASM)" and outer separators
