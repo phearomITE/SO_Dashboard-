@@ -381,8 +381,60 @@ function openKpiDetails(type){
 for(const [id,type] of Object.entries({total:'total',missing:'missing',over10:'over10',al:'al',active:'active',actualPlan:'actual'})){
  const el=$(id)?.closest('.kpi');if(el){el.dataset.detail=type;el.tabIndex=0;el.setAttribute('role','button');el.setAttribute('aria-label',`View ${type} details`);el.addEventListener('click',()=>openKpiDetails(type));el.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openKpiDetails(type)}})}
 }
+function openCoverageDetails(kind){
+ if(!raw)return;
+ const data=filtered();
+ $('kpiModalSearch').hidden=true;
+ $('kpiModalExport').hidden=true;
+ const mapRec=new Map();
+ for(const x of data){
+  const prov=canonicalProvince(x.province,x.commune_code);
+  const dist=String(x.district||'').trim();
+  const comm=String(x.commune||'').trim();
+  let key='',label='',parent='';
+  if(kind==='provinces'){if(!prov)continue;key=prov.toLowerCase();label=prov;parent='Cambodia';}
+  else if(kind==='districts'){if(!dist)continue;key=`${prov}|${dist}`.toLowerCase();label=dist;parent=prov||'—';}
+  else{const cKey=x.commune_code||comm;if(!cKey)continue;key=String(cKey).toLowerCase();label=comm||String(cKey);parent=[dist,prov].filter(Boolean).join(', ')||'—';}
+  let rec=mapRec.get(key);
+  if(!rec){rec={label,parent,prov,dist,comm,visits:0,sos:new Set()};mapRec.set(key,rec);}
+  rec.visits+=1;
+  rec.sos.add(String(x.employee_id||x.telegram_id||''));
+ }
+ const list=[...mapRec.values()].sort((a,b)=>b.visits-a.visits||a.label.localeCompare(b.label));
+ const titles={provinces:`Visited Provinces (${list.length} / 25)`,districts:`Visited Districts (${list.length} / 210)`,communes:`Visited Communes (${list.length} / 1,652)`};
+ const colLabel={provinces:'Province',districts:'District',communes:'Commune'}[kind];
+ const parentLabel={provinces:'Country',districts:'Province',communes:'District, Province'}[kind];
+ $('kpiModalEyebrow').textContent=`${raw.start_date||raw.date||''}${raw.end_date&&raw.end_date!==raw.start_date?' → '+raw.end_date:''}`;
+ $('kpiModalTitle').textContent=titles[kind]||'Coverage Details';
+ const rows=list.map((r,i)=>{
+  const attr=kind==='provinces'?`data-filter-prov="${esc(r.prov)}"`:kind==='districts'?`data-filter-prov="${esc(r.prov)}" data-filter-dist="${esc(r.dist)}"`:`data-filter-prov="${esc(r.prov)}" data-filter-dist="${esc(r.dist)}" data-filter-comm="${esc(r.comm)}"`;
+  return `<tr><td>${i+1}</td><td><b>${esc(r.label)}</b></td><td>${esc(r.parent)}</td><td>${r.sos.size}</td><td><b>${r.visits.toLocaleString()}</b></td><td><button class="kpi-map-button" ${attr}>Filter Map ↗</button></td></tr>`;
+ }).join('');
+ $('kpiModalBody').innerHTML=`<p>${list.length.toLocaleString()} visited ${kind} · ${data.length.toLocaleString()} total check-ins</p><table><thead><tr><th>#</th><th>${colLabel}</th><th>${parentLabel}</th><th>Active SO</th><th>Visits</th><th>Action</th></tr></thead><tbody>${rows||'<tr><td colspan="6">No visited locations in this filter.</td></tr>'}</tbody></table>`;
+ $('kpiModal').showModal();
+}
+for(const [id,kind] of Object.entries({pcover:'provinces',dcover:'districts',ccover:'communes'})){
+ const el=$(id)?.closest('.metric');
+ if(el){
+  el.style.cursor='pointer';el.tabIndex=0;el.setAttribute('role','button');el.title=`Click to view visited ${kind}`;
+  el.addEventListener('click',()=>openCoverageDetails(kind));
+  el.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openCoverageDetails(kind)}});
+ }
+}
 $('kpiModalClose').addEventListener('click',()=>$('kpiModal').close());
-$('kpiModalBody').addEventListener('click',event=>{const pin=event.target.closest('[data-jump-pin]'),employee=event.target.closest('[data-jump-employee]');if(pin){$('kpiModal').close();focusOutlet(pin.dataset.jumpPin)}else if(employee){$('kpiModal').close();$('employee').value=employee.dataset.jumpEmployee;render()}});
+$('kpiModalBody').addEventListener('click',event=>{
+ const pin=event.target.closest('[data-jump-pin]'),employee=event.target.closest('[data-jump-employee]'),filt=event.target.closest('[data-filter-prov]');
+ if(pin){$('kpiModal').close();focusOutlet(pin.dataset.jumpPin)}
+ else if(employee){$('kpiModal').close();$('employee').value=employee.dataset.jumpEmployee;render()}
+ else if(filt){
+  $('kpiModal').close();
+  $('province').value=filt.dataset.filterProv||'';
+  populate();
+  if(filt.dataset.filterDist){$('district').value=filt.dataset.filterDist;populate();}
+  if(filt.dataset.filterComm){$('commune').value=filt.dataset.filterComm;populate();}
+  render();
+ }
+});
 function populate(){const x=raw.checkins||[],d=raw.dealers||[],r=raw.roster||[];const allReg=[...x.map(v=>v.region),...d.map(v=>v.region),...r.map(v=>v.region)];option('region',allReg,'Regions');let rows=x.filter(v=>!$('region').value||v.region===$('region').value),stations=d.filter(v=>!$('region').value||v.region===$('region').value),rosterScoped=r.filter(v=>!$('region').value||v.region===$('region').value);option('dealer',[...rows.map(v=>v.dealer),...stations.map(v=>v.dealer),...rosterScoped.map(v=>v.dealer)],'Dealers');rows=rows.filter(v=>!$('dealer').value||v.dealer===$('dealer').value);rosterScoped=rosterScoped.filter(v=>!$('dealer').value||v.dealer===$('dealer').value);option('province',rows.map(v=>v.province),'Provinces');rows=rows.filter(v=>!$('province').value||v.province===$('province').value);option('district',rows.map(v=>v.district),'Districts');rows=rows.filter(v=>!$('district').value||v.district===$('district').value);option('commune',rows.map(v=>v.commune),'Communes');rows=rows.filter(v=>!$('commune').value||v.commune===$('commune').value);const pool=[...rows,...rosterScoped];employeeChoices=[...new Map(pool.map(v=>[String(v.telegram_id||v.employee_id),v])).values()].sort((a,b)=>String(a.real_name||'').localeCompare(String(b.real_name||'')))}
 function filterChanged(id){const order=['region','dealer','province','district','commune','employee'];const index=order.indexOf(id);if(index>=0)order.slice(index+1).forEach(key=>$(key).value='');populate();render()}
 let indexedPlanRows=null,plansByEmployee=new Map(),plansByName=new Map();
@@ -403,6 +455,33 @@ function matchedPlanRowsFor(visit){
   return direct.length?direct:(scopedNames.length?scopedNames:nameMatches);
 }
 const KH_PROVINCES={'01':'Banteay Meanchey','02':'Battambang','03':'Kampong Cham','04':'Kampong Chhnang','05':'Kampong Speu','06':'Kampong Thom','07':'Kampot','08':'Kandal','09':'Koh Kong','10':'Kratie','11':'Mondul Kiri','12':'Phnom Penh','13':'Preah Vihear','14':'Prey Veng','15':'Pursat','16':'Ratanak Kiri','17':'Siem Reap','18':'Preah Sihanouk','19':'Stung Treng','20':'Svay Rieng','21':'Takeo','22':'Oddar Meanchey','23':'Kep','24':'Pailin','25':'Tboung Khmum'};
+const KH_PROV_LOOKUP=(()=>{
+  const m=new Map();
+  for(const p of Object.values(KH_PROVINCES)){
+    const k=p.toLowerCase().replace(/[^a-z0-9]/g,'');
+    m.set(k,p);
+  }
+  const aliases={
+    'otdarmeanchey':'Oddar Meanchey','oddarmeanchhey':'Oddar Meanchey','banteaymeanchey':'Banteay Meanchey',
+    'kompongcham':'Kampong Cham','kompongchhnang':'Kampong Chhnang','kompongspeu':'Kampong Speu','kompongthom':'Kampong Thom',
+    'mondulkiri':'Mondul Kiri','ratanakiri':'Ratanak Kiri','ratanakkiri':'Ratanak Kiri','tbongkhmum':'Tboung Khmum',
+    'sihanoukville':'Preah Sihanouk','preahsihanouk':'Preah Sihanouk','krongpreahsihanouk':'Preah Sihanouk',
+    'kracheh':'Kratie','kratie':'Kratie','stungtreng':'Stung Treng','steungtreng':'Stung Treng',
+    'phnompenh':'Phnom Penh','takeo':'Takeo','takev':'Takeo','siemreap':'Siem Reap','siemreab':'Siem Reap',
+    'kampot':'Kampot','kandal':'Kandal','kep':'Kep','kohkong':'Koh Kong','pailin':'Pailin',
+    'preahvihear':'Preah Vihear','preyveng':'Prey Veng','pursat':'Pursat','svayrieng':'Svay Rieng','battambang':'Battambang'
+  };
+  for(const [k,v] of Object.entries(aliases))m.set(k,v);
+  return m;
+})();
+function canonicalProvince(raw,code){
+  const byCode=code?provinceFromCommuneCode(code):'';
+  if(byCode)return byCode;
+  const cleaned=String(raw||'').replace(/\b(province|municipality|capital|krong|city)\b/gi,'').trim();
+  if(!cleaned)return '';
+  const key=cleaned.toLowerCase().replace(/[^a-z0-9]/g,'');
+  return KH_PROV_LOOKUP.get(key)||'';
+}
 let OFFICIAL_COMMUNES=null,OFFICIAL_COMMUNES_LOADING=null;
 function pipFlatRing(px,py,flat){let inside=false,n=flat.length>>1,j=n-1;for(let i=0;i<n;i++){const xi=flat[i*2],yi=flat[i*2+1],xj=flat[j*2],yj=flat[j*2+1];if(((yi>py)!==(yj>py))&&(px<(xj-xi)*(py-yi)/((yj-yi)||1e-12)+xi))inside=!inside;j=i;}return inside}
 function locateOfficialCommune(lat,lon){
@@ -418,15 +497,18 @@ function locateOfficialCommune(lat,lon){
   return null;
 }
 function enrichCheckinsWithOfficialCommunes(list){
-  if(!OFFICIAL_COMMUNES||!Array.isArray(list))return;
+  if(!Array.isArray(list))return;
   for(const v of list){
-    const hit=locateOfficialCommune(v.latitude,v.longitude);
+    const hit=OFFICIAL_COMMUNES?locateOfficialCommune(v.latitude,v.longitude):null;
     if(hit){
       v.commune=hit.n||v.commune;
       v.district=hit.d||v.district;
-      v.province=hit.p||v.province;
+      v.province=canonicalProvince(hit.p,hit.c)||hit.p||v.province;
       v.commune_code=hit.c||v.commune_code;
       v.location_key=hit.c||v.location_key;
+    }else{
+      const cp=canonicalProvince(v.province,v.commune_code);
+      if(cp)v.province=cp;
     }
   }
 }
@@ -693,7 +775,7 @@ function drawRoadRoute(waypoints,hasDealer,journeyList){
   }).catch(()=>{});
 }
 
-function render(){const previouslyOpen=lastOpenOutletPin;const data=filtered();setDashboardState('');const selectedPaths=new Set(data.map(x=>x.path_id)),routeByPin={},distanceFallback={};layers.clearLayers();roadLayer.clearLayers();dealerLayer.clearLayers();markerByPin.clear();(raw.routes||[]).filter(x=>selectedPaths.has(x.path_id)).forEach(x=>{if(x.is_checkin)routeByPin[x.pin_id]=x});const fallbackPaths={};data.forEach(x=>(fallbackPaths[x.path_id]??=[]).push(x));Object.values(fallbackPaths).forEach(points=>{points.sort((a,b)=>Number(a.point_order)-Number(b.point_order));let previous=raw.dealers.find(d=>d.dealer===points[0]?.dealer&&(!points[0]?.region||d.region===points[0].region))||null;points.forEach(point=>{distanceFallback[point.pin_id]=geoKm(previous,point);if(point.road_distance_km==null&&distanceFallback[point.pin_id]!=null)point._distance_km=distanceFallback[point.pin_id];previous=point})});$('active').textContent=new Set(data.map(x=>String(x.telegram_id||x.employee_id))).size;$('total').textContent=data.length;renderActualPlan(data);const missingQuery=$('employee').value.trim().toLowerCase(),scopedMissing=(raw.missing_rows||[]).filter(x=>(!$('region').value||x.region===$('region').value)&&(!$('dealer').value||x.dealer===$('dealer').value)&&(!missingQuery||`${x.employee_id||''} ${x.real_name||''} ${x.telegram_id||''}`.toLowerCase().includes(missingQuery)));$('missing').textContent=raw.missing_rows?scopedMissing.length:(raw.missing_count??0);$('over10').textContent=data.filter(x=>Number(routeByPin[x.pin_id]?.road_distance_km??x.road_distance_km??distanceFallback[x.pin_id])>10).length;const employeeQuery=$('employee').value.trim().toLowerCase(),leaveRows=(raw.leaves||[]).filter(x=>(!$('region').value||x.region===$('region').value)&&(!$('dealer').value||x.dealer===$('dealer').value)&&(!employeeQuery||`${x.employee_id} ${x.real_name} ${x.telegram_id}`.toLowerCase().includes(employeeQuery))),leaveIds=new Set(leaveRows.map(x=>String(x.employee_id||x.telegram_id)));$('al').textContent=leaveIds.size;const actual={provinces:new Set(data.map(x=>x.province).filter(Boolean)).size,districts:new Set(data.map(x=>x.district).filter(Boolean)).size,communes:new Set(data.map(x=>x.commune_code||x.commune).filter(Boolean)).size},master={provinces:25,districts:210,communes:1652};$('pcover').innerHTML=`${master.provinces}<span class="slash">/</span><span class="actual">${actual.provinces}</span>`;$('dcover').innerHTML=`${master.districts}<span class="slash">/</span><span class="actual">${actual.districts}</span>`;$('ccover').innerHTML=`${master.communes}<span class="slash">/</span><span class="actual">${actual.communes}</span>`;const bounds=[];
+function render(){const previouslyOpen=lastOpenOutletPin;const data=filtered();setDashboardState('');const selectedPaths=new Set(data.map(x=>x.path_id)),routeByPin={},distanceFallback={};layers.clearLayers();roadLayer.clearLayers();dealerLayer.clearLayers();markerByPin.clear();(raw.routes||[]).filter(x=>selectedPaths.has(x.path_id)).forEach(x=>{if(x.is_checkin)routeByPin[x.pin_id]=x});const fallbackPaths={};data.forEach(x=>(fallbackPaths[x.path_id]??=[]).push(x));Object.values(fallbackPaths).forEach(points=>{points.sort((a,b)=>Number(a.point_order)-Number(b.point_order));let previous=raw.dealers.find(d=>d.dealer===points[0]?.dealer&&(!points[0]?.region||d.region===points[0].region))||null;points.forEach(point=>{distanceFallback[point.pin_id]=geoKm(previous,point);if(point.road_distance_km==null&&distanceFallback[point.pin_id]!=null)point._distance_km=distanceFallback[point.pin_id];previous=point})});$('active').textContent=new Set(data.map(x=>String(x.telegram_id||x.employee_id))).size;$('total').textContent=data.length;renderActualPlan(data);const missingQuery=$('employee').value.trim().toLowerCase(),scopedMissing=(raw.missing_rows||[]).filter(x=>(!$('region').value||x.region===$('region').value)&&(!$('dealer').value||x.dealer===$('dealer').value)&&(!missingQuery||`${x.employee_id||''} ${x.real_name||''} ${x.telegram_id||''}`.toLowerCase().includes(missingQuery)));$('missing').textContent=raw.missing_rows?scopedMissing.length:(raw.missing_count??0);$('over10').textContent=data.filter(x=>Number(routeByPin[x.pin_id]?.road_distance_km??x.road_distance_km??distanceFallback[x.pin_id])>10).length;const employeeQuery=$('employee').value.trim().toLowerCase(),leaveRows=(raw.leaves||[]).filter(x=>(!$('region').value||x.region===$('region').value)&&(!$('dealer').value||x.dealer===$('dealer').value)&&(!employeeQuery||`${x.employee_id} ${x.real_name} ${x.telegram_id}`.toLowerCase().includes(employeeQuery))),leaveIds=new Set(leaveRows.map(x=>String(x.employee_id||x.telegram_id)));$('al').textContent=leaveIds.size;const actual={provinces:new Set(data.map(x=>canonicalProvince(x.province,x.commune_code)).filter(Boolean)).size,districts:new Set(data.map(x=>x.district).filter(Boolean)).size,communes:new Set(data.map(x=>x.commune_code||x.commune).filter(Boolean)).size},master={provinces:25,districts:210,communes:1652};$('pcover').innerHTML=`${master.provinces}<span class="slash">/</span><span class="actual">${actual.provinces}</span>`;$('dcover').innerHTML=`${master.districts}<span class="slash">/</span><span class="actual">${actual.districts}</span>`;$('ccover').innerHTML=`${master.communes}<span class="slash">/</span><span class="actual">${actual.communes}</span>`;const bounds=[];
  const rg={};(raw.routes||[]).filter(x=>selectedPaths.has(x.path_id)).forEach(x=>(rg[x.path_id]??=[]).push(x));Object.values(rg).forEach(points=>{points.sort((a,b)=>a.point_order-b.point_order);const xy=points.map(p=>[p.latitude,p.longitude]);if(xy.length>1)L.polyline(xy,{color:'#167554',weight:3.5,opacity:.92}).addTo(layers);bounds.push(...xy)});
  const checkinPaths={};data.forEach(x=>(checkinPaths[x.path_id]??=[]).push(x));Object.entries(checkinPaths).forEach(([path,points])=>{points.sort((a,b)=>a.point_order-b.point_order);const station=raw.dealers.find(d=>d.dealer===points[0]?.dealer&&(!points[0]?.region||d.region===points[0].region));let previous=station||null;points.forEach(p=>{distanceFallback[p.pin_id]=geoKm(previous,p);previous=p});if(rg[path]?.length)return;if(station)bounds.push([station.latitude,station.longitude]);bounds.push(...points.map(p=>[p.latitude,p.longitude]))});
  const allEmpPool=[...data,...(raw.roster||[]).filter(x=>(!$('region').value||x.region===$('region').value)&&(!$('dealer').value||x.dealer===$('dealer').value))];
