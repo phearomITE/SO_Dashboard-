@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { DownloadSimple } from "@phosphor-icons/react";
 import { sessionFetch } from "./dashboardSession.js";
 import SearchableSelect from "./SearchableSelect.jsx";
-import { downloadStyledExcel, escHtml } from "./styledExcelExport.js";
+import { downloadXlsx } from "./styledExcelExport.js";
 
 function todayIct() {
   return new Intl.DateTimeFormat("en-CA", {
@@ -253,49 +253,58 @@ export default function PerformanceLocationPage({ onSwitchSubPage }) {
   const pageRows = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
 
   const exportExcel = () => {
-    const mhCellStyle = (val) => {
+    const mhCell = (val) => {
       const low = String(val || "").toLowerCase();
-      if (low.includes("emergency")) return "background:#fee2e2;color:#b91c1c;font-weight:bold;text-align:center;";
-      if (low.includes("critical")) return "background:#fef3c7;color:#92400e;font-weight:bold;text-align:center;";
-      if (low.includes("normal")) return "background:#dcfce7;color:#166534;font-weight:bold;text-align:center;";
-      return "background:#f8fafc;color:#64748b;text-align:center;";
+      if (low.includes("emergency")) return { v: val || "—", bg: "#FEE2E2", color: "#B91C1C", bold: true, align: "center" };
+      if (low.includes("critical")) return { v: val || "—", bg: "#FEF3C7", color: "#92400E", bold: true, align: "center" };
+      if (low.includes("normal")) return { v: val || "—", bg: "#DCFCE7", color: "#166534", bold: true, align: "center" };
+      return { v: val || "—", bg: "#F8FAFC", color: "#64748B", align: "center" };
     };
     const headers = [
       "#", "Date", "Name", "Region", "Dealer", "Province", "District",
       "Commune_Actual", "Market Health Actual", "Commune_Plan", "Market Health Plan",
       "Visit Count", "Reason",
     ];
-    const headHtml = `<tr>${headers.map((h) => `<th style="background:#14532d;color:#ffffff;font-weight:bold;text-align:center;">${escHtml(h)}</th>`).join("")}</tr>`;
-    const bodyHtml = filtered.map((r, i) => {
-      const bg = i % 2 === 0 ? "#ffffff" : "#f8fafc";
-      return `<tr>
-        <td class="num" style="background:${bg};text-align:center;">${i + 1}</td>
-        <td class="txt" style="background:${bg};text-align:center;">${escHtml(r.date)}</td>
-        <td style="background:${bg};font-weight:bold;">${escHtml(r.name)}</td>
-        <td style="background:#ecfdf5;color:#065f46;font-weight:bold;text-align:center;">${escHtml(r.region)}</td>
-        <td style="background:#f0f9ff;color:#075985;font-weight:bold;text-align:center;">${escHtml(r.dealer)}</td>
-        <td style="background:${bg};">${escHtml(r.province)}</td>
-        <td style="background:${bg};">${escHtml(r.district)}</td>
-        <td style="background:${bg};font-weight:bold;">${escHtml(r.commune_actual)}</td>
-        <td style="${mhCellStyle(r.mh_actual)}">${escHtml(r.mh_actual)}</td>
-        <td style="background:${bg};">${escHtml(r.commune_plan)}</td>
-        <td style="${mhCellStyle(r.mh_plan)}">${escHtml(r.mh_plan)}</td>
-        <td class="num" style="background:#f0fdf4;color:#15803d;font-weight:bold;text-align:center;">${Number(r.visits || 0)}</td>
-        <td style="background:${bg};color:#475569;">${escHtml(r.reason || "")}</td>
-      </tr>`;
-    }).join("");
-    const totalRow = `<tr>
-      <td colspan="11" style="background:#e2e8f0;font-weight:bold;text-align:right;">Grand Total (${filtered.length.toLocaleString()} rows)</td>
-      <td class="num" style="background:#dcfce7;color:#166534;font-weight:bold;text-align:center;">${totalVisits}</td>
-      <td style="background:#e2e8f0;"></td>
-    </tr>`;
-    downloadStyledExcel({
-      filename: `Count_Visit_by_Commune_${start}_${end}.xls`,
-      sheetName: "Count Visit by Commune",
-      title: `Count Visit by Commune (${start} to ${end})`,
-      subtitle: `Total Visits: ${totalVisits.toLocaleString()} | Communes: ${uniqueCommunes} | Districts: ${uniqueDistricts} | Provinces: ${uniqueProvinces}`,
-      tableHtml: `<table><thead>${headHtml}</thead><tbody>${bodyHtml}${totalRow}</tbody></table>`,
-    });
+    const rows = [
+      [{ v: `Count Visit by Commune (${start} to ${end})`, bg: "#1E3A4C", color: "#FFFFFF", bold: true, size: 13, align: "left" }, ...Array(12).fill({ v: "", bg: "#1E3A4C" })],
+      headers.map((h) => ({ v: h, bg: "#14532D", color: "#FFFFFF", bold: true, align: "center" })),
+      ...filtered.map((r, i) => {
+        const bg = i % 2 === 0 ? "#FFFFFF" : "#F8FAFC";
+        return [
+          { v: i + 1, bg, align: "center", numFmt: "int" },
+          { v: String(r.date || ""), bg, align: "center" },
+          { v: String(r.name || ""), bg, bold: true },
+          { v: String(r.region || ""), bg: "#ECFDF5", color: "#065F46", bold: true, align: "center" },
+          { v: String(r.dealer || ""), bg: "#F0F9FF", color: "#075985", bold: true, align: "center" },
+          { v: String(r.province || ""), bg },
+          { v: String(r.district || ""), bg },
+          { v: String(r.commune_actual || ""), bg, bold: true },
+          mhCell(r.mh_actual),
+          { v: String(r.commune_plan || ""), bg },
+          mhCell(r.mh_plan),
+          { v: Number(r.visits || 0), bg: "#F0FDF4", color: "#15803D", bold: true, align: "center", numFmt: "int" },
+          { v: String(r.reason || ""), bg, color: "#475569" },
+        ];
+      }),
+      [
+        { v: `Grand Total (${filtered.length.toLocaleString()} rows)`, bg: "#E2E8F0", bold: true, align: "right" },
+        ...Array(10).fill({ v: "", bg: "#E2E8F0" }),
+        { v: totalVisits, bg: "#DCFCE7", color: "#166534", bold: true, align: "center", numFmt: "int" },
+        { v: "", bg: "#E2E8F0" },
+      ],
+    ];
+    downloadXlsx(`Count_Visit_by_Commune_${start}_${end}.xlsx`, [
+      {
+        name: "Count Visit by Commune",
+        rows,
+        merges: [
+          [1, 1, 1, 13],
+          [rows.length, 1, rows.length, 11],
+        ],
+        colWidths: [6, 12, 22, 9, 10, 18, 18, 22, 20, 22, 20, 12, 30],
+        freeze: { rows: 2, cols: 0 },
+      },
+    ]);
   };
 
   return (

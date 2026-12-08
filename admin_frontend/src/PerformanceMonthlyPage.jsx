@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { DownloadSimple, MagnifyingGlass } from "@phosphor-icons/react";
 import { sessionFetch } from "./dashboardSession.js";
 import SearchableSelect from "./SearchableSelect.jsx";
-import { downloadStyledExcel, escHtml } from "./styledExcelExport.js";
+import { downloadXlsx } from "./styledExcelExport.js";
 
 async function adminApi(path) {
   let res = await sessionFetch(path);
@@ -98,36 +98,68 @@ export default function PerformanceMonthlyPage({ onSwitchSubPage }) {
 
   function exportExcel() {
     if (!filteredRows.length || !days.length) return;
-    const row1 = `<tr>
-      <th colspan="5" style="background:#ea580c;color:#ffffff;font-weight:bold;font-size:12pt;text-align:center;">${escHtml(monthLabel)}</th>
-      <th colspan="5" style="background:#64748b;color:#ffffff;font-weight:bold;text-align:center;">Monthly Summary</th>
-      ${days.map((d) => `<th colspan="3" style="background:${d.is_sun ? "#fee2e2" : "#f8fafc"};color:${d.is_sun ? "#b91c1c" : "#334155"};font-weight:bold;text-align:center;">${escHtml(d.dow)}</th>`).join("")}
-    </tr>`;
-    const row2 = `<tr>
-      <th style="background:#e2e8d8;font-weight:bold;text-align:center;">Region</th>
-      <th style="background:#e2e8d8;font-weight:bold;text-align:center;">Dealer</th>
-      <th style="background:#e2e8d8;font-weight:bold;text-align:center;">ID</th>
-      <th style="background:#e2e8d8;font-weight:bold;text-align:left;">Name</th>
-      <th style="background:#e2e8d8;font-weight:bold;text-align:center;">Position</th>
-      <th style="background:#e2e8d8;font-weight:bold;text-align:center;">Less 20 Visit</th>
-      <th style="background:#e2e8d8;font-weight:bold;text-align:center;">Over 20 Visit</th>
-      <th style="background:#e2e8d8;font-weight:bold;text-align:center;">Total Visit</th>
-      <th style="background:#e2e8d8;color:#b91c1c;font-weight:bold;text-align:center;">Late Visit (8:30am)</th>
-      <th style="background:#e2e8d8;color:#b91c1c;font-weight:bold;text-align:center;">Early Visit (4:30pm)</th>
-      ${days.map((d) => `<th colspan="3" style="background:${d.is_sun ? "#fecaca" : "#cbd5e1"};color:${d.is_sun ? "#991b1b" : "#0f172a"};font-weight:bold;text-align:center;">${d.day}</th>`).join("")}
-    </tr>`;
-    const row3 = `<tr>
-      <th colspan="5" style="background:#f1f5f9;color:#475569;font-weight:bold;text-align:right;">Total (${filteredRows.length} SO)</th>
-      <th class="num" style="background:#fef2f2;color:#b91c1c;font-weight:bold;text-align:center;">${totals.less_20_visit}</th>
-      <th class="num" style="background:#f0fdf4;color:#15803d;font-weight:bold;text-align:center;">${totals.over_20_visit}</th>
-      <th class="num" style="background:#f8fafc;color:#0f172a;font-weight:bold;text-align:center;">${totals.total_visit}</th>
-      <th class="num" style="background:#fffbeb;color:#b45309;font-weight:bold;text-align:center;">${totals.late_visit_830}</th>
-      <th class="num" style="background:#fef2f2;color:#b91c1c;font-weight:bold;text-align:center;">${totals.early_visit_430}</th>
-      ${days.map(() => `<th style="background:#fef3c7;color:#92400e;font-weight:bold;text-align:center;">Visit</th><th style="background:#f0fdf4;color:#166534;font-weight:bold;text-align:center;">Start</th><th style="background:#e0f2fe;color:#075985;font-weight:bold;text-align:center;">Finish</th>`).join("")}
-    </tr>`;
+    const merges = [
+      [1, 1, 1, 5],
+      [1, 6, 1, 10],
+      [3, 1, 3, 5],
+    ];
+    const row1 = [
+      { v: monthLabel, bg: "#EA580C", color: "#FFFFFF", bold: true, size: 12, align: "center" },
+      ...Array(4).fill({ v: "", bg: "#EA580C" }),
+      { v: "Monthly Summary", bg: "#64748B", color: "#FFFFFF", bold: true, align: "center" },
+      ...Array(4).fill({ v: "", bg: "#64748B" }),
+    ];
+    const row2 = [
+      { v: "Region", bg: "#E2E8D8", bold: true, align: "center" },
+      { v: "Dealer", bg: "#E2E8D8", bold: true, align: "center" },
+      { v: "ID", bg: "#E2E8D8", bold: true, align: "center" },
+      { v: "Name", bg: "#E2E8D8", bold: true, align: "left" },
+      { v: "Position", bg: "#E2E8D8", bold: true, align: "center" },
+      { v: "Less 20 Visit", bg: "#E2E8D8", bold: true, align: "center" },
+      { v: "Over 20 Visit", bg: "#E2E8D8", bold: true, align: "center" },
+      { v: "Total Visit", bg: "#E2E8D8", bold: true, align: "center" },
+      { v: "Late Visit (8:30am)", bg: "#E2E8D8", color: "#B91C1C", bold: true, align: "center" },
+      { v: "Early Visit (4:30pm)", bg: "#E2E8D8", color: "#B91C1C", bold: true, align: "center" },
+    ];
+    const row3 = [
+      { v: `Total (${filteredRows.length} SO)`, bg: "#F1F5F9", color: "#475569", bold: true, align: "right" },
+      ...Array(4).fill({ v: "", bg: "#F1F5F9" }),
+      { v: totals.less_20_visit, bg: "#FEF2F2", color: "#B91C1C", bold: true, align: "center", numFmt: "int" },
+      { v: totals.over_20_visit, bg: "#F0FDF4", color: "#15803D", bold: true, align: "center", numFmt: "int" },
+      { v: totals.total_visit, bg: "#F8FAFC", color: "#0F172A", bold: true, align: "center", numFmt: "int" },
+      { v: totals.late_visit_830, bg: "#FFFBEB", color: "#B45309", bold: true, align: "center", numFmt: "int" },
+      { v: totals.early_visit_430, bg: "#FEF2F2", color: "#B91C1C", bold: true, align: "center", numFmt: "int" },
+    ];
+    days.forEach((d, idx) => {
+      const cStart = 11 + idx * 3;
+      merges.push([1, cStart, 1, cStart + 2], [2, cStart, 2, cStart + 2]);
+      const dowBg = d.is_sun ? "#FEE2E2" : "#F8FAFC";
+      const dowCol = d.is_sun ? "#B91C1C" : "#334155";
+      const numBg = d.is_sun ? "#FECACA" : "#CBD5E1";
+      const numCol = d.is_sun ? "#991B1B" : "#0F172A";
+      row1.push({ v: d.dow, bg: dowBg, color: dowCol, bold: true, align: "center" }, { v: "", bg: dowBg }, { v: "", bg: dowBg });
+      row2.push({ v: d.day, bg: numBg, color: numCol, bold: true, align: "center" }, { v: "", bg: numBg }, { v: "", bg: numBg });
+      row3.push(
+        { v: "Visit", bg: "#FEF3C7", color: "#92400E", bold: true, align: "center" },
+        { v: "Start", bg: "#F0FDF4", color: "#166534", bold: true, align: "center" },
+        { v: "Finish", bg: "#E0F2FE", color: "#075985", bold: true, align: "center" }
+      );
+    });
     const body = filteredRows.map((r, idx) => {
-      const bg = idx % 2 === 0 ? "#ffffff" : "#f8fafc";
-      const dayCells = days.map((d) => {
+      const bg = idx % 2 === 0 ? "#FFFFFF" : "#F8FAFC";
+      const row = [
+        { v: r.region, bg, bold: true, align: "center" },
+        { v: r.dealer, bg, bold: true, align: "center" },
+        { v: String(r.employee_id || "—"), bg, align: "center" },
+        { v: r.name, bg, bold: true },
+        { v: r.position, bg, align: "center" },
+        { v: r.less_20_visit, bg, color: r.less_20_visit > 0 ? "#B91C1C" : "#94A3B8", bold: true, align: "center", numFmt: "int" },
+        { v: r.over_20_visit, bg, color: r.over_20_visit > 0 ? "#15803D" : "#94A3B8", bold: true, align: "center", numFmt: "int" },
+        { v: r.total_visit, bg, color: "#0F172A", bold: true, align: "center", numFmt: "int" },
+        { v: r.late_visit_830, bg, color: r.late_visit_830 > 0 ? "#B45309" : "#94A3B8", bold: true, align: "center", numFmt: "int" },
+        { v: r.early_visit_430, bg, color: r.early_visit_430 > 0 ? "#B91C1C" : "#94A3B8", bold: true, align: "center", numFmt: "int" },
+      ];
+      days.forEach((d) => {
         const c = r.days?.[d.day] || r.days?.[String(d.day)];
         const v = c?.v || 0;
         const s = c?.s || "";
@@ -135,31 +167,25 @@ export default function PerformanceMonthlyPage({ onSwitchSubPage }) {
         const isAl = Boolean(c?.al && v === 0);
         const isLate = v > 0 && s > "08:30";
         const isEarly = v > 0 && f < "16:30";
-        const vBg = isAl ? "#eff6ff" : v >= 20 ? "#dcfce7" : v > 0 ? "#fee2e2" : d.is_sun ? "#fafafa" : bg;
-        const vColor = isAl ? "#1d4ed8" : v >= 20 ? "#166534" : v > 0 ? "#b91c1c" : "#94a3b8";
-        return `<td style="background:${vBg};color:${vColor};font-weight:${v > 0 || isAl ? "bold" : "normal"};text-align:center;">${isAl ? "AL" : v > 0 ? v : ""}</td>`
-          + `<td class="txt" style="background:${d.is_sun && !v ? "#fafafa" : bg};color:${isLate ? "#dc2626" : "#334155"};font-weight:${isLate ? "bold" : "normal"};text-align:center;">${escHtml(s)}</td>`
-          + `<td class="txt" style="background:${d.is_sun && !v ? "#fafafa" : bg};color:${isEarly ? "#dc2626" : "#334155"};font-weight:${isEarly ? "bold" : "normal"};text-align:center;">${escHtml(f)}</td>`;
-      }).join("");
-      return `<tr>
-        <td style="background:${bg};font-weight:bold;text-align:center;">${escHtml(r.region)}</td>
-        <td style="background:${bg};font-weight:bold;text-align:center;">${escHtml(r.dealer)}</td>
-        <td class="txt" style="background:${bg};text-align:center;">${escHtml(r.employee_id || "—")}</td>
-        <td style="background:${bg};font-weight:bold;">${escHtml(r.name)}</td>
-        <td style="background:${bg};text-align:center;">${escHtml(r.position)}</td>
-        <td class="num" style="background:${bg};color:${r.less_20_visit > 0 ? "#b91c1c" : "#94a3b8"};font-weight:bold;text-align:center;">${r.less_20_visit}</td>
-        <td class="num" style="background:${bg};color:${r.over_20_visit > 0 ? "#15803d" : "#94a3b8"};font-weight:bold;text-align:center;">${r.over_20_visit}</td>
-        <td class="num" style="background:${bg};color:#0f172a;font-weight:bold;text-align:center;">${r.total_visit}</td>
-        <td class="num" style="background:${bg};color:${r.late_visit_830 > 0 ? "#b45309" : "#94a3b8"};font-weight:bold;text-align:center;">${r.late_visit_830}</td>
-        <td class="num" style="background:${bg};color:${r.early_visit_430 > 0 ? "#b91c1c" : "#94a3b8"};font-weight:bold;text-align:center;">${r.early_visit_430}</td>
-        ${dayCells}
-      </tr>`;
-    }).join("");
-    downloadStyledExcel({
-      filename: `SO_Monthly_Visit_Matrix_${month}.xls`,
-      sheetName: `Matrix ${monthLabel}`,
-      tableHtml: `<table><thead>${row1}${row2}${row3}</thead><tbody>${body}</tbody></table>`,
+        const vBg = isAl ? "#EFF6FF" : v >= 20 ? "#DCFCE7" : v > 0 ? "#FEE2E2" : d.is_sun ? "#FAFAFA" : bg;
+        const vCol = isAl ? "#1D4ED8" : v >= 20 ? "#166534" : v > 0 ? "#B91C1C" : "#94A3B8";
+        row.push(
+          { v: isAl ? "AL" : v > 0 ? v : "", bg: vBg, color: vCol, bold: v > 0 || isAl, align: "center" },
+          { v: s, bg: d.is_sun && !v ? "#FAFAFA" : bg, color: isLate ? "#DC2626" : "#334155", bold: isLate, align: "center" },
+          { v: f, bg: d.is_sun && !v ? "#FAFAFA" : bg, color: isEarly ? "#DC2626" : "#334155", bold: isEarly, align: "center" }
+        );
+      });
+      return row;
     });
+    downloadXlsx(`SO_Monthly_Visit_Matrix_${month}.xlsx`, [
+      {
+        name: `Matrix ${monthLabel}`,
+        rows: [row1, row2, row3, ...body],
+        merges,
+        colWidths: [8, 9, 13, 22, 9, 12, 12, 11, 15, 15, ...days.flatMap(() => [6, 7, 7])],
+        freeze: { rows: 3, cols: 5 },
+      },
+    ]);
   }
 
   // Sticky left column offsets (px)

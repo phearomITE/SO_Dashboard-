@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { DownloadSimple, MagnifyingGlass } from "@phosphor-icons/react";
 import { sessionFetch } from "./dashboardSession.js";
-import { downloadStyledExcel, escHtml } from "./styledExcelExport.js";
+import { downloadXlsx } from "./styledExcelExport.js";
 
 async function adminApi(path) {
   let res = await sessionFetch(path);
@@ -110,61 +110,110 @@ export default function PerformanceComparisonPage({ onSwitchSubPage }) {
   function exportExcel() {
     if (!data) return;
     const momCell = (pct) => {
-      if (pct == null) return `<td style="background:#f1f5f9;color:#64748b;text-align:center;">—</td>`;
+      if (pct == null) return { v: "—", bg: "#F1F5F9", color: "#64748B", align: "center" };
       const st = pct >= 25
-        ? "background:#fee2e2;color:#b91c1c;font-weight:bold;"
+        ? { bg: "#FEE2E2", color: "#B91C1C" }
         : pct > 0
-          ? "background:#fef3c7;color:#92400e;font-weight:bold;"
+          ? { bg: "#FEF3C7", color: "#92400E" }
           : pct === 0
-            ? "background:#f1f5f9;color:#475569;font-weight:bold;"
-            : "background:#dcfce7;color:#15803d;font-weight:bold;";
-      return `<td style="${st}text-align:center;">${pct > 0 ? "+" : ""}${pct}%</td>`;
+            ? { bg: "#F1F5F9", color: "#475569" }
+            : { bg: "#DCFCE7", color: "#15803D" };
+      return { v: `${pct > 0 ? "+" : ""}${pct}%`, ...st, bold: true, align: "center" };
     };
-    const blocks = [];
-    // 1. All 4 Region Comparison Tables
+    const mCount = visibleMonths.length;
+    const totalCols = mCount + 3;
+
+    // Sheet 1: Region Comparison (all 4 metrics)
+    const regRows = [
+      [{ v: `Comparison Issue Monthly ${year} — By Region`, bg: "#1E3A4C", color: "#FFFFFF", bold: true, size: 13 }, ...Array(totalCols - 1).fill({ v: "", bg: "#1E3A4C" })],
+    ];
+    const regMerges = [[1, 1, 1, totalCols]];
     for (const m of METRICS) {
       const tbl = data.by_region?.[m.key];
       if (!tbl) continue;
-      const head = `<tr><th colspan="${visibleMonths.length + 3}" style="background:${m.color};color:#ffffff;font-weight:bold;text-align:left;font-size:11pt;">${escHtml(m.title)} — By Region</th></tr>
-        <tr><th style="background:#f1f5f9;font-weight:bold;">Region</th>${visibleMonths.map((idx) => `<th style="background:#f1f5f9;font-weight:bold;text-align:right;">${MONTH_LABELS[idx - 1]}</th>`).join("")}<th style="background:#f1f5f9;font-weight:bold;text-align:right;">Total</th><th style="background:#f1f5f9;font-weight:bold;text-align:center;">MoM %</th></tr>`;
-      const rowsHtml = (tbl.rows || []).map((r, i) => {
-        const bg = i % 2 === 0 ? "#ffffff" : "#f8fafc";
-        return `<tr><td style="background:#ecfdf5;color:#065f46;font-weight:bold;text-align:center;">${escHtml(r.region)}</td>${visibleMonths.map((idx) => `<td class="num" style="background:${bg};text-align:right;">${r.months[idx - 1] || 0}</td>`).join("")}<td class="num" style="background:${m.bgSoft};font-weight:bold;text-align:right;">${r.total}</td>${momCell(r.mom_pct)}</tr>`;
-      }).join("");
-      const totHtml = `<tr><td style="background:#e2e8f0;font-weight:bold;">Total</td>${visibleMonths.map((idx) => `<td class="num" style="background:#e2e8f0;font-weight:bold;text-align:right;">${tbl.totals[idx - 1] || 0}</td>`).join("")}<td class="num" style="background:#e2e8f0;font-weight:bold;text-align:right;">${tbl.grand_total}</td>${momCell(tbl.total_mom_pct)}</tr>`;
-      blocks.push(`<table><thead>${head}</thead><tbody>${rowsHtml}${totHtml}</tbody></table><br/>`);
+      regRows.push([]);
+      const hdrIdx = regRows.length + 1;
+      regMerges.push([hdrIdx, 1, hdrIdx, totalCols]);
+      regRows.push([{ v: `${m.title} — By Region`, bg: m.color, color: "#FFFFFF", bold: true, size: 11 }, ...Array(totalCols - 1).fill({ v: "", bg: m.color })]);
+      regRows.push([
+        { v: "Region", bg: "#F1F5F9", bold: true, align: "center" },
+        ...visibleMonths.map((idx) => ({ v: MONTH_LABELS[idx - 1], bg: "#F1F5F9", bold: true, align: "right" })),
+        { v: "Total", bg: "#F1F5F9", bold: true, align: "right" },
+        { v: "MoM %", bg: "#F1F5F9", bold: true, align: "center" },
+      ]);
+      (tbl.rows || []).forEach((r, i) => {
+        const bg = i % 2 === 0 ? "#FFFFFF" : "#F8FAFC";
+        regRows.push([
+          { v: r.region, bg: "#ECFDF5", color: "#065F46", bold: true, align: "center" },
+          ...visibleMonths.map((idx) => ({ v: r.months[idx - 1] || 0, bg, align: "right", numFmt: "int" })),
+          { v: r.total, bg: m.bgSoft, bold: true, align: "right", numFmt: "int" },
+          momCell(r.mom_pct),
+        ]);
+      });
+      regRows.push([
+        { v: "Total", bg: "#E2E8F0", bold: true },
+        ...visibleMonths.map((idx) => ({ v: tbl.totals[idx - 1] || 0, bg: "#E2E8F0", bold: true, align: "right", numFmt: "int" })),
+        { v: tbl.grand_total, bg: "#E2E8F0", bold: true, align: "right", numFmt: "int" },
+        momCell(tbl.total_mom_pct),
+      ]);
     }
-    // 2. Written Reasons Breakdown
-    if (reasonRows.length) {
-      const rHead = `<tr><th colspan="${visibleMonths.length + 3}" style="background:#dc2626;color:#ffffff;font-weight:bold;text-align:left;font-size:11pt;">Miss Report in 30 min (Delay Report 1H) — Written Reason Breakdown</th></tr>
-        <tr><th style="background:#f1f5f9;font-weight:bold;text-align:left;">Issue / Reason Category</th>${visibleMonths.map((idx) => `<th style="background:#f1f5f9;font-weight:bold;text-align:right;">${MONTH_LABELS[idx - 1]}</th>`).join("")}<th style="background:#f1f5f9;font-weight:bold;text-align:right;">Total</th><th style="background:#f1f5f9;font-weight:bold;text-align:center;">Share</th></tr>`;
-      const rBody = reasonRows.map((r, i) => {
-        const bg = i % 2 === 0 ? "#ffffff" : "#f8fafc";
-        const share = reasonGrand > 0 ? Math.round((r.total / reasonGrand) * 100) : 0;
-        return `<tr><td style="background:${bg};font-weight:bold;">${escHtml(r.issue)}</td>${visibleMonths.map((idx) => `<td class="num" style="background:${bg};text-align:right;">${r.months[idx - 1] || 0}</td>`).join("")}<td class="num" style="background:#fef2f2;font-weight:bold;text-align:right;">${r.total}</td><td style="background:${bg};text-align:center;font-weight:bold;">${share}%</td></tr>`;
-      }).join("");
-      const rTot = `<tr><td style="background:#e2e8f0;font-weight:bold;">Total</td>${visibleMonths.map((idx) => `<td class="num" style="background:#e2e8f0;font-weight:bold;text-align:right;">${data?.reasons?.totals?.[idx - 1] || 0}</td>`).join("")}<td class="num" style="background:#e2e8f0;font-weight:bold;text-align:right;">${reasonGrand}</td><td style="background:#e2e8f0;font-weight:bold;text-align:center;">100%</td></tr>`;
-      blocks.push(`<table><thead>${rHead}</thead><tbody>${rBody}${rTot}</tbody></table><br/>`);
-    }
-    // 3. Active Dealer Breakdown by Region
-    const dlrMap = data.by_dealer?.[dealerMetric] || {};
-    const dlrHead = `<tr><th colspan="${visibleMonths.length + 3}" style="background:${activeDealerMetricObj.color};color:#ffffff;font-weight:bold;text-align:left;font-size:11pt;">${escHtml(activeDealerMetricObj.title)} — By Dealer (R1–R8)</th></tr>
-      <tr><th style="background:#f1f5f9;font-weight:bold;">Region</th><th style="background:#f1f5f9;font-weight:bold;">Dealer</th>${visibleMonths.map((idx) => `<th style="background:#f1f5f9;font-weight:bold;text-align:right;">${MONTH_LABELS[idx - 1]}</th>`).join("")}<th style="background:#f1f5f9;font-weight:bold;text-align:right;">Total</th></tr>`;
-    const dlrRowsHtml = Object.keys(dlrMap).sort().flatMap((reg) =>
-      (dlrMap[reg]?.rows || []).map((r, i) => {
-        const bg = i % 2 === 0 ? "#ffffff" : "#f8fafc";
-        return `<tr><td style="background:#ecfdf5;color:#065f46;font-weight:bold;text-align:center;">${escHtml(reg)}</td><td style="background:#f0f9ff;color:#075985;font-weight:bold;text-align:center;">${escHtml(r.dealer)}</td>${visibleMonths.map((idx) => `<td class="num" style="background:${bg};text-align:right;">${r.months[idx - 1] || 0}</td>`).join("")}<td class="num" style="background:${activeDealerMetricObj.bgSoft};font-weight:bold;text-align:right;">${r.total}</td></tr>`;
-      })
-    ).join("");
-    blocks.push(`<table><thead>${dlrHead}</thead><tbody>${dlrRowsHtml}</tbody></table>`);
 
-    downloadStyledExcel({
-      filename: `Comparison_Issue_Monthly_${year}.xls`,
-      sheetName: `Comparison ${year}`,
-      title: `Comparison Issue Monthly ${year}`,
-      subtitle: `Months: ${visibleMonths.map((m) => MONTH_LABELS[m - 1]).join(" - ")} ${year}`,
-      tableHtml: blocks.join(""),
+    // Sheet 2: Dealer Breakdown
+    const dlrCols = mCount + 3;
+    const dlrMap = data.by_dealer?.[dealerMetric] || {};
+    const dlrRows = [
+      [{ v: `${activeDealerMetricObj.title} — By Dealer (R1–R8) ${year}`, bg: activeDealerMetricObj.color, color: "#FFFFFF", bold: true, size: 12 }, ...Array(dlrCols - 1).fill({ v: "", bg: activeDealerMetricObj.color })],
+      [
+        { v: "Region", bg: "#F1F5F9", bold: true, align: "center" },
+        { v: "Dealer", bg: "#F1F5F9", bold: true, align: "center" },
+        ...visibleMonths.map((idx) => ({ v: MONTH_LABELS[idx - 1], bg: "#F1F5F9", bold: true, align: "right" })),
+        { v: "Total", bg: "#F1F5F9", bold: true, align: "right" },
+      ],
+    ];
+    Object.keys(dlrMap).sort().forEach((reg) => {
+      (dlrMap[reg]?.rows || []).forEach((r, i) => {
+        const bg = i % 2 === 0 ? "#FFFFFF" : "#F8FAFC";
+        dlrRows.push([
+          { v: reg, bg: "#ECFDF5", color: "#065F46", bold: true, align: "center" },
+          { v: r.dealer, bg: "#F0F9FF", color: "#075985", bold: true, align: "center" },
+          ...visibleMonths.map((idx) => ({ v: r.months[idx - 1] || 0, bg, align: "right", numFmt: "int" })),
+          { v: r.total, bg: activeDealerMetricObj.bgSoft, bold: true, align: "right", numFmt: "int" },
+        ]);
+      });
     });
+
+    // Sheet 3: Written Reasons
+    const rsnRows = [
+      [{ v: `Miss Report in 30 min (Delay Report 1H) — Written Reasons ${year}`, bg: "#DC2626", color: "#FFFFFF", bold: true, size: 12 }, ...Array(totalCols - 1).fill({ v: "", bg: "#DC2626" })],
+      [
+        { v: "Issue / Reason Category", bg: "#F1F5F9", bold: true },
+        ...visibleMonths.map((idx) => ({ v: MONTH_LABELS[idx - 1], bg: "#F1F5F9", bold: true, align: "right" })),
+        { v: "Total", bg: "#F1F5F9", bold: true, align: "right" },
+        { v: "Share", bg: "#F1F5F9", bold: true, align: "center" },
+      ],
+      ...reasonRows.map((r, i) => {
+        const bg = i % 2 === 0 ? "#FFFFFF" : "#F8FAFC";
+        const share = reasonGrand > 0 ? Math.round((r.total / reasonGrand) * 100) : 0;
+        return [
+          { v: r.issue, bg, bold: true },
+          ...visibleMonths.map((idx) => ({ v: r.months[idx - 1] || 0, bg, align: "right", numFmt: "int" })),
+          { v: r.total, bg: "#FEF2F2", bold: true, align: "right", numFmt: "int" },
+          { v: `${share}%`, bg, bold: true, align: "center" },
+        ];
+      }),
+      [
+        { v: "Total", bg: "#E2E8F0", bold: true },
+        ...visibleMonths.map((idx) => ({ v: data?.reasons?.totals?.[idx - 1] || 0, bg: "#E2E8F0", bold: true, align: "right", numFmt: "int" })),
+        { v: reasonGrand, bg: "#E2E8F0", bold: true, align: "right", numFmt: "int" },
+        { v: "100%", bg: "#E2E8F0", bold: true, align: "center" },
+      ],
+    ];
+
+    downloadXlsx(`Comparison_Issue_Monthly_${year}.xlsx`, [
+      { name: "Region Comparison", rows: regRows, merges: regMerges, colWidths: [14, ...Array(mCount).fill(10), 12, 12], freeze: { rows: 1 } },
+      { name: "Dealer Breakdown", rows: dlrRows, merges: [[1, 1, 1, dlrCols]], colWidths: [10, 12, ...Array(mCount).fill(10), 12], freeze: { rows: 2 } },
+      { name: "Written Reasons", rows: rsnRows, merges: [[1, 1, 1, totalCols]], colWidths: [26, ...Array(mCount).fill(10), 12, 10], freeze: { rows: 2 } },
+    ]);
   }
 
   const latestM = data?.latest_month || 12;
