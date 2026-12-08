@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { DownloadSimple, MagnifyingGlass } from "@phosphor-icons/react";
 import { sessionFetch } from "./dashboardSession.js";
 import SearchableSelect from "./SearchableSelect.jsx";
+import { downloadStyledExcel, escHtml } from "./styledExcelExport.js";
 
 async function adminApi(path) {
   let res = await sessionFetch(path);
@@ -16,7 +17,17 @@ async function adminApi(path) {
   return res.json();
 }
 
-const REGIONS = ["R1", "R2", "R3", "R4", "R5", "R6", "R7", "R8"];
+const DEALER_GROUPS = {
+  R1: ["CA1", "CA2", "CA3", "CA4", "CA5", "CA6", "CA7", "CA8", "CA9", "PTM6"],
+  R2: ["BTI6", "CPH2", "KDL1", "KHT3", "KRV5", "KSV5", "KTB1", "PKB4", "PMR5", "SVA7", "SVR4", "TAK2"],
+  R3: ["CUK7", "KKG3", "KPS7", "KPT2", "KSM1", "KSP3", "KTR4", "PNP6", "SRA5", "TPG2"],
+  R4: ["BTB1", "BVL6", "KCG4", "KTL6", "MRS5", "PLN4", "PPT3", "PUS5", "VVG1"],
+  R5: ["BMC2", "CHK6", "KRG7", "KTH2", "KTM8", "PPR8", "PUK7", "SRP1"],
+  R6: ["BTY8", "KCM1", "MMT3", "STT4", "TKM2"],
+  R7: ["BKE7", "KRT1", "KSA5", "MDK2", "RTK4", "SNL6", "STR3"],
+  R8: ["AVG4", "CKS1", "PVH3", "SMR5"],
+};
+const REGIONS = Object.keys(DEALER_GROUPS);
 
 export default function PerformanceMonthlyPage({ onSwitchSubPage }) {
   const defaultMonth = new Intl.DateTimeFormat("en-CA", {
@@ -49,9 +60,18 @@ export default function PerformanceMonthlyPage({ onSwitchSubPage }) {
   }, [month, region, dealer]);
 
   const dealerOptions = useMemo(() => {
-    const set = new Set((data?.rows || []).map((r) => r.dealer).filter(Boolean));
-    return ["All Dealers", ...[...set].sort()];
-  }, [data]);
+    const base = region !== "All Regions" ? (DEALER_GROUPS[region] || []) : Object.values(DEALER_GROUPS).flat();
+    const extra = (data?.rows || []).map((r) => r.dealer).filter(Boolean);
+    return ["All Dealers", ...[...new Set([...base, ...extra])].sort()];
+  }, [region, data]);
+
+  const hasActiveFilter = region !== "All Regions" || dealer !== "All Dealers" || position !== "All" || search.trim() !== "";
+  const clearFilters = () => {
+    setRegion("All Regions");
+    setDealer("All Dealers");
+    setPosition("All");
+    setSearch("");
+  };
 
   const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -76,36 +96,70 @@ export default function PerformanceMonthlyPage({ onSwitchSubPage }) {
   const days = data?.days || [];
   const monthLabel = data?.month_label || month;
 
-  function exportCsv() {
+  function exportExcel() {
     if (!filteredRows.length || !days.length) return;
-    const escCsv = (v) => `"${String(v ?? "").replaceAll('"', '""')}"`;
-    const row1 = [monthLabel, "", "", "", "", "", "", "", "", "", ...days.flatMap((d) => [d.dow, "", ""])];
-    const row2 = [
-      "Region", "Dealer", "ID", "Name", "Position",
-      "Less 20 Visit", "Over 20 Visit", "Total Visit", "Late Visit (8:30am)", "Early Visit (4:30pm)",
-      ...days.flatMap((d) => [d.day, "", ""]),
-    ];
-    const row3 = [
-      "", "", "", "", "",
-      totals.less_20_visit, totals.over_20_visit, totals.total_visit, totals.late_visit_830, totals.early_visit_430,
-      ...days.flatMap(() => ["Visit", "Start", "Finish"]),
-    ];
-    const body = filteredRows.map((r) => [
-      r.region, r.dealer, r.employee_id, r.name, r.position,
-      r.less_20_visit, r.over_20_visit, r.total_visit, r.late_visit_830, r.early_visit_430,
-      ...days.flatMap((d) => {
+    const row1 = `<tr>
+      <th colspan="5" style="background:#ea580c;color:#ffffff;font-weight:bold;font-size:12pt;text-align:center;">${escHtml(monthLabel)}</th>
+      <th colspan="5" style="background:#64748b;color:#ffffff;font-weight:bold;text-align:center;">Monthly Summary</th>
+      ${days.map((d) => `<th colspan="3" style="background:${d.is_sun ? "#fee2e2" : "#f8fafc"};color:${d.is_sun ? "#b91c1c" : "#334155"};font-weight:bold;text-align:center;">${escHtml(d.dow)}</th>`).join("")}
+    </tr>`;
+    const row2 = `<tr>
+      <th style="background:#e2e8d8;font-weight:bold;text-align:center;">Region</th>
+      <th style="background:#e2e8d8;font-weight:bold;text-align:center;">Dealer</th>
+      <th style="background:#e2e8d8;font-weight:bold;text-align:center;">ID</th>
+      <th style="background:#e2e8d8;font-weight:bold;text-align:left;">Name</th>
+      <th style="background:#e2e8d8;font-weight:bold;text-align:center;">Position</th>
+      <th style="background:#e2e8d8;font-weight:bold;text-align:center;">Less 20 Visit</th>
+      <th style="background:#e2e8d8;font-weight:bold;text-align:center;">Over 20 Visit</th>
+      <th style="background:#e2e8d8;font-weight:bold;text-align:center;">Total Visit</th>
+      <th style="background:#e2e8d8;color:#b91c1c;font-weight:bold;text-align:center;">Late Visit (8:30am)</th>
+      <th style="background:#e2e8d8;color:#b91c1c;font-weight:bold;text-align:center;">Early Visit (4:30pm)</th>
+      ${days.map((d) => `<th colspan="3" style="background:${d.is_sun ? "#fecaca" : "#cbd5e1"};color:${d.is_sun ? "#991b1b" : "#0f172a"};font-weight:bold;text-align:center;">${d.day}</th>`).join("")}
+    </tr>`;
+    const row3 = `<tr>
+      <th colspan="5" style="background:#f1f5f9;color:#475569;font-weight:bold;text-align:right;">Total (${filteredRows.length} SO)</th>
+      <th class="num" style="background:#fef2f2;color:#b91c1c;font-weight:bold;text-align:center;">${totals.less_20_visit}</th>
+      <th class="num" style="background:#f0fdf4;color:#15803d;font-weight:bold;text-align:center;">${totals.over_20_visit}</th>
+      <th class="num" style="background:#f8fafc;color:#0f172a;font-weight:bold;text-align:center;">${totals.total_visit}</th>
+      <th class="num" style="background:#fffbeb;color:#b45309;font-weight:bold;text-align:center;">${totals.late_visit_830}</th>
+      <th class="num" style="background:#fef2f2;color:#b91c1c;font-weight:bold;text-align:center;">${totals.early_visit_430}</th>
+      ${days.map(() => `<th style="background:#fef3c7;color:#92400e;font-weight:bold;text-align:center;">Visit</th><th style="background:#f0fdf4;color:#166534;font-weight:bold;text-align:center;">Start</th><th style="background:#e0f2fe;color:#075985;font-weight:bold;text-align:center;">Finish</th>`).join("")}
+    </tr>`;
+    const body = filteredRows.map((r, idx) => {
+      const bg = idx % 2 === 0 ? "#ffffff" : "#f8fafc";
+      const dayCells = days.map((d) => {
         const c = r.days?.[d.day] || r.days?.[String(d.day)];
-        if (!c) return ["", "", ""];
-        if (c.al && !c.v) return ["AL", "", ""];
-        return [c.v || "", c.s || "", c.f || ""];
-      }),
-    ]);
-    const csv = [row1, row2, row3, ...body].map((line) => line.map(escCsv).join(",")).join("\n");
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" }));
-    a.download = `SO_Monthly_Visit_Matrix_${month}.csv`;
-    a.click();
-    URL.revokeObjectURL(a.href);
+        const v = c?.v || 0;
+        const s = c?.s || "";
+        const f = c?.f || "";
+        const isAl = Boolean(c?.al && v === 0);
+        const isLate = v > 0 && s > "08:30";
+        const isEarly = v > 0 && f < "16:30";
+        const vBg = isAl ? "#eff6ff" : v >= 20 ? "#dcfce7" : v > 0 ? "#fee2e2" : d.is_sun ? "#fafafa" : bg;
+        const vColor = isAl ? "#1d4ed8" : v >= 20 ? "#166534" : v > 0 ? "#b91c1c" : "#94a3b8";
+        return `<td style="background:${vBg};color:${vColor};font-weight:${v > 0 || isAl ? "bold" : "normal"};text-align:center;">${isAl ? "AL" : v > 0 ? v : ""}</td>`
+          + `<td class="txt" style="background:${d.is_sun && !v ? "#fafafa" : bg};color:${isLate ? "#dc2626" : "#334155"};font-weight:${isLate ? "bold" : "normal"};text-align:center;">${escHtml(s)}</td>`
+          + `<td class="txt" style="background:${d.is_sun && !v ? "#fafafa" : bg};color:${isEarly ? "#dc2626" : "#334155"};font-weight:${isEarly ? "bold" : "normal"};text-align:center;">${escHtml(f)}</td>`;
+      }).join("");
+      return `<tr>
+        <td style="background:${bg};font-weight:bold;text-align:center;">${escHtml(r.region)}</td>
+        <td style="background:${bg};font-weight:bold;text-align:center;">${escHtml(r.dealer)}</td>
+        <td class="txt" style="background:${bg};text-align:center;">${escHtml(r.employee_id || "—")}</td>
+        <td style="background:${bg};font-weight:bold;">${escHtml(r.name)}</td>
+        <td style="background:${bg};text-align:center;">${escHtml(r.position)}</td>
+        <td class="num" style="background:${bg};color:${r.less_20_visit > 0 ? "#b91c1c" : "#94a3b8"};font-weight:bold;text-align:center;">${r.less_20_visit}</td>
+        <td class="num" style="background:${bg};color:${r.over_20_visit > 0 ? "#15803d" : "#94a3b8"};font-weight:bold;text-align:center;">${r.over_20_visit}</td>
+        <td class="num" style="background:${bg};color:#0f172a;font-weight:bold;text-align:center;">${r.total_visit}</td>
+        <td class="num" style="background:${bg};color:${r.late_visit_830 > 0 ? "#b45309" : "#94a3b8"};font-weight:bold;text-align:center;">${r.late_visit_830}</td>
+        <td class="num" style="background:${bg};color:${r.early_visit_430 > 0 ? "#b91c1c" : "#94a3b8"};font-weight:bold;text-align:center;">${r.early_visit_430}</td>
+        ${dayCells}
+      </tr>`;
+    }).join("");
+    downloadStyledExcel({
+      filename: `SO_Monthly_Visit_Matrix_${month}.xls`,
+      sheetName: `Matrix ${monthLabel}`,
+      tableHtml: `<table><thead>${row1}${row2}${row3}</thead><tbody>${body}</tbody></table>`,
+    });
   }
 
   // Sticky left column offsets (px)
@@ -149,9 +203,9 @@ export default function PerformanceMonthlyPage({ onSwitchSubPage }) {
             <span>Month</span>
             <input type="month" value={month} onChange={(e) => setMonth(e.target.value)} />
           </label>
-          <button type="button" className="sa-btn-emerald" onClick={exportCsv} disabled={loading || !filteredRows.length}>
+          <button type="button" className="sa-btn-emerald" onClick={exportExcel} disabled={loading || !filteredRows.length}>
             <DownloadSimple size={16} weight="bold" />
-            <span>Export CSV</span>
+            <span>Export Excel</span>
           </button>
         </div>
       </div>
@@ -185,6 +239,9 @@ export default function PerformanceMonthlyPage({ onSwitchSubPage }) {
             <MagnifyingGlass size={15} />
             <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search ID, name, dealer…" />
           </div>
+          <button type="button" className="secondary" onClick={clearFilters} disabled={!hasActiveFilter} style={{ height: 36, padding: "0 12px" }}>
+            Clear
+          </button>
         </div>
       </div>
 
@@ -199,7 +256,7 @@ export default function PerformanceMonthlyPage({ onSwitchSubPage }) {
               fontVariantNumeric: "tabular-nums",
             }}
           >
-            <thead>
+            <thead style={{ position: "sticky", top: 0, zIndex: 10 }}>
               {/* Header Row 1: Month label | Summary | Weekdays */}
               <tr>
                 <th
@@ -207,8 +264,7 @@ export default function PerformanceMonthlyPage({ onSwitchSubPage }) {
                   style={{
                     position: "sticky",
                     left: 0,
-                    top: 0,
-                    zIndex: 6,
+                    zIndex: 12,
                     background: "#ea580c",
                     color: "#fff",
                     fontWeight: 800,
@@ -224,9 +280,6 @@ export default function PerformanceMonthlyPage({ onSwitchSubPage }) {
                 <th
                   colSpan={5}
                   style={{
-                    position: "sticky",
-                    top: 0,
-                    zIndex: 4,
                     background: "#94a3b8",
                     color: "#fff",
                     fontWeight: 700,
@@ -243,9 +296,6 @@ export default function PerformanceMonthlyPage({ onSwitchSubPage }) {
                     key={`dow-${d.day}`}
                     colSpan={3}
                     style={{
-                      position: "sticky",
-                      top: 0,
-                      zIndex: 4,
                       background: d.is_sun ? "#fee2e2" : "#f8fafc",
                       color: d.is_sun ? "#b91c1c" : "#334155",
                       fontWeight: 700,
@@ -262,24 +312,21 @@ export default function PerformanceMonthlyPage({ onSwitchSubPage }) {
 
               {/* Header Row 2: Column Titles | Day Numbers 1..31 */}
               <tr>
-                <th style={{ ...stickyCell(left.reg, colW.reg, "#e2e8d8"), top: 31, zIndex: 6, padding: "6px 4px", textAlign: "center", fontWeight: 700, borderBottom: "1px solid #cbd5e1" }}>Region</th>
-                <th style={{ ...stickyCell(left.dlr, colW.dlr, "#e2e8d8"), top: 31, zIndex: 6, padding: "6px 4px", textAlign: "center", fontWeight: 700, borderBottom: "1px solid #cbd5e1" }}>Dealer</th>
-                <th style={{ ...stickyCell(left.id, colW.id, "#e2e8d8"), top: 31, zIndex: 6, padding: "6px 4px", textAlign: "center", fontWeight: 700, borderBottom: "1px solid #cbd5e1" }}>ID</th>
-                <th style={{ ...stickyCell(left.name, colW.name, "#e2e8d8"), top: 31, zIndex: 6, padding: "6px 6px", textAlign: "left", fontWeight: 700, borderBottom: "1px solid #cbd5e1" }}>Name</th>
-                <th style={{ ...stickyCell(left.pos, colW.pos, "#e2e8d8"), top: 31, zIndex: 6, padding: "6px 4px", textAlign: "center", fontWeight: 700, borderRight: "2px solid #94a3b8", borderBottom: "1px solid #cbd5e1" }}>Position</th>
-                <th style={{ position: "sticky", top: 31, zIndex: 4, background: "#e2e8d8", padding: "6px 6px", textAlign: "center", fontWeight: 700, minWidth: 74, borderRight: "1px solid #cbd5e1", borderBottom: "1px solid #cbd5e1" }}>Less 20 Visit</th>
-                <th style={{ position: "sticky", top: 31, zIndex: 4, background: "#e2e8d8", padding: "6px 6px", textAlign: "center", fontWeight: 700, minWidth: 74, borderRight: "1px solid #cbd5e1", borderBottom: "1px solid #cbd5e1" }}>Over 20 Visit</th>
-                <th style={{ position: "sticky", top: 31, zIndex: 4, background: "#e2e8d8", padding: "6px 6px", textAlign: "center", fontWeight: 700, minWidth: 74, borderRight: "1px solid #cbd5e1", borderBottom: "1px solid #cbd5e1" }}>Total Visit</th>
-                <th style={{ position: "sticky", top: 31, zIndex: 4, background: "#e2e8d8", padding: "6px 6px", textAlign: "center", fontWeight: 700, minWidth: 82, color: "#b91c1c", borderRight: "1px solid #cbd5e1", borderBottom: "1px solid #cbd5e1" }}>Late Visit (8:30am)</th>
-                <th style={{ position: "sticky", top: 31, zIndex: 4, background: "#e2e8d8", padding: "6px 6px", textAlign: "center", fontWeight: 700, minWidth: 82, color: "#b91c1c", borderRight: "2px solid #64748b", borderBottom: "1px solid #cbd5e1" }}>Early Visit (4:30pm)</th>
+                <th style={{ ...stickyCell(left.reg, colW.reg, "#e2e8d8"), zIndex: 12, padding: "6px 4px", textAlign: "center", fontWeight: 700, borderBottom: "1px solid #cbd5e1" }}>Region</th>
+                <th style={{ ...stickyCell(left.dlr, colW.dlr, "#e2e8d8"), zIndex: 12, padding: "6px 4px", textAlign: "center", fontWeight: 700, borderBottom: "1px solid #cbd5e1" }}>Dealer</th>
+                <th style={{ ...stickyCell(left.id, colW.id, "#e2e8d8"), zIndex: 12, padding: "6px 4px", textAlign: "center", fontWeight: 700, borderBottom: "1px solid #cbd5e1" }}>ID</th>
+                <th style={{ ...stickyCell(left.name, colW.name, "#e2e8d8"), zIndex: 12, padding: "6px 6px", textAlign: "left", fontWeight: 700, borderBottom: "1px solid #cbd5e1" }}>Name</th>
+                <th style={{ ...stickyCell(left.pos, colW.pos, "#e2e8d8"), zIndex: 12, padding: "6px 4px", textAlign: "center", fontWeight: 700, borderRight: "2px solid #94a3b8", borderBottom: "1px solid #cbd5e1" }}>Position</th>
+                <th style={{ background: "#e2e8d8", padding: "6px 6px", textAlign: "center", fontWeight: 700, minWidth: 74, borderRight: "1px solid #cbd5e1", borderBottom: "1px solid #cbd5e1" }}>Less 20 Visit</th>
+                <th style={{ background: "#e2e8d8", padding: "6px 6px", textAlign: "center", fontWeight: 700, minWidth: 74, borderRight: "1px solid #cbd5e1", borderBottom: "1px solid #cbd5e1" }}>Over 20 Visit</th>
+                <th style={{ background: "#e2e8d8", padding: "6px 6px", textAlign: "center", fontWeight: 700, minWidth: 74, borderRight: "1px solid #cbd5e1", borderBottom: "1px solid #cbd5e1" }}>Total Visit</th>
+                <th style={{ background: "#e2e8d8", padding: "6px 6px", textAlign: "center", fontWeight: 700, minWidth: 82, color: "#b91c1c", borderRight: "1px solid #cbd5e1", borderBottom: "1px solid #cbd5e1" }}>Late Visit (8:30am)</th>
+                <th style={{ background: "#e2e8d8", padding: "6px 6px", textAlign: "center", fontWeight: 700, minWidth: 82, color: "#b91c1c", borderRight: "2px solid #64748b", borderBottom: "1px solid #cbd5e1" }}>Early Visit (4:30pm)</th>
                 {days.map((d) => (
                   <th
                     key={`num-${d.day}`}
                     colSpan={3}
                     style={{
-                      position: "sticky",
-                      top: 31,
-                      zIndex: 4,
                       background: d.is_sun ? "#fecaca" : "#cbd5e1",
                       color: d.is_sun ? "#991b1b" : "#0f172a",
                       fontWeight: 800,
@@ -296,19 +343,19 @@ export default function PerformanceMonthlyPage({ onSwitchSubPage }) {
 
               {/* Header Row 3: Grand Totals | Visit / Start / Finish */}
               <tr>
-                <th colSpan={5} style={{ position: "sticky", left: 0, top: 68, zIndex: 6, background: "#f1f5f9", padding: "5px 8px", textAlign: "right", fontWeight: 700, color: "#475569", borderRight: "2px solid #94a3b8", borderBottom: "2px solid #94a3b8" }}>
+                <th colSpan={5} style={{ position: "sticky", left: 0, zIndex: 12, background: "#f1f5f9", padding: "5px 8px", textAlign: "right", fontWeight: 700, color: "#475569", borderRight: "2px solid #94a3b8", borderBottom: "2px solid #94a3b8" }}>
                   Total ({filteredRows.length} SO)
                 </th>
-                <th style={{ position: "sticky", top: 68, zIndex: 4, background: "#fef2f2", color: "#b91c1c", fontWeight: 800, textAlign: "center", padding: "5px 4px", borderRight: "1px solid #cbd5e1", borderBottom: "2px solid #94a3b8" }}>{totals.less_20_visit.toLocaleString()}</th>
-                <th style={{ position: "sticky", top: 68, zIndex: 4, background: "#f0fdf4", color: "#15803d", fontWeight: 800, textAlign: "center", padding: "5px 4px", borderRight: "1px solid #cbd5e1", borderBottom: "2px solid #94a3b8" }}>{totals.over_20_visit.toLocaleString()}</th>
-                <th style={{ position: "sticky", top: 68, zIndex: 4, background: "#f8fafc", color: "#0f172a", fontWeight: 800, textAlign: "center", padding: "5px 4px", borderRight: "1px solid #cbd5e1", borderBottom: "2px solid #94a3b8" }}>{totals.total_visit.toLocaleString()}</th>
-                <th style={{ position: "sticky", top: 68, zIndex: 4, background: "#fffbeb", color: "#b45309", fontWeight: 800, textAlign: "center", padding: "5px 4px", borderRight: "1px solid #cbd5e1", borderBottom: "2px solid #94a3b8" }}>{totals.late_visit_830.toLocaleString()}</th>
-                <th style={{ position: "sticky", top: 68, zIndex: 4, background: "#fef2f2", color: "#b91c1c", fontWeight: 800, textAlign: "center", padding: "5px 4px", borderRight: "2px solid #64748b", borderBottom: "2px solid #94a3b8" }}>{totals.early_visit_430.toLocaleString()}</th>
+                <th style={{ background: "#fef2f2", color: "#b91c1c", fontWeight: 800, textAlign: "center", padding: "5px 4px", borderRight: "1px solid #cbd5e1", borderBottom: "2px solid #94a3b8" }}>{totals.less_20_visit.toLocaleString()}</th>
+                <th style={{ background: "#f0fdf4", color: "#15803d", fontWeight: 800, textAlign: "center", padding: "5px 4px", borderRight: "1px solid #cbd5e1", borderBottom: "2px solid #94a3b8" }}>{totals.over_20_visit.toLocaleString()}</th>
+                <th style={{ background: "#f8fafc", color: "#0f172a", fontWeight: 800, textAlign: "center", padding: "5px 4px", borderRight: "1px solid #cbd5e1", borderBottom: "2px solid #94a3b8" }}>{totals.total_visit.toLocaleString()}</th>
+                <th style={{ background: "#fffbeb", color: "#b45309", fontWeight: 800, textAlign: "center", padding: "5px 4px", borderRight: "1px solid #cbd5e1", borderBottom: "2px solid #94a3b8" }}>{totals.late_visit_830.toLocaleString()}</th>
+                <th style={{ background: "#fef2f2", color: "#b91c1c", fontWeight: 800, textAlign: "center", padding: "5px 4px", borderRight: "2px solid #64748b", borderBottom: "2px solid #94a3b8" }}>{totals.early_visit_430.toLocaleString()}</th>
                 {days.map((d) => (
                   <React.Fragment key={`sub-${d.day}`}>
-                    <th style={{ position: "sticky", top: 68, zIndex: 4, background: "#fef3c7", color: "#92400e", fontWeight: 700, textAlign: "center", padding: "5px 4px", minWidth: 38, borderRight: "1px solid #e2e8f0", borderBottom: "2px solid #94a3b8" }}>Visit</th>
-                    <th style={{ position: "sticky", top: 68, zIndex: 4, background: "#f0fdf4", color: "#166534", fontWeight: 700, textAlign: "center", padding: "5px 4px", minWidth: 44, borderRight: "1px solid #e2e8f0", borderBottom: "2px solid #94a3b8" }}>Start</th>
-                    <th style={{ position: "sticky", top: 68, zIndex: 4, background: "#e0f2fe", color: "#075985", fontWeight: 700, textAlign: "center", padding: "5px 4px", minWidth: 44, borderRight: "2px solid #94a3b8", borderBottom: "2px solid #94a3b8" }}>Finish</th>
+                    <th style={{ background: "#fef3c7", color: "#92400e", fontWeight: 700, textAlign: "center", padding: "5px 4px", minWidth: 38, borderRight: "1px solid #e2e8f0", borderBottom: "2px solid #94a3b8" }}>Visit</th>
+                    <th style={{ background: "#f0fdf4", color: "#166534", fontWeight: 700, textAlign: "center", padding: "5px 4px", minWidth: 44, borderRight: "1px solid #e2e8f0", borderBottom: "2px solid #94a3b8" }}>Start</th>
+                    <th style={{ background: "#e0f2fe", color: "#075985", fontWeight: 700, textAlign: "center", padding: "5px 4px", minWidth: 44, borderRight: "2px solid #94a3b8", borderBottom: "2px solid #94a3b8" }}>Finish</th>
                   </React.Fragment>
                 ))}
               </tr>

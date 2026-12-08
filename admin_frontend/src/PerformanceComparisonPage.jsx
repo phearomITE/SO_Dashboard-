@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { DownloadSimple, MagnifyingGlass } from "@phosphor-icons/react";
 import { sessionFetch } from "./dashboardSession.js";
+import { downloadStyledExcel, escHtml } from "./styledExcelExport.js";
 
 async function adminApi(path) {
   let res = await sessionFetch(path);
@@ -106,25 +107,64 @@ export default function PerformanceComparisonPage({ onSwitchSubPage }) {
     return arr;
   }, [data, monthMode]);
 
-  function exportCsv() {
+  function exportExcel() {
     if (!data) return;
-    const esc = (v) => `"${String(v ?? "").replaceAll('"', '""')}"`;
-    const lines = [[`Comparison Issue Monthly ${year}`]];
+    const momCell = (pct) => {
+      if (pct == null) return `<td style="background:#f1f5f9;color:#64748b;text-align:center;">—</td>`;
+      const st = pct >= 25
+        ? "background:#fee2e2;color:#b91c1c;font-weight:bold;"
+        : pct > 0
+          ? "background:#fef3c7;color:#92400e;font-weight:bold;"
+          : pct === 0
+            ? "background:#f1f5f9;color:#475569;font-weight:bold;"
+            : "background:#dcfce7;color:#15803d;font-weight:bold;";
+      return `<td style="${st}text-align:center;">${pct > 0 ? "+" : ""}${pct}%</td>`;
+    };
+    const blocks = [];
+    // 1. All 4 Region Comparison Tables
     for (const m of METRICS) {
       const tbl = data.by_region?.[m.key];
       if (!tbl) continue;
-      lines.push([], [m.title], ["Region", ...visibleMonths.map((idx) => MONTH_LABELS[idx - 1]), "Total", "MoM % Change"]);
-      for (const r of tbl.rows || []) {
-        lines.push([r.region, ...visibleMonths.map((idx) => r.months[idx - 1] || 0), r.total, r.mom_pct != null ? `${r.mom_pct}%` : "—"]);
-      }
-      lines.push(["Total", ...visibleMonths.map((idx) => tbl.totals[idx - 1] || 0), tbl.grand_total, tbl.total_mom_pct != null ? `${tbl.total_mom_pct}%` : "—"]);
+      const head = `<tr><th colspan="${visibleMonths.length + 3}" style="background:${m.color};color:#ffffff;font-weight:bold;text-align:left;font-size:11pt;">${escHtml(m.title)} — By Region</th></tr>
+        <tr><th style="background:#f1f5f9;font-weight:bold;">Region</th>${visibleMonths.map((idx) => `<th style="background:#f1f5f9;font-weight:bold;text-align:right;">${MONTH_LABELS[idx - 1]}</th>`).join("")}<th style="background:#f1f5f9;font-weight:bold;text-align:right;">Total</th><th style="background:#f1f5f9;font-weight:bold;text-align:center;">MoM %</th></tr>`;
+      const rowsHtml = (tbl.rows || []).map((r, i) => {
+        const bg = i % 2 === 0 ? "#ffffff" : "#f8fafc";
+        return `<tr><td style="background:#ecfdf5;color:#065f46;font-weight:bold;text-align:center;">${escHtml(r.region)}</td>${visibleMonths.map((idx) => `<td class="num" style="background:${bg};text-align:right;">${r.months[idx - 1] || 0}</td>`).join("")}<td class="num" style="background:${m.bgSoft};font-weight:bold;text-align:right;">${r.total}</td>${momCell(r.mom_pct)}</tr>`;
+      }).join("");
+      const totHtml = `<tr><td style="background:#e2e8f0;font-weight:bold;">Total</td>${visibleMonths.map((idx) => `<td class="num" style="background:#e2e8f0;font-weight:bold;text-align:right;">${tbl.totals[idx - 1] || 0}</td>`).join("")}<td class="num" style="background:#e2e8f0;font-weight:bold;text-align:right;">${tbl.grand_total}</td>${momCell(tbl.total_mom_pct)}</tr>`;
+      blocks.push(`<table><thead>${head}</thead><tbody>${rowsHtml}${totHtml}</tbody></table><br/>`);
     }
-    const csv = lines.map((row) => row.map(esc).join(",")).join("\n");
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" }));
-    a.download = `Comparison_Issue_Monthly_${year}.csv`;
-    a.click();
-    URL.revokeObjectURL(a.href);
+    // 2. Written Reasons Breakdown
+    if (reasonRows.length) {
+      const rHead = `<tr><th colspan="${visibleMonths.length + 3}" style="background:#dc2626;color:#ffffff;font-weight:bold;text-align:left;font-size:11pt;">Miss Report in 30 min (Delay Report 1H) — Written Reason Breakdown</th></tr>
+        <tr><th style="background:#f1f5f9;font-weight:bold;text-align:left;">Issue / Reason Category</th>${visibleMonths.map((idx) => `<th style="background:#f1f5f9;font-weight:bold;text-align:right;">${MONTH_LABELS[idx - 1]}</th>`).join("")}<th style="background:#f1f5f9;font-weight:bold;text-align:right;">Total</th><th style="background:#f1f5f9;font-weight:bold;text-align:center;">Share</th></tr>`;
+      const rBody = reasonRows.map((r, i) => {
+        const bg = i % 2 === 0 ? "#ffffff" : "#f8fafc";
+        const share = reasonGrand > 0 ? Math.round((r.total / reasonGrand) * 100) : 0;
+        return `<tr><td style="background:${bg};font-weight:bold;">${escHtml(r.issue)}</td>${visibleMonths.map((idx) => `<td class="num" style="background:${bg};text-align:right;">${r.months[idx - 1] || 0}</td>`).join("")}<td class="num" style="background:#fef2f2;font-weight:bold;text-align:right;">${r.total}</td><td style="background:${bg};text-align:center;font-weight:bold;">${share}%</td></tr>`;
+      }).join("");
+      const rTot = `<tr><td style="background:#e2e8f0;font-weight:bold;">Total</td>${visibleMonths.map((idx) => `<td class="num" style="background:#e2e8f0;font-weight:bold;text-align:right;">${data?.reasons?.totals?.[idx - 1] || 0}</td>`).join("")}<td class="num" style="background:#e2e8f0;font-weight:bold;text-align:right;">${reasonGrand}</td><td style="background:#e2e8f0;font-weight:bold;text-align:center;">100%</td></tr>`;
+      blocks.push(`<table><thead>${rHead}</thead><tbody>${rBody}${rTot}</tbody></table><br/>`);
+    }
+    // 3. Active Dealer Breakdown by Region
+    const dlrMap = data.by_dealer?.[dealerMetric] || {};
+    const dlrHead = `<tr><th colspan="${visibleMonths.length + 3}" style="background:${activeDealerMetricObj.color};color:#ffffff;font-weight:bold;text-align:left;font-size:11pt;">${escHtml(activeDealerMetricObj.title)} — By Dealer (R1–R8)</th></tr>
+      <tr><th style="background:#f1f5f9;font-weight:bold;">Region</th><th style="background:#f1f5f9;font-weight:bold;">Dealer</th>${visibleMonths.map((idx) => `<th style="background:#f1f5f9;font-weight:bold;text-align:right;">${MONTH_LABELS[idx - 1]}</th>`).join("")}<th style="background:#f1f5f9;font-weight:bold;text-align:right;">Total</th></tr>`;
+    const dlrRowsHtml = Object.keys(dlrMap).sort().flatMap((reg) =>
+      (dlrMap[reg]?.rows || []).map((r, i) => {
+        const bg = i % 2 === 0 ? "#ffffff" : "#f8fafc";
+        return `<tr><td style="background:#ecfdf5;color:#065f46;font-weight:bold;text-align:center;">${escHtml(reg)}</td><td style="background:#f0f9ff;color:#075985;font-weight:bold;text-align:center;">${escHtml(r.dealer)}</td>${visibleMonths.map((idx) => `<td class="num" style="background:${bg};text-align:right;">${r.months[idx - 1] || 0}</td>`).join("")}<td class="num" style="background:${activeDealerMetricObj.bgSoft};font-weight:bold;text-align:right;">${r.total}</td></tr>`;
+      })
+    ).join("");
+    blocks.push(`<table><thead>${dlrHead}</thead><tbody>${dlrRowsHtml}</tbody></table>`);
+
+    downloadStyledExcel({
+      filename: `Comparison_Issue_Monthly_${year}.xls`,
+      sheetName: `Comparison ${year}`,
+      title: `Comparison Issue Monthly ${year}`,
+      subtitle: `Months: ${visibleMonths.map((m) => MONTH_LABELS[m - 1]).join(" - ")} ${year}`,
+      tableHtml: blocks.join(""),
+    });
   }
 
   const latestM = data?.latest_month || 12;
@@ -261,9 +301,9 @@ export default function PerformanceComparisonPage({ onSwitchSubPage }) {
             <button type="button" className={monthMode === "active" ? "active" : ""} onClick={() => setMonthMode("active")}>Active Months</button>
             <button type="button" className={monthMode === "all" ? "active" : ""} onClick={() => setMonthMode("all")}>Jan–Dec</button>
           </div>
-          <button type="button" className="sa-btn-emerald" onClick={exportCsv} disabled={loading || !data}>
+          <button type="button" className="sa-btn-emerald" onClick={exportExcel} disabled={loading || !data}>
             <DownloadSimple size={16} weight="bold" />
-            <span>Export CSV</span>
+            <span>Export Excel</span>
           </button>
         </div>
       </div>
@@ -363,9 +403,20 @@ export default function PerformanceComparisonPage({ onSwitchSubPage }) {
                 </button>
               ))}
             </div>
-            <div className="sa-inline-search" style={{ minWidth: 190 }}>
-              <MagnifyingGlass size={14} />
-              <input value={dealerSearch} onChange={(e) => setDealerSearch(e.target.value)} placeholder="Filter dealer (e.g. CA4)…" />
+            <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+              <div className="sa-inline-search" style={{ minWidth: 190 }}>
+                <MagnifyingGlass size={14} />
+                <input value={dealerSearch} onChange={(e) => setDealerSearch(e.target.value)} placeholder="Filter dealer (e.g. CA4)…" />
+              </div>
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => { setRegionFilter("ALL"); setDealerSearch(""); }}
+                disabled={regionFilter === "ALL" && !dealerSearch.trim()}
+                style={{ height: 34, padding: "0 12px" }}
+              >
+                Clear
+              </button>
             </div>
           </div>
 

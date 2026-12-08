@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { DownloadSimple } from "@phosphor-icons/react";
 import { sessionFetch } from "./dashboardSession.js";
 import SearchableSelect from "./SearchableSelect.jsx";
+import { downloadStyledExcel, escHtml } from "./styledExcelExport.js";
 
 function todayIct() {
   return new Intl.DateTimeFormat("en-CA", {
@@ -251,51 +252,50 @@ export default function PerformanceLocationPage({ onSwitchSubPage }) {
   const safePage = Math.min(pageIdx, pageCount);
   const pageRows = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
 
-  const exportCsv = () => {
+  const exportExcel = () => {
+    const mhCellStyle = (val) => {
+      const low = String(val || "").toLowerCase();
+      if (low.includes("emergency")) return "background:#fee2e2;color:#b91c1c;font-weight:bold;text-align:center;";
+      if (low.includes("critical")) return "background:#fef3c7;color:#92400e;font-weight:bold;text-align:center;";
+      if (low.includes("normal")) return "background:#dcfce7;color:#166534;font-weight:bold;text-align:center;";
+      return "background:#f8fafc;color:#64748b;text-align:center;";
+    };
     const headers = [
-      "#",
-      "Date",
-      "Name",
-      "Region",
-      "Dealer",
-      "Province",
-      "District",
-      "Commune_Actual",
-      "Market Health Actual",
-      "Commune_Plan",
-      "Market Health Plan",
-      "Visit Count",
-      "Reason",
+      "#", "Date", "Name", "Region", "Dealer", "Province", "District",
+      "Commune_Actual", "Market Health Actual", "Commune_Plan", "Market Health Plan",
+      "Visit Count", "Reason",
     ];
-    const quote = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-    const lines = [
-      headers.map(quote).join(","),
-      ...filtered.map((r, i) =>
-        [
-          i + 1,
-          r.date,
-          r.name,
-          r.region,
-          r.dealer,
-          r.province,
-          r.district,
-          r.commune_actual,
-          r.mh_actual,
-          r.commune_plan,
-          r.mh_plan,
-          r.visits,
-          r.reason,
-        ]
-          .map(quote)
-          .join(",")
-      ),
-    ];
-    const url = URL.createObjectURL(new Blob(["\ufeff" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" }));
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `Count_Visit_by_Commune_${start}_${end}.csv`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    const headHtml = `<tr>${headers.map((h) => `<th style="background:#14532d;color:#ffffff;font-weight:bold;text-align:center;">${escHtml(h)}</th>`).join("")}</tr>`;
+    const bodyHtml = filtered.map((r, i) => {
+      const bg = i % 2 === 0 ? "#ffffff" : "#f8fafc";
+      return `<tr>
+        <td class="num" style="background:${bg};text-align:center;">${i + 1}</td>
+        <td class="txt" style="background:${bg};text-align:center;">${escHtml(r.date)}</td>
+        <td style="background:${bg};font-weight:bold;">${escHtml(r.name)}</td>
+        <td style="background:#ecfdf5;color:#065f46;font-weight:bold;text-align:center;">${escHtml(r.region)}</td>
+        <td style="background:#f0f9ff;color:#075985;font-weight:bold;text-align:center;">${escHtml(r.dealer)}</td>
+        <td style="background:${bg};">${escHtml(r.province)}</td>
+        <td style="background:${bg};">${escHtml(r.district)}</td>
+        <td style="background:${bg};font-weight:bold;">${escHtml(r.commune_actual)}</td>
+        <td style="${mhCellStyle(r.mh_actual)}">${escHtml(r.mh_actual)}</td>
+        <td style="background:${bg};">${escHtml(r.commune_plan)}</td>
+        <td style="${mhCellStyle(r.mh_plan)}">${escHtml(r.mh_plan)}</td>
+        <td class="num" style="background:#f0fdf4;color:#15803d;font-weight:bold;text-align:center;">${Number(r.visits || 0)}</td>
+        <td style="background:${bg};color:#475569;">${escHtml(r.reason || "")}</td>
+      </tr>`;
+    }).join("");
+    const totalRow = `<tr>
+      <td colspan="11" style="background:#e2e8f0;font-weight:bold;text-align:right;">Grand Total (${filtered.length.toLocaleString()} rows)</td>
+      <td class="num" style="background:#dcfce7;color:#166534;font-weight:bold;text-align:center;">${totalVisits}</td>
+      <td style="background:#e2e8f0;"></td>
+    </tr>`;
+    downloadStyledExcel({
+      filename: `Count_Visit_by_Commune_${start}_${end}.xls`,
+      sheetName: "Count Visit by Commune",
+      title: `Count Visit by Commune (${start} to ${end})`,
+      subtitle: `Total Visits: ${totalVisits.toLocaleString()} | Communes: ${uniqueCommunes} | Districts: ${uniqueDistricts} | Provinces: ${uniqueProvinces}`,
+      tableHtml: `<table><thead>${headHtml}</thead><tbody>${bodyHtml}${totalRow}</tbody></table>`,
+    });
   };
 
   return (
@@ -329,9 +329,9 @@ export default function PerformanceLocationPage({ onSwitchSubPage }) {
             <span>To Date</span>
             <input type="date" value={end} min={start} max={today} onChange={(e) => setEnd(e.target.value)} />
           </label>
-          <button type="button" className="sa-btn-emerald" onClick={exportCsv} disabled={loading || !filtered.length}>
+          <button type="button" className="sa-btn-emerald" onClick={exportExcel} disabled={loading || !filtered.length}>
             <DownloadSimple size={16} weight="bold" />
-            <span>Export CSV</span>
+            <span>Export Excel</span>
           </button>
         </div>
       </div>
