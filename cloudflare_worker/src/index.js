@@ -499,7 +499,7 @@ export default {
       // 7. Static Assets (latest built SPA bundle + KV-synced + Cloudflare ASSETS fallback)
       if (request.method === "GET" || request.method === "HEAD") {
         const kvPath = path === "/" ? "/index.html" : path;
-        const LATEST_BUNDLE = "/assets/index-BbJBGjhp.js";
+        const LATEST_BUNDLE = "/assets/index-DKUy26VG.js";
         if (kvPath === "/index.html") {
           const html = `<!doctype html><html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1.0"/><title>SO Alert Bot — Operations Workspace</title><link rel="preconnect" href="https://fonts.googleapis.com"/><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/><link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..700&family=Kantumruy+Pro:wght@400;500;600;700&display=swap" rel="stylesheet"/><link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/><script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>  <script type="module" crossorigin src="${LATEST_BUNDLE}"></script>\n  <link rel="stylesheet" crossorigin href="/assets/index-DiisRg8g.css">\n</head><body><div id="root"></div></body></html>`;
           return withSecurityHeaders(

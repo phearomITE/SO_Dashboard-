@@ -1052,6 +1052,188 @@ async function handlePerformanceComparison(request, env) {
   });
 }
 
+// --- 2D. PERFORMANCE PLAN COVERAGE & DAILY VISIT (Full-Month SQL GROUP BY) ---
+async function handlePerformancePlanCoverage(request, env) {
+  const pad2 = (n) => String(n).padStart(2, "0");
+  const normCode = (v) => {
+    const s = String(v || "").replace(/\.0$/, "").trim();
+    return s && /^\d+$/.test(s) ? s.padStart(6, "0") : s.toLowerCase();
+  };
+  const normGeo = (v) => String(v || "").trim().toLowerCase().replace(/[^a-z0-9]/g, "");
+
+  const db = env.DB;
+  const url = new URL(request.url);
+  const today = formatIctDate();
+  const rawMonth = String(url.searchParams.get("month") || today.slice(0, 7)).trim();
+  const mMatch = rawMonth.match(/^(\d{4})-(\d{2})$/);
+  const year = mMatch ? Number(mMatch[1]) : Number(today.slice(0, 4));
+  const monthNum = mMatch ? Math.min(12, Math.max(1, Number(mMatch[2]))) : Number(today.slice(5, 7));
+  const monthStr = `${year}-${pad2(monthNum)}`;
+  const daysInMonth = new Date(Date.UTC(year, monthNum, 0)).getUTCDate();
+  const startIso = `${monthStr}-01`;
+  const nextYear = monthNum === 12 ? year + 1 : year;
+  const nextMonth = monthNum === 12 ? 1 : monthNum + 1;
+  const endExclIso = `${nextYear}-${pad2(nextMonth)}-01`;
+  const startTs = `${startIso} 00:00:00`;
+  const endTs = `${endExclIso} 00:00:00`;
+
+  const regFilter = String(url.searchParams.get("region") || "").trim().toUpperCase() || null;
+  const dlrFilter = String(url.searchParams.get("dealer") || "").trim().toUpperCase() || null;
+
+  const [ref, aggRes, dayPlanStates] = await Promise.all([
+    loadRefMaps(db, regFilter, dlrFilter),
+    db
+      .prepare(
+        `SELECT substr(at, 1, 10) AS day, chat, uid, COUNT(*) AS visits,
+                SUM(CASE WHEN json_extract(data, '$.plan_check') = 'Incorrect' THEN 1 ELSE 0 END) AS wrong_cnt,
+                GROUP_CONCAT(DISTINCT NULLIF(trim(COALESCE(json_extract(data, '$.geo.commune_code'), '')), '')) AS comm_codes,
+                GROUP_CONCAT(DISTINCT NULLIF(trim(COALESCE(json_extract(data, '$.geo.commune'), '')), '')) AS comm_names,
+                MAX(NULLIF(trim(COALESCE(json_extract(data, '$.wrong_plan_reason'), '')), '')) AS remark
+         FROM so_events_v1
+         WHERE kind = 'pin' AND at >= ? AND at < ? AND chat != -1004303041907
+         GROUP BY substr(at, 1, 10), chat, uid`
+      )
+      .bind(startTs, endTs)
+      .all(),
+    getStatesByPrefix(db, `cf_plan_by_day:${monthStr}-`).catch(() => ({})),
+  ]);
+
+  const { excludedChats, groupById, rosterList } = ref;
+  const dowNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  const monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const monthLabel = `${monthNames[monthNum - 1]}-${String(year).slice(2)}`;
+  const days = [];
+  for (let d = 1; d <= daysInMonth; d++) {
+    const dt = new Date(Date.UTC(year, monthNum - 1, d));
+    days.push({ day: d, date: `${monthStr}-${pad2(d)}`, dow: dowNames[dt.getUTCDay()], is_sun: dt.getUTCDay() === 0 });
+  }
+
+  // Index planned communes per employee for this month (both month-wide and per day)
+  const planMonthByEmp = new Map(); // emp -> Map(normKey -> { code, name })
+  const planDayByEmp = new Map();   // emp:dayNum -> Set(normCode/normName)
+  for (const [k, arr] of Object.entries(dayPlanStates || {})) {
+    const dayIso = k.slice("cf_plan_by_day:".length);
+    const dayNum = Number(dayIso.slice(8, 10));
+    if (!dayNum || !Array.isArray(arr)) continue;
+    for (const row of arr) {
+      const emp = String(row.employee || "").trim();
+      if (!emp) continue;
+      const cCode = normCode(row.commune_code);
+      const cName = normGeo(row.commune);
+      const uniqKey = cCode || cName;
+      if (!uniqKey) continue;
+      if (!planMonthByEmp.has(emp)) planMonthByEmp.set(emp, new Map());
+      planMonthByEmp.get(emp).set(uniqKey, { code: cCode, name: cName });
+      const dk = `${emp}:${dayNum}`;
+      if (!planDayByEmp.has(dk)) planDayByEmp.set(dk, new Set());
+      if (cCode) planDayByEmp.get(dk).add(cCode);
+      if (cName) planDayByEmp.get(dk).add(cName);
+    }
+  }
+
+  // Aggregate SQL rows by uid
+  const visitsByUidDay = new Map(); // uid:day -> { visits, wrong_cnt, codes: Set, names: Set, remark }
+  const visitedCodesByUid = new Map();
+  const visitedNamesByUid = new Map();
+  const remarksByUid = new Map();
+
+  for (const row of aggRes.results || []) {
+    const cid = Number(row.chat);
+    const grp = groupById.get(cid);
+    if (excludedChats.has(cid) || (grp && isTestGroup(grp.title, grp.code))) continue;
+    const uid = Number(row.uid || 0);
+    const dayNum = Number(String(row.day || "").slice(8, 10));
+    if (!uid || !dayNum) continue;
+    const k = `${uid}:${dayNum}`;
+    let rec = visitsByUidDay.get(k);
+    if (!rec) {
+      rec = { visits: 0, wrong_cnt: 0, codes: new Set(), names: new Set() };
+      visitsByUidDay.set(k, rec);
+    }
+    rec.visits += Number(row.visits || 0);
+    rec.wrong_cnt += Number(row.wrong_cnt || 0);
+    if (!visitedCodesByUid.has(uid)) visitedCodesByUid.set(uid, new Set());
+    if (!visitedNamesByUid.has(uid)) visitedNamesByUid.set(uid, new Set());
+    for (const c of String(row.comm_codes || "").split(",")) {
+      const nc = normCode(c);
+      if (nc) { rec.codes.add(nc); visitedCodesByUid.get(uid).add(nc); }
+    }
+    for (const n of String(row.comm_names || "").split(",")) {
+      const nn = normGeo(n);
+      if (nn) { rec.names.add(nn); visitedNamesByUid.get(uid).add(nn); }
+    }
+    const rem = String(row.remark || "").trim();
+    if (rem) remarksByUid.set(uid, rem);
+  }
+
+  const sortedRoster = [...rosterList].sort(
+    (a, b) => a.region.localeCompare(b.region) || a.dealer.localeCompare(b.dealer) || a.name.localeCompare(b.name)
+  );
+
+  const rows = [];
+  for (const r of sortedRoster) {
+    const uid = Number(r.uid || 0);
+    const emp = String(r.employee || "").trim();
+    const pMap = planMonthByEmp.get(emp) || new Map();
+    const planCover = pMap.size;
+    const vCodes = visitedCodesByUid.get(uid) || new Set();
+    const vNames = visitedNamesByUid.get(uid) || new Set();
+
+    let actualCover = 0;
+    if (planCover > 0) {
+      for (const p of pMap.values()) {
+        if ((p.code && vCodes.has(p.code)) || (p.name && vNames.has(p.name))) actualCover++;
+      }
+    } else {
+      actualCover = Math.max(vCodes.size, vNames.size);
+    }
+    const pct = planCover > 0 ? Math.round((actualCover / planCover) * 100) : 0;
+    const missedPlan = planCover > 0 ? Math.max(0, planCover - actualCover) : 0;
+
+    let wrongPlanDays = 0;
+    let totalVisits = 0;
+    const dayVisits = {};
+    for (let d = 1; d <= daysInMonth; d++) {
+      const rec = uid ? visitsByUidDay.get(`${uid}:${d}`) : null;
+      if (rec && rec.visits > 0) {
+        dayVisits[d] = rec.visits;
+        totalVisits += rec.visits;
+        const pSet = planDayByEmp.get(`${emp}:${d}`);
+        if (rec.wrong_cnt > 0) {
+          wrongPlanDays++;
+        } else if (pSet && pSet.size > 0 && (rec.codes.size > 0 || rec.names.size > 0)) {
+          const hit = [...rec.codes].some((c) => pSet.has(c)) || [...rec.names].some((n) => pSet.has(n));
+          if (!hit) wrongPlanDays++;
+        }
+      }
+    }
+
+    rows.push({
+      region: r.region,
+      dealer: r.dealer,
+      employee_id: emp,
+      name: r.name || "—",
+      position: r.position || "SO",
+      plan_commune_cover: planCover,
+      actual_commune_cover: actualCover,
+      percentage: pct,
+      missed_plan: missedPlan,
+      wrong_plan: wrongPlanDays,
+      remark: remarksByUid.get(uid) || "",
+      total_visits: totalVisits,
+      days: dayVisits,
+    });
+  }
+
+  return jsonResp({
+    month: monthStr,
+    month_label: monthLabel,
+    days_in_month: daysInMonth,
+    days,
+    rows,
+  });
+}
+
 // --- 3. ANNUAL LEAVE (AL) ---
 async function handleGetAl(request, env) {
   const db = env.DB;
@@ -2244,6 +2426,11 @@ export async function handleAdminRoutes(request, env, path) {
   // Performance Comparison Issue Monthly (Full-Year SQL GROUP BY)
   if (path === "/api/v1/admin/performance/comparison" && method === "GET") {
     return handlePerformanceComparison(request, env);
+  }
+
+  // Performance Plan Coverage & Daily Visit (Full-Month SQL GROUP BY)
+  if (path === "/api/v1/admin/performance/plan-coverage" && method === "GET") {
+    return handlePerformancePlanCoverage(request, env);
   }
 
   // Performance (180s KV cache)
