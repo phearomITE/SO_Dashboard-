@@ -45,6 +45,7 @@ export default function PerformancePlanCoveragePage({ onSwitchSubPage }) {
   const [month, setMonth] = useState(defaultMonth);
   const [region, setRegion] = useState("All Regions");
   const [dealer, setDealer] = useState("All Dealers");
+  const [position, setPosition] = useState("All");
   const [search, setSearch] = useState("");
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -73,15 +74,17 @@ export default function PerformancePlanCoveragePage({ onSwitchSubPage }) {
   const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase();
     return (data?.rows || []).filter((r) => {
+      if (position !== "All" && r.position !== position) return false;
       if (!q) return true;
-      return `${r.region} ${r.dealer} ${r.employee_id} ${r.name} ${r.remark}`.toLowerCase().includes(q);
+      return `${r.region} ${r.dealer} ${r.employee_id} ${r.name} ${r.position} ${r.remark}`.toLowerCase().includes(q);
     });
-  }, [data, search]);
+  }, [data, position, search]);
 
-  const hasActiveFilter = region !== "All Regions" || dealer !== "All Dealers" || search.trim() !== "";
+  const hasActiveFilter = region !== "All Regions" || dealer !== "All Dealers" || position !== "All" || search.trim() !== "";
   const clearFilters = () => {
     setRegion("All Regions");
     setDealer("All Dealers");
+    setPosition("All");
     setSearch("");
   };
 
@@ -92,14 +95,14 @@ export default function PerformancePlanCoveragePage({ onSwitchSubPage }) {
 
   function exportExcel() {
     if (!filteredRows.length || !days.length) return;
-    const totalCols = 9 + days.length;
+    const totalCols = 10 + days.length;
     const merges = [
-      [1, 1, 1, 9],
-      [1, 10, 1, totalCols],
+      [1, 1, 1, 10],
+      [1, 11, 1, totalCols],
     ];
     const row1 = [
       { v: monthLabel, bg: "#00B0F0", color: "#FFFFFF", bold: true, size: 13, align: "center" },
-      ...Array(8).fill({ v: "", bg: "#00B0F0" }),
+      ...Array(9).fill({ v: "", bg: "#00B0F0" }),
       { v: "Date and Visit", bg: "#FFFF00", color: "#0F172A", bold: true, size: 13, align: "center" },
       ...Array(days.length - 1).fill({ v: "", bg: "#FFFF00" }),
     ];
@@ -107,6 +110,7 @@ export default function PerformancePlanCoveragePage({ onSwitchSubPage }) {
       { v: "Dealer", bg: "#D9D9D9", bold: true, align: "center" },
       { v: "ID", bg: "#D9D9D9", bold: true, align: "center" },
       { v: "Name", bg: "#D9D9D9", bold: true, align: "left" },
+      { v: "Position", bg: "#D9D9D9", bold: true, align: "center" },
       { v: "Commune Cover", bg: "#D9D9D9", bold: true, align: "center" },
       { v: "Commune Cover", bg: "#D9D9D9", bold: true, align: "center" },
       { v: "Percentage", bg: "#D9D9D9", bold: true, align: "center" },
@@ -127,6 +131,7 @@ export default function PerformancePlanCoveragePage({ onSwitchSubPage }) {
         { v: r.dealer, bg, bold: true, align: "center" },
         { v: String(r.employee_id || "—"), bg, align: "center" },
         { v: r.name, bg, bold: true },
+        { v: r.position || "SO", bg, align: "center" },
         { v: r.plan_commune_cover || 0, bg: "#DBEAFE", color: "#1E40AF", bold: true, align: "center", numFmt: "int" },
         { v: r.actual_commune_cover || 0, bg: "#FEF3C7", color: "#92400E", bold: true, align: "center", numFmt: "int" },
         { v: `${r.percentage || 0}%`, bg: (r.percentage || 0) >= 100 ? "#DCFCE7" : bg, color: (r.percentage || 0) >= 100 ? "#166534" : "#0F172A", bold: true, align: "center" },
@@ -150,14 +155,14 @@ export default function PerformancePlanCoveragePage({ onSwitchSubPage }) {
         name: `Plan Coverage ${monthLabel}`,
         rows: [row1, row2, ...body],
         merges,
-        colWidths: [9, 13, 22, 14, 14, 11, 15, 15, 22, ...days.map(() => 5.5)],
-        freeze: { rows: 2, cols: 3 },
+        colWidths: [9, 13, 22, 9, 14, 14, 11, 15, 15, 22, ...days.map(() => 5.5)],
+        freeze: { rows: 2, cols: 4 },
       },
     ]);
   }
 
-  const colW = { dlr: 64, id: 90, name: 165 };
-  const left = { dlr: 0, id: colW.dlr, name: colW.dlr + colW.id };
+  const colW = { dlr: 64, id: 90, name: 160, pos: 60 };
+  const left = { dlr: 0, id: colW.dlr, name: colW.dlr + colW.id, pos: colW.dlr + colW.id + colW.name };
   const stickyCell = (l, w, bg, extra = {}) => ({
     position: "sticky",
     left: l,
@@ -218,6 +223,11 @@ export default function PerformancePlanCoveragePage({ onSwitchSubPage }) {
               placeholder="All Dealers"
             />
           </div>
+          <div className="tabs" style={{ margin: 0 }}>
+            {["All", "SO", "SS"].map((p) => (
+              <button key={p} type="button" className={position === p ? "active" : ""} onClick={() => setPosition(p)}>{p}</button>
+            ))}
+          </div>
           <div className="sa-inline-search" style={{ minWidth: 220, marginLeft: "auto" }}>
             <MagnifyingGlass size={15} />
             <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search ID, name, dealer…" />
@@ -242,7 +252,7 @@ export default function PerformancePlanCoveragePage({ onSwitchSubPage }) {
             <thead style={{ position: "sticky", top: 0, zIndex: 10 }}>
               <tr>
                 <th
-                  colSpan={9}
+                  colSpan={10}
                   style={{
                     background: "#00b0f0",
                     color: "#ffffff",
@@ -274,7 +284,8 @@ export default function PerformancePlanCoveragePage({ onSwitchSubPage }) {
               <tr>
                 <th style={{ ...stickyCell(left.dlr, colW.dlr, "#d9d9d9"), zIndex: 12, padding: "7px 4px", textAlign: "center", fontWeight: 700, borderBottom: "2px solid #94a3b8" }}>Dealer</th>
                 <th style={{ ...stickyCell(left.id, colW.id, "#d9d9d9"), zIndex: 12, padding: "7px 4px", textAlign: "center", fontWeight: 700, borderBottom: "2px solid #94a3b8" }}>ID</th>
-                <th style={{ ...stickyCell(left.name, colW.name, "#d9d9d9"), zIndex: 12, padding: "7px 6px", textAlign: "left", fontWeight: 700, borderRight: "2px solid #94a3b8", borderBottom: "2px solid #94a3b8" }}>Name</th>
+                <th style={{ ...stickyCell(left.name, colW.name, "#d9d9d9"), zIndex: 12, padding: "7px 6px", textAlign: "left", fontWeight: 700, borderBottom: "2px solid #94a3b8" }}>Name</th>
+                <th style={{ ...stickyCell(left.pos, colW.pos, "#d9d9d9"), zIndex: 12, padding: "7px 4px", textAlign: "center", fontWeight: 700, borderRight: "2px solid #94a3b8", borderBottom: "2px solid #94a3b8" }}>Position</th>
                 <th style={{ background: "#d9d9d9", padding: "7px 6px", textAlign: "center", fontWeight: 700, minWidth: 86, borderRight: "1px solid #cbd5e1", borderBottom: "2px solid #94a3b8" }}>Commune Cover</th>
                 <th style={{ background: "#d9d9d9", padding: "7px 6px", textAlign: "center", fontWeight: 700, minWidth: 86, borderRight: "1px solid #cbd5e1", borderBottom: "2px solid #94a3b8" }}>Commune Cover</th>
                 <th style={{ background: "#d9d9d9", padding: "7px 6px", textAlign: "center", fontWeight: 700, minWidth: 74, borderRight: "1px solid #cbd5e1", borderBottom: "2px solid #94a3b8" }}>Percentage</th>
@@ -310,7 +321,8 @@ export default function PerformancePlanCoveragePage({ onSwitchSubPage }) {
                     <tr key={`${r.dealer}-${r.employee_id}-${idx}`} style={{ background: rowBg }}>
                       <td style={{ ...stickyCell(left.dlr, colW.dlr, rowBg), textAlign: "center", padding: "5px 4px", fontWeight: 700, borderBottom: "1px solid #e2e8f0" }}>{r.dealer}</td>
                       <td style={{ ...stickyCell(left.id, colW.id, rowBg), textAlign: "center", padding: "5px 4px", fontFamily: "monospace", borderBottom: "1px solid #e2e8f0" }}>{r.employee_id || "—"}</td>
-                      <td style={{ ...stickyCell(left.name, colW.name, rowBg), padding: "5px 6px", fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", borderRight: "2px solid #94a3b8", borderBottom: "1px solid #e2e8f0" }} title={r.name}>{r.name}</td>
+                      <td style={{ ...stickyCell(left.name, colW.name, rowBg), padding: "5px 6px", fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", borderBottom: "1px solid #e2e8f0" }} title={r.name}>{r.name}</td>
+                      <td style={{ ...stickyCell(left.pos, colW.pos, rowBg), textAlign: "center", padding: "5px 4px", fontWeight: 600, borderRight: "2px solid #94a3b8", borderBottom: "1px solid #e2e8f0" }}>{r.position || "SO"}</td>
                       <td style={{ textAlign: "right", padding: "5px 8px", fontWeight: 700, background: barBg(r.plan_commune_cover, maxPlan, "rgba(59, 130, 246, 0.35)"), borderRight: "1px solid #e2e8f0", borderBottom: "1px solid #e2e8f0" }}>
                         {r.plan_commune_cover}
                       </td>
