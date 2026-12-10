@@ -396,7 +396,7 @@ export function listBotRules() {
 }
 
 // ============================================================================
-// Cloudflare D1 Quota Metering & Hermes Auto-Protection Guard (>= 80%)
+// Cloudflare D1 Quota Metering & Auto-Protection Guard (>= 80%)
 // ============================================================================
 
 export const D1_FREE_LIMITS = {

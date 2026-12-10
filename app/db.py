@@ -230,35 +230,6 @@ class ReportImage(Base):
     data=mapped_column(LargeBinary)
     size_bytes=mapped_column(Integer)
     created_at=mapped_column(DateTime,index=True)
-class HermesIncident(Base):
-    __tablename__='hermes_incident_memory_v1'
-    id=mapped_column(Integer,primary_key=True)
-    signature=mapped_column(String(64),index=True)
-    component=mapped_column(String(60),index=True)
-    severity=mapped_column(String(20),default='error')
-    symptoms=mapped_column(Text)
-    investigation=mapped_column(Text)
-    root_cause=mapped_column(Text)
-    fix_action=mapped_column(String(80),index=True)
-    status=mapped_column(String(20),index=True)
-    verification=mapped_column(Text)
-    duration_seconds=mapped_column(Float,default=0.0)
-    used_learned_playbook=mapped_column(Integer,default=0)
-    created_at=mapped_column(DateTime,index=True)
-    recovered_at=mapped_column(DateTime,nullable=True)
-class HermesPlaybook(Base):
-    __tablename__='hermes_playbook_v1'
-    signature=mapped_column(String(64),primary_key=True)
-    component=mapped_column(String(60),index=True)
-    pattern=mapped_column(String(255))
-    root_cause_en=mapped_column(Text)
-    root_cause_km=mapped_column(Text)
-    fix_action=mapped_column(String(80))
-    success_count=mapped_column(Integer,default=0)
-    fail_count=mapped_column(Integer,default=0)
-    avg_fix_seconds=mapped_column(Float,default=0.0)
-    last_used_at=mapped_column(DateTime,nullable=True)
-    updated_at=mapped_column(DateTime,index=True)
 
 engine=None
 Session=None

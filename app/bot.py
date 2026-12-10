@@ -68,7 +68,7 @@ def warehouse_caption(result):
 def schedule_warehouse_refresh(application,trigger):
     """No-op: Data Engineering ETL removed."""
     return None
-ALL_COMMANDS={x:x for x in ['start','myid','chatid','export','export_so_list','remove','restore','al','al_summary','al_morning','al_afternoon','add','change','change_dealer_from','pin','status','alert_now','reset_today','register_topic','register_alert_topic','alert_topics','setup_group','sync_so_list','update_list_so','update_plan','update_location','update_location_master','update_dealer_master','warehouse_refresh','warehouse_status','summary_by_so','export_raw_data','currect_plan','set_dealer_location','dealer_location','add_dealer_location','update_dealer_location','change_alert_interval','change_alert_interval_minutes_15','change_alert_interval_minutes_20','change_alert_interval_minutes_30','alert_interval','questions','stop_bot','start_bot','bot_status','break_bot_1h','break_bot_2h','group_not_morning','group_not_morning_talk','stop_ask','start_ask','ask_status','hermes_summary','hermes_status','db_size','db_purge','db_drop_unused','server_status','clean_all','clean_ram']}
+ALL_COMMANDS={x:x for x in ['start','myid','chatid','export','export_so_list','remove','restore','al','al_summary','al_morning','al_afternoon','add','change','change_dealer_from','pin','status','alert_now','reset_today','register_topic','register_alert_topic','alert_topics','setup_group','sync_so_list','update_list_so','update_plan','update_location','update_location_master','update_dealer_master','warehouse_refresh','warehouse_status','summary_by_so','export_raw_data','currect_plan','set_dealer_location','dealer_location','add_dealer_location','update_dealer_location','change_alert_interval','change_alert_interval_minutes_15','change_alert_interval_minutes_20','change_alert_interval_minutes_30','alert_interval','questions','stop_bot','start_bot','bot_status','break_bot_1h','break_bot_2h','group_not_morning','group_not_morning_talk','stop_ask','start_ask','ask_status']}
 HELP='''SO Alert Bot
 /myid • /chatid • /status • /pin
 /setup_group | R1-CA2 | TEST_USER_ID1,TEST_USER_ID2
@@ -137,13 +137,6 @@ Compact form: /change_dealer_from_TELEGRAM_ID | Real Name | R1 | CA2 | _to_deale
 /currect_plan (export the latest successfully uploaded plan)
 /alert_now (check latest completed window)
 /reset_today (clear today's missing alerts for this group)
-/hermes_status (show Hermes AI status & DB storage)
-/hermes_summary [YYYY-MM-DD] (send bilingual summary to Detect Error)
-/db_size (show Supabase storage, CPU, RAM, Disk, top tables & unused tables)
-/server_status (show live server CPU, RAM, Disk, Network & DB stats)
-/clean_all [days] (one-shot clean DB blobs + compress photos + VACUUM + release RAM)
-/clean_ram (release unused Python & Linux glibc server RAM immediately)
-/db_purge [days] (safely purge old images & VACUUM FULL to free Supabase MB)
 /db_drop_unused (safely remove unused database tables not used by dashboard)
 Global admins manage setup, controller access, plan, roster, and resets.
 Controllers manage only their assigned groups. Send text reasons as replies to the alert or follow-up question.'''
@@ -445,126 +438,6 @@ async def command(update,context):
                 value=state(s,f'central_topic:{category}',{})
                 lines.append(f'{label}: {value.get("topic_id","Not registered")}')
             await msg.reply_text('\n'.join(lines));return
-        if cmd in ('hermes_summary','hermes_status','db_size','db_purge','db_drop_unused','server_status','clean_all','clean_ram'):
-            admin(uid)
-            from app.hermes_agent import (
-                auto_purge_old_database_data,
-                drop_unused_database_tables,
-                get_database_storage_stats,
-                get_hermes_status,
-                get_system_resource_stats,
-                release_server_ram,
-                send_daily_summary_to_detect_error,
-            )
-            if cmd=='clean_ram':
-                ram_r=release_server_ram()
-                await msg.reply_text(
-                    '🧹 <b>Server RAM Cleaned / សម្អាត RAM រួចរាល់</b>\n\n'
-                    f'RAM Before: <b>{ram_r["before_ram_mb"]} MB ({ram_r["before_ram_pct"]}%)</b>\n'
-                    f'RAM After: <b>{ram_r["after_ram_mb"]} MB ({ram_r["after_ram_pct"]}%)</b>\n'
-                    f'GC Objects Freed: <b>{ram_r["collected_objects"]}</b> · malloc_trim: <b>{ram_r["malloc_trimmed"]}</b>',
-                    parse_mode='HTML',
-                );return
-            if cmd in ('db_size','server_status'):
-                import html as _html
-                st_db=get_database_storage_stats(s)
-                res=get_system_resource_stats()
-                dot='🔴' if (st_db['is_critical'] or res['ram_pct']>=92 or res['cpu_pct']>=95) else ('🟡' if (st_db['is_warning'] or res['ram_warning'] or res['cpu_warning'] or res['disk_warning']) else '🟢')
-                used_mb=f'{float(st_db["total_mb"]):.2f}'
-                quota_mb=f'{int(round(float(st_db["quota_mb"])))}'
-                conn_a=int(st_db.get('connections_active') or 0)
-                conn_m=int(st_db.get('connections_max') or 0)
-                cpu_dot='🔴' if res['cpu_pct']>=95 else ('🟡' if res['cpu_warning'] else '🟢')
-                ram_dot='🔴' if res['ram_pct']>=92 else ('🟡' if res['ram_warning'] else '🟢')
-                dsk_dot='🟡' if res['disk_warning'] else '🟢'
-                lines=[
-                    f'{dot} <b>ទំហំ Database &amp; Server Resources</b>',
-                    f'ទំហំប្រើប្រាស់ (DB Used): <b>{used_mb} MB / {quota_mb} MB ({st_db["used_pct"]}%)</b>',
-                    f'ការតភ្ជាប់ (Connections): <b>{conn_a} / {conn_m}</b> · Tables: <b>{st_db.get("total_tables_count",0)}</b>',
-                    '',
-                    '<b>ធនធាន Server (Render Instance):</b>',
-                    f'{cpu_dot} CPU: <b>{res["cpu_pct"]}%</b> ({res["cpu_cores"]} cores)',
-                    f'{ram_dot} RAM: <b>{res["ram_used_mb"]} MB / {res["ram_total_mb"]} MB ({res["ram_pct"]}%)</b>',
-                    f'{dsk_dot} Disk: <b>{res["disk_used_gb"]} GB / {res["disk_total_gb"]} GB ({res["disk_pct"]}%)</b>',
-                    f'🌐 Network I/O: <b>↓ {res["net_rx_mb"]} MB / ↑ {res["net_tx_mb"]} MB</b>',
-                ]
-                if cmd=='db_size':
-                    lines.append('')
-                    lines.append('<b>តារាងធំបំផុត (Top Tables):</b>')
-                    for t in (st_db.get('largest_tables') or [])[:8]:
-                        tname=_html.escape(str(t['table_name']))
-                        tmb=f'{float(t["mb"]):.3f}'
-                        trows=int(t.get('rows') or 0)
-                        lines.append(f'• <code>{tname}</code>: {tmb} MB ({trows} rows)')
-                    unused=st_db.get('unused_tables') or []
-                    lines.append('')
-                    if not unused:
-                        lines.append('✅ គ្មានតារាងដែលមិនប្រើប្រាស់ទេ (0 unused tables).')
-                    else:
-                        unused_txt=', '.join(f'<code>{_html.escape(str(u))}</code>' for u in unused[:12])
-                        more=f' (+{len(unused)-12} more)' if len(unused)>12 else ''
-                        lines.append(f'⚠️ តារាងមិនប្រើប្រាស់ ({len(unused)} unused tables): {unused_txt}{more}')
-                        lines.append('💡 ផ្ញើ <code>/db_drop_unused</code> ដើម្បីលុបតារាងដែលមិនប្រើប្រាស់ទាំងនេះដោយសុវត្ថិភាព។')
-                await msg.reply_text('\n'.join(lines),parse_mode='HTML');return
-            if cmd=='db_drop_unused':
-                import html as _html
-                res_drop=drop_unused_database_tables(s)
-                if not res_drop['dropped_count']:
-                    await msg.reply_text('✅ គ្មានតារាងដែលមិនប្រើប្រាស់ទេ (0 unused tables found).');return
-                dropped_txt=', '.join(f'<code>{_html.escape(str(t))}</code>' for t in res_drop['dropped'][:20])
-                await msg.reply_text(
-                    '🧹 <b>បានលុបតារាងមិនប្រើប្រាស់រួចរាល់ (Unused Tables Dropped)</b>\n\n'
-                    f'Removed: <b>{res_drop["dropped_count"]} tables</b>\n'
-                    f'Tables: {dropped_txt}\n'
-                    f'Before: <b>{res_drop["before_mb"]} MB</b> → After: <b>{res_drop["after_mb"]} MB</b> (Freed ~{res_drop["freed_mb"]} MB)\n'
-                    f'Active Tables Remaining: <b>{res_drop["remaining_tables_count"]}</b>',
-                    parse_mode='HTML',
-                );return
-            if cmd in ('db_purge','clean_all'):
-                keep_days=int(args[0]) if (args and str(args[0]).isdigit() and 0<=int(args[0])<=30) else 1
-                before=get_database_storage_stats(s)
-                purged=auto_purge_old_database_data(
-                    s,keep_image_days=keep_days,keep_etl_days=14,keep_dq_days=3,
-                    keep_audit_count=1000,compress_oversize=True,vacuum=True,
-                )
-                after=get_database_storage_stats(s)
-                ram_r=release_server_ram()
-                freed=max(0.0,round(before['total_mb']-after['total_mb'],2))
-                await msg.reply_text(
-                    '🧹 Database + RAM Clean & VACUUM Completed / សម្អាត Database & RAM រួចរាល់\n\n'
-                    f'DB Before: {before["total_mb"]} MB ({before["used_pct"]}%)\n'
-                    f'DB After: {after["total_mb"]} MB ({after["used_pct"]}%) — Freed ~{freed} MB\n'
-                    f'RAM: {ram_r["before_ram_mb"]} MB → {ram_r["after_ram_mb"]} MB ({ram_r["after_ram_pct"]}%)\n\n'
-                    f'• Report Images Purged (>{keep_days}d): {purged.get("report_images",0)}\n'
-                    f'• Photos Compressed In-Place: {purged.get("compressed_images",0)} (~{round(purged.get("compressed_saved_kb",0)/1024,2)} MB saved)\n'
-                    f'• Quality Issues Cleaned (>3d): {purged.get("quality_issues",0)}\n'
-                    f'• ETL Runs (>14d): {purged.get("etl_runs",0)}\n'
-                    f'• Reconciliations (>30d): {purged.get("reconciliations",0)}\n'
-                    f'• Audit Logs (kept latest 1,000): {purged.get("audit_logs",0)}'
-                );return
-            if cmd=='hermes_status':
-                st=get_hermes_status(s)
-                st_db=st.get('storage') or {}
-                res=st.get('resources') or {}
-                await msg.reply_text(
-                    '🧠 Hermes AI Self-Healing Status\n'
-                    f'Date: {st["today"]}\n'
-                    f'Detect Error Topic ID: {st["detect_error_topic_id"] or "General"}\n'
-                    f'DB Storage: {st_db.get("total_mb",0)} / {st_db.get("quota_mb",500)} MB ({st_db.get("used_pct",0)}%)\n'
-                    f'CPU: {res.get("cpu_pct",0)}% | RAM: {res.get("ram_pct",0)}% | Disk: {res.get("disk_pct",0)}%\n'
-                    f'Banner_Report: {st["banner_forwarded"]}/{st["banner_total"]}\n'
-                    f'Parasol: {st["parasol_forwarded"]}/{st["parasol_total"]}\n'
-                    f'Incidents Today: {st["incidents_today"]} (Auto-Fixed: {st["auto_fixed_today"]})\n'
-                    f'Learned Playbooks: {st["learned_playbooks_count"]}'
-                );return
-            target_day=datetime.strptime(args[0],'%Y-%m-%d').date() if args else db.now().date()
-            s.commit()
-            summary=await send_daily_summary_to_detect_error(target_day)
-            await msg.reply_text(
-                f'✅ Hermes daily summary sent to Detect Error topic ({summary["date"]}): '
-                f'Banner {summary["banner_forwarded"]}/{summary["banner_total"]}, '
-                f'Parasol {summary["parasol_forwarded"]}/{summary["parasol_total"]}.'
-            );return
         if cmd in ('stop_bot','start_bot','bot_status','break_bot_1h','break_bot_2h'):
             admin(uid)
             if cmd=='bot_status':
@@ -1577,35 +1450,9 @@ async def error(update,context):
         log.warning('Transient Telegram network warning (%s): %s',err_name,err)
         return
     log.error('Bot operation failed',exc_info=err)
-    try:
-        from app.hermes_agent import handle_incident
-        app_ref=getattr(context,'application',None)
-        if app_ref is not None and err is not None:
-            app_ref.create_task(handle_incident('telegram_bot',err_name or 'Exception',str(err),notify_telegram=True))
-    except Exception:
-        pass
     if isinstance(update,Update) and update.effective_message:
         try:await update.effective_message.reply_text('Operation failed. Check logs/bot.log for details; no successful result is assumed.')
         except Exception:pass
-
-async def hermes_forwarding_audit_job(context):
-    """Autonomous Hermes AIOps audit (24/7): DB health + Holiday Guard + 100% Banner/Parasol forwarding."""
-    # Never compete for 0.1 vCPU during :00/:30 Miss Report alert delivery
-    if db.now().minute in (29,30,31,59,0,1):
-        return
-    try:
-        from app.hermes_agent import autonomous_minute_audit
-        await autonomous_minute_audit(target_day=db.now().date(),notify_if_clean=False)
-    except Exception:
-        log.exception('Hermes 1-min autonomous audit failed')
-
-async def hermes_daily_summary_job(context):
-    """Send daily Bilingual Banner_Report & Parasol summary by Region & Dealer at 23:15 ICT to Detect Error topic."""
-    try:
-        from app.hermes_agent import send_daily_summary_to_detect_error
-        await send_daily_summary_to_detect_error(db.now().date())
-    except Exception:
-        log.exception('Hermes 23:15 daily summary job failed')
 
 async def auto_al_16_00_job(context):
     """At 16:00 PM ICT on active working days, automatically mark non-active SO/SS as AL across all dashboard pages."""
@@ -1641,13 +1488,6 @@ async def post_init(app):
     # Start at the next complete reporting window. Never invent misses during downtime.
     app.bot_data['started']=db.now()
     app.job_queue.run_repeating(tick,interval=5,first=5,job_kwargs={'max_instances':1,'coalesce':True,'misfire_grace_time':30})
-    app.job_queue.run_repeating(
-        hermes_forwarding_audit_job,
-        interval=300,
-        first=60,
-        name='hermes_autonomous_audit_1m',
-        job_kwargs={'max_instances': 1, 'coalesce': True, 'misfire_grace_time': 120},
-    )
     from datetime import time as dt_time
     app.job_queue.run_daily(
         auto_al_16_00_job,
@@ -1659,12 +1499,6 @@ async def post_init(app):
         nightly_history_recovery_job,
         time=dt_time(23, 0, tzinfo=TZ),
         name='nightly_history_recovery_23_00',
-        job_kwargs={'max_instances': 1, 'coalesce': True, 'misfire_grace_time': 1800},
-    )
-    app.job_queue.run_daily(
-        hermes_daily_summary_job,
-        time=dt_time(23, 15, tzinfo=TZ),
-        name='hermes_daily_summary_23_15',
         job_kwargs={'max_instances': 1, 'coalesce': True, 'misfire_grace_time': 1800},
     )
     # A JobQueue task starts after Application.start(), avoiding PTB's warning

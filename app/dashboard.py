@@ -159,8 +159,6 @@ async def lifespan(_app):
                         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
                     )"""))
                 db.ReportImage.__table__.create(db.engine, checkfirst=True)
-                db.HermesIncident.__table__.create(db.engine, checkfirst=True)
-                db.HermesPlaybook.__table__.create(db.engine, checkfirst=True)
                 _app.state.auth_store.initialize()
                 logging.getLogger(__name__).info("Dashboard database tables verified")
                 return
@@ -229,7 +227,7 @@ async def lifespan(_app):
 app = FastAPI(title="SO Alert Live Check-In Dashboard", version="1.0.0", lifespan=lifespan,
               docs_url="/api/docs", redoc_url=None)
 app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=5)
-from app.hermes.security import SecurityShieldMiddleware
+from app.security_middleware import SecurityShieldMiddleware
 app.add_middleware(SecurityShieldMiddleware)
 app.include_router(admin_router)
 from app.telegram_connections import router as telegram_connections_router

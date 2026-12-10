@@ -1,4 +1,4 @@
-// Admin APIs (Roster, Plans, Actual Plan, Performance, AL, Miss Report, Reasons, Settings & Holidays, Dealers, First Check Alerts, Telegram Connections, Hermes, Audit).
+// Admin APIs (Roster, Plans, Actual Plan, Performance, AL, Miss Report, Reasons, Settings & Holidays, Dealers, First Check Alerts, Telegram Connections, Audit).
 
 import {
   addDaysIso,
@@ -33,7 +33,7 @@ import {
 } from "./db.js";
 import { DEALER_REGIONS, isCambodiaCoord, isReporter, normalizePosition } from "./rules.js";
 import { clearSnapshotCache, loadDealers } from "./api_dashboard.js";
-import { getD1StorageReport, purgeOldD1Logs, runHermesForwardingAudit, sendDailyHermesSummary } from "./cron.js";
+import { getD1StorageReport, purgeOldD1Logs } from "./cron.js";
 import { tgCall } from "./telegram.js";
 
 const POSITIONS = new Set(["SO", "SS", "SA", "SL", "ASM", "HOS"]);
@@ -2227,7 +2227,7 @@ async function handleActualPlan(request, env) {
   });
 }
 
-// --- 7. SETTINGS, HOLIDAYS, HERMES, TELEGRAM CONNECTIONS ---
+// --- 7. SETTINGS, HOLIDAYS & TELEGRAM CONNECTIONS ---
 async function buildSettingsPayload(db) {
   const [automation, alertInterval, questions, workingDays, khmerPause, holidays] = await Promise.all([
     getBotControl(db),
@@ -2246,53 +2246,6 @@ async function buildSettingsPayload(db) {
     holidays,
     rules: listBotRules(),
   };
-}
-
-async function handleHermesStatus(env) {
-  const db = env.DB;
-  const today = formatIctDate();
-  const t0 = Date.now();
-  const [incRes, pbRes, probeRes, todayIncRes] = await Promise.all([
-    db.prepare("SELECT * FROM hermes_incident_memory_v1 ORDER BY id DESC LIMIT 12").all(),
-    db.prepare("SELECT COUNT(*) AS c FROM hermes_playbook_v1").first(),
-    db.prepare("SELECT 1 AS ok").all(),
-    db.prepare("SELECT COUNT(*) AS total, SUM(CASE WHEN status='recovered' THEN 1 ELSE 0 END) AS fixed FROM hermes_incident_memory_v1 WHERE created_at >= ?").bind(`${today} 00:00:00`).first(),
-  ]);
-  const dbLatency = Date.now() - t0;
-  const sizeBytes = Number(probeRes?.meta?.size_after || 0);
-  const totalMb = Number((sizeBytes / (1024 * 1024)).toFixed(2));
-  const usedPct = Number(((totalMb / 5000) * 100).toFixed(2));
-  const storage = {
-    total_mb: totalMb,
-    quota_mb: 5000,
-    used_pct: usedPct,
-    total_tables_count: 15,
-    unused_tables: [],
-    is_warning: usedPct >= 80,
-    is_critical: usedPct >= 90,
-  };
-
-  return jsonResp({
-    status: "active",
-    platform: "Cloudflare Workers + D1 Edge",
-    banner_forwarded: 0,
-    banner_total: 0,
-    parasol_forwarded: 0,
-    parasol_total: 0,
-    incidents_today: Number(todayIncRes?.total || 0),
-    auto_fixed_today: Number(todayIncRes?.fixed || 0),
-    learned_playbooks_count: Number(pbRes?.c || 0),
-    storage,
-    resources: {
-      cpu_pct: 2,
-      ram_pct: 8,
-      ram_warning: false,
-      cpu_warning: false,
-    },
-    security: { active_blocked_ips: 0 },
-    canary: { ok: true, passed: 3, total: 3, db_latency_ms: dbLatency },
-    recent_incidents: (incRes.results || []).map((r) => ({ ...r, used_learned_playbook: Boolean(r.used_learned_playbook) })),
-  });
 }
 
 // --- MAIN ADMIN ROUTER ---
@@ -2807,38 +2760,7 @@ export async function handleAdminRoutes(request, env, path) {
     return jsonResp({ ok: true, setWebhook: res, webhookInfo: { url: info.url, allowed_updates: info.allowed_updates, pending_update_count: info.pending_update_count } });
   }
 
-  // Hermes AI endpoints
-  if (path === "/api/v1/admin/hermes/status" && method === "GET") return handleHermesStatus(env);
-  if (path === "/api/v1/admin/hermes/audit-now" && method === "POST") {
-    const body = await request.json().catch(() => ({}));
-    const res = await runHermesForwardingAudit(env, { targetDayIso: body?.day || null, rollingMinutes: 180 });
-    return jsonResp(res);
-  }
-  if (path === "/api/v1/admin/hermes/send-summary" && method === "POST") {
-    const body = await request.json().catch(() => ({}));
-    return jsonResp(await sendDailyHermesSummary(env, body?.day || null));
-  }
-  if (path === "/api/v1/admin/hermes/clean-all" && method === "POST") {
-    const res = await purgeOldD1Logs(db);
-    return jsonResp({
-      ok: true,
-      freed_db_mb: res.freed_mb,
-      purged: {
-        report_images: 0,
-        compressed_images: 0,
-        quality_issues: res.purged.old_checked_states + res.purged.gp_cache,
-        ...res.purged,
-      },
-      ram: { before_ram_mb: 10, after_ram_mb: 8 },
-      after_db: res.after,
-    });
-  }
-  if (path === "/api/v1/admin/hermes/storage" && method === "GET") {
-    const st = await getD1StorageReport(db);
-    return jsonResp({ ...st, resources: { cpu_pct: 2, ram_pct: 8 } });
-  }
-
-  // Tunnel & History Recovery compatibility stubs
+  // Tunnel & History Recovery endpoints
   if (path === "/api/v1/admin/tunnel") {
     const origin = new URL(request.url).origin;
     return jsonResp({ active: true, public_url: origin, message: "Live on Cloudflare Workers Edge HTTPS (no ngrok required)." });

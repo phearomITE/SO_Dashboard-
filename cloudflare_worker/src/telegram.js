@@ -43,7 +43,7 @@ import {
   REMOVED_TELEGRAM_IDS,
 } from "./rules.js";
 
-import { getD1StorageReport, purgeOldD1Logs, runHermesForwardingAudit, sendDailyHermesSummary } from "./cron.js";
+import { getD1StorageReport, purgeOldD1Logs } from "./cron.js";
 
 const REASON_THANK_YOU = [
   "សូមអរគុណច្រើនចំពោះការឆ្លើយតបបង🙏♥️",
@@ -815,7 +815,7 @@ async function handleCommand(env, msg, text, atTs) {
     }).catch(() => {});
 
   if (cmd === "start") {
-    return reply("SO Alert Bot (Cloudflare Workers + D1 Edge) is online 24/7.\nCommands: /myid, /chatid, /status, /bot_status, /al, /alert_interval, /stop_bot, /start_bot, /break_bot_1h, /stop_ask, /start_ask, /hermes_status");
+    return reply("SO Alert Bot (Cloudflare Workers + D1 Edge) is online 24/7.\nCommands: /myid, /chatid, /status, /bot_status, /al, /alert_interval, /stop_bot, /start_bot, /break_bot_1h, /stop_ask, /start_ask");
   }
   if (cmd === "myid") return reply(`Your Telegram ID: ${uid}`);
   if (cmd === "chatid") return reply(`Chat ID: ${chatId}${threadId ? `\nTopic ID: ${threadId}` : ""}`);
@@ -972,12 +972,11 @@ async function handleCommand(env, msg, text, atTs) {
       `${wDot} Rows written: <b>${q.rows_written.toLocaleString()} / 100,000</b> (${q.writes_pct}%)\n` +
       `${sDot} Total storage: <b>${storageMb.toFixed(2)} MB / 5 GB</b> (${storagePct}%)\n` +
       `🟢 Metered storage: <b>${q.metered_storage_mb_mo.toFixed(2)} MB-mo</b>\n` +
-      `🛡️ Hermes Quota Guard: <b>${guardStatus}</b>\n\n` +
+      `🛡️ Quota Guard: <b>${guardStatus}</b>\n\n` +
       `<b>ធនធាន Server (Cloudflare Workers Edge):</b>\n` +
       `🟢 Runtime: <b>Cloudflare Workers (Serverless · 0ms Cold Start)</b>\n` +
       `🟢 Plan: <b>Free Tier ($0/mo · 100k req/day · 5 GB D1)</b>\n` +
-      `🟢 Webhook &amp; Cron: <b>Active (24/7 Edge)</b>\n` +
-      `🟢 Hermes AI: <b>Active (5-min Audit · Auto-Heal · Auto-Protect >= 80%)</b>\n\n` +
+      `🟢 Webhook &amp; Cron: <b>Active (24/7 Edge)</b>\n\n` +
       `<b>តារាងធំបំផុត (Top Tables):</b>\n` +
       `${topLines}\n\n` +
       `✅ គ្មានតារាងដែលមិនប្រើប្រាស់ទេ (0 unused tables).\n\n` +
@@ -993,30 +992,6 @@ async function handleCommand(env, msg, text, atTs) {
       `✅ ទិន្នន័យស្នូលទាំងអស់ (Roster, Groups, Events, Plans, AL) ត្រូវបានការពារ ១០០%។`;
     return reply(msgText, true);
   }
-  if (cmd === "hermes_status") {
-    const today = formatIctDate();
-    const [st, audit, pbRow, incRow, pinsRow] = await Promise.all([
-      getD1StorageReport(db),
-      runHermesForwardingAudit(env, { rollingMinutes: 180 }).catch(() => ({ banners_forwarded: 0, banners_total: 0, parasols_forwarded: 0, parasols_total: 0 })),
-      db.prepare("SELECT COUNT(*) AS c FROM hermes_playbook_v1").first(),
-      db.prepare("SELECT COUNT(*) AS total, SUM(CASE WHEN status='recovered' THEN 1 ELSE 0 END) AS fixed FROM hermes_incident_memory_v1 WHERE created_at >= ?").bind(`${today} 00:00:00`).first(),
-      db.prepare("SELECT COUNT(*) AS c FROM so_events_v1 WHERE kind='pin' AND at >= ?").bind(`${today} 00:00:00`).first(),
-    ]);
-    const msgText =
-      `🤖 <b>Hermes AI Autonomous Operations Status</b>\n` +
-      `🤖 <b>ស្ថានភាពប្រតិបត្តិការ Hermes AI (24/7 Cloudflare Edge)</b>\n\n` +
-      `🟢 Status: <b>Active 24/7 · Bilingual EN/KM</b>\n` +
-      `🟢 5-Min Autonomous Audit: <b>Running (Banner_Report, Parasol &amp; Holiday Guard)</b>\n` +
-      `🟢 Daily Auto AL: <b>Active (16:00 ICT Mon–Fri)</b>\n` +
-      `🟢 Daily Summary → Detect Error: <b>Active (23:15 ICT)</b>\n\n` +
-      `• Today GPS Pins: <b>${Number(pinsRow?.c || 0)}</b>\n` +
-      `• Banner_Report (3h): <b>${audit.banners_forwarded}/${audit.banners_total}</b>\n` +
-      `• Parasol (3h): <b>${audit.parasols_forwarded}/${audit.parasols_total}</b>\n` +
-      `• Auto-Fixed Today: <b>${Number(incRow?.fixed || 0)}/${Number(incRow?.total || 0)}</b>\n` +
-      `• Second-Brain Playbooks: <b>${Number(pbRow?.c || 0)}</b>\n` +
-      `• D1 Storage: <b>${st.total_mb.toFixed(2)} MB / 5,000 MB (${st.used_pct.toFixed(2)}%)</b>`;
-    return reply(msgText, true);
-  }
   if (cmd === "set_approve_topic") {
     const tid = Number(msg.message_thread_id || 0);
     if (!tid) return reply("Please send /set_approve_topic inside the Approve_View_Page topic.");
@@ -1024,14 +999,6 @@ async function handleCommand(env, msg, text, atTs) {
       await env.SO_CACHE.put("approve_view_page_topic_id", String(tid));
     }
     return reply(`✅ Connected! All Dashboard Login Access Requests will now be sent to this <b>Approve_View_Page</b> topic (Thread ID: <code>${tid}</code>).`, true);
-  }
-  if (cmd === "hermes_summary") {
-    const dayArg = parts[0] && /^\d{4}-\d{2}-\d{2}$/.test(parts[0]) ? parts[0] : null;
-    const res = await sendDailyHermesSummary(env, dayArg);
-    return reply(
-      `✅ Sent Hermes Bilingual Daily Summary (${res.date}) to Detect Error topic.\n` +
-        `GPS: ${res.pins} | Miss: ${res.miss} | Banner: ${res.banner_forwarded}/${res.banner_total} | Parasol: ${res.parasol_forwarded}/${res.parasol_total}`
-    );
   }
 }
 

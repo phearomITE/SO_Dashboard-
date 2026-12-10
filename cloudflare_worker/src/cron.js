@@ -576,40 +576,13 @@ export async function runHermesForwardingAudit(env, { targetDayIso = null, rolli
 
   if (healedBanners > 0 || healedParasols > 0) {
     const nowTs = formatIctTimestamp();
-    await db
-      .prepare(
-        `INSERT INTO hermes_incident_memory_v1 (signature, component, severity, symptoms, investigation, root_cause, fix_action, status, verification, duration_seconds, used_learned_playbook, created_at, recovered_at)
-         VALUES ('forwarding_audit', 'forwarding_audit', 'info', ?, 'Rolling 90m audit', 'Missed webhook forward', 'retry_forwarding_audit', 'recovered', ?, 1.0, 1, ?, ?)`
-      )
-      .bind(
-        `Missed Banner ${healedBanners}, Parasol ${healedParasols}`,
-        `Delivery audit: Banner_Report ${bannersFwd}/${bannersTotal}, Parasol ${parasolsFwd}/${parasolsTotal} (0 duplicates).`,
-        nowTs,
-        nowTs
-      )
-      .run()
-      .catch(() => {});
-
-    await db
-      .prepare(
-        `INSERT INTO hermes_playbook_v1 (signature, component, pattern, root_cause_en, root_cause_km, fix_action, success_count, fail_count, avg_fix_seconds, last_used_at, updated_at)
-         VALUES ('forwarding_audit', 'forwarding_audit', 'missed_banner_or_parasol', 'Missed webhook forward', 'ខកខាន Forward ភ្លាមៗ', 'retry_forwarding_audit', 1, 0, 1.0, ?, ?)
-         ON CONFLICT(signature) DO UPDATE SET success_count = success_count + 1, last_used_at = excluded.last_used_at, updated_at = excluded.updated_at`
-      )
-      .bind(nowTs, nowTs)
-      .run()
-      .catch(() => {});
-
     const restoredText =
-      `🟢 <b>Hermes AI Restored — Banner_Report &amp; Parasol Forwarding</b>\n` +
-      `🟢 <b>ដោះស្រាយបញ្ហាបានជោគជ័យ — Banner_Report &amp; Parasol Forwarding</b>\n\n` +
-      `Resolution / ដំណោះស្រាយ:\n` +
+      `🟢 <b>Auto-Forwarding Audit — Banner_Report &amp; Parasol</b>\n` +
+      `🟢 <b>ការបញ្ជូនស្វ័យប្រវត្តិ — Banner_Report &amp; Parasol</b>\n\n` +
       `• EN: Auto-forwarded ${healedBanners} Banner_Report and ${healedParasols} Parasol to Group_SO_Controll.\n` +
       `• KM: បាន Forward ដោយស្វ័យប្រវត្តិ ${healedBanners} Banner_Report និង ${healedParasols} Parasol ទៅ Group_SO_Controll រួចរាល់។\n` +
-      `Verification / ការផ្ទៀងផ្ទាត់:\n` +
-      `• EN: Delivery audit: Banner_Report ${bannersFwd}/${bannersTotal}, Parasol ${parasolsFwd}/${parasolsTotal} (0 duplicates).\n` +
-      `• KM: ផ្ទៀងផ្ទាត់ការបញ្ជូន: Banner_Report ${bannersFwd}/${bannersTotal}, Parasol ${parasolsFwd}/${parasolsTotal} (គ្មានស្ទួន)។`;
-    await sendCentralAlert(env, `hermes_heal:${dayIso}:${nowTs.slice(11, 16)}`, restoredText, {
+      `• Delivery audit: Banner_Report ${bannersFwd}/${bannersTotal}, Parasol ${parasolsFwd}/${parasolsTotal} (0 duplicates).`;
+    await sendCentralAlert(env, `forwarding_heal:${dayIso}:${nowTs.slice(11, 16)}`, restoredText, {
       parseMode: "HTML",
       category: "detect_error",
       force: true,
@@ -627,7 +600,7 @@ export async function runHermesForwardingAudit(env, { targetDayIso = null, rolli
   };
 }
 
-// Real Cloudflare D1 table & size report (used by /db_size & HermesAgentCard)
+// Real Cloudflare D1 table & size report (used by /db_size)
 const D1_TABLE_SPECS = [
   { name: "so_events_v1", expr: "COALESCE(SUM(LENGTH(data) + 64), 0)" },
   { name: "so_states_v1", expr: "COALESCE(SUM(LENGTH(key) + LENGTH(data) + 32), 0)" },
@@ -635,12 +608,10 @@ const D1_TABLE_SPECS = [
   { name: "so_missing_v1", expr: "COALESCE(SUM(LENGTH(person) + COALESCE(LENGTH(reason), 0) + 96), 0)" },
   { name: "silver_location_v1", expr: "COALESCE(SUM(256), 0)" },
   { name: "so_roster_v1", expr: "COALESCE(SUM(160), 0)" },
-  { name: "hermes_incident_memory_v1", expr: "COALESCE(SUM(LENGTH(symptoms) + LENGTH(verification) + 192), 0)" },
   { name: "so_groups_v1", expr: "COALESCE(SUM(128), 0)" },
   { name: "so_controllers_v1", expr: "COALESCE(SUM(96), 0)" },
   { name: "so_leave_v1", expr: "COALESCE(SUM(160), 0)" },
   { name: "dashboard_audit_v1", expr: "COALESCE(SUM(COALESCE(LENGTH(before_data), 0) + COALESCE(LENGTH(after_data), 0) + 128), 0)" },
-  { name: "hermes_playbook_v1", expr: "COALESCE(SUM(320), 0)" },
   { name: "dashboard_users_v1", expr: "COALESCE(SUM(128), 0)" },
   { name: "dashboard_sessions_v1", expr: "COALESCE(SUM(256), 0)" },
   { name: "dashboard_auth_kv_v1", expr: "COALESCE(SUM(LENGTH(key) + LENGTH(value) + 48), 0)" },
@@ -694,7 +665,6 @@ export async function purgeOldD1Logs(db, { pruneOldEvents = false } = {}) {
     db.prepare("DELETE FROM so_states_v1 WHERE key LIKE 'checked:%' AND substr(key, -19, 10) < ?").bind(cutoff7d),
     db.prepare("DELETE FROM so_states_v1 WHERE key LIKE 'd1_usage:%' AND substr(key, 10, 10) < ?").bind(cutoff7d),
     db.prepare("DELETE FROM so_states_v1 WHERE key LIKE 'd1_quota_guard:%' AND substr(key, 16, 10) < ?").bind(cutoff7d),
-    db.prepare("DELETE FROM hermes_incident_memory_v1 WHERE id NOT IN (SELECT id FROM hermes_incident_memory_v1 ORDER BY id DESC LIMIT 200)"),
     db.prepare("DELETE FROM dashboard_audit_v1 WHERE id NOT IN (SELECT id FROM dashboard_audit_v1 ORDER BY id DESC LIMIT 1000)"),
   ];
   if (pruneOldEvents) {
@@ -706,8 +676,8 @@ export async function purgeOldD1Logs(db, { pruneOldEvents = false } = {}) {
   const purged = {
     gp_cache: results[0]?.meta?.changes || 0,
     old_checked_states: (results[1]?.meta?.changes || 0) + (results[2]?.meta?.changes || 0) + (results[3]?.meta?.changes || 0),
-    old_incidents: results[4]?.meta?.changes || 0,
-    old_audit: results[5]?.meta?.changes || 0,
+    old_incidents: 0,
+    old_audit: results[4]?.meta?.changes || 0,
     old_events_90d: pruneOldEvents ? results[6]?.meta?.changes || 0 : 0,
   };
   const after = await getD1StorageReport(db);
@@ -766,28 +736,9 @@ export async function runHermesQuotaGuard(env) {
   const mergedTriggered = [...new Set([...(q.guard.triggered || []), ...triggered])];
   await setQuotaGuardState(rawDb, { ...patch, triggered: mergedTriggered });
 
-  const nowTs = formatIctTimestamp();
-  try {
-    await db
-      .prepare(
-        `INSERT INTO hermes_incident_memory_v1 (signature, component, severity, symptoms, investigation, root_cause, fix_action, status, verification, duration_seconds, used_learned_playbook, created_at, recovered_at)
-         VALUES (?, 'd1_quota_guard', 'warning', ?, 'Hermes 5-min D1 quota monitor', 'D1 Free Tier quota >= 80%', 'auto_quota_protect', 'recovered', ?, 0.5, 1, ?, ?)`
-      )
-      .bind(
-        `d1_quota:${utcDay}:${triggered.join(",")}`,
-        `Quota >= 80%: ${triggered.join(", ")}`,
-        actionsEn.join("; "),
-        nowTs,
-        nowTs
-      )
-      .run();
-  } catch {
-    // non-fatal
-  }
-
   const alertText =
-    `🛡️ <b>Hermes AI — D1 Quota Auto-Protection (&gt;= 80%)</b>\n` +
-    `🛡️ <b>Hermes AI — ការការពារទំហំ D1 ស្វ័យប្រវត្តិ (&gt;= 80%)</b>\n\n` +
+    `🛡️ <b>D1 Quota Auto-Protection (&gt;= 80%)</b>\n` +
+    `🛡️ <b>ការការពារទំហំ D1 ស្វ័យប្រវត្តិ (&gt;= 80%)</b>\n\n` +
     `<b>Cloudflare D1 Usage (${utcDay} UTC):</b>\n` +
     `• Total databases: <b>${q.total_databases} / ${q.limit_databases} (${q.databases_pct}%)</b>\n` +
     `• Rows read: <b>${q.rows_read.toLocaleString()} / 5,000,000 (${q.reads_pct}%)</b>\n` +
@@ -797,7 +748,7 @@ export async function runHermesQuotaGuard(env) {
     `• EN: ${actionsEn.join(" · ")}\n` +
     `• KM: ${actionsKm.join(" · ")}`;
 
-  await sendCentralAlert(env, `hermes_quota:${utcDay}:${triggered.join(",")}`, alertText, {
+  await sendCentralAlert(env, `quota_guard:${utcDay}:${triggered.join(",")}`, alertText, {
     parseMode: "HTML",
     category: "detect_error",
   });
@@ -805,7 +756,7 @@ export async function runHermesQuotaGuard(env) {
   return { ok: true, triggered, actions: actionsEn, quota: q };
 }
 
-// Layer 1 Autonomous Guard: Enforce Holiday Auto-Skip if Cambodia Public Holiday is active
+// Enforce Holiday Auto-Skip if Cambodia Public Holiday is active
 async function enforceHolidayPauseGuard(env) {
   const db = env.DB;
   const todayIso = formatIctDate();
@@ -813,21 +764,12 @@ async function enforceHolidayPauseGuard(env) {
   if (!holiday) return false;
   const paused = await getKhmerHolidaysPause(db);
   if (paused) return false;
-  const nowTs = formatIctTimestamp();
   await putState(db, "khmer_holidays_v1", { pause_on_holidays: true, changed_by: 0, changed_at: formatIctIso() });
-  await db
-    .prepare(
-      `INSERT INTO hermes_incident_memory_v1 (signature, component, severity, symptoms, investigation, root_cause, fix_action, status, verification, duration_seconds, used_learned_playbook, created_at, recovered_at)
-       VALUES ('holiday_pause_guard', 'holiday_guard', 'warning', ?, 'Checked Cambodia Public Holiday calendar', 'Auto-skip was OFF on public holiday', 'enforce_holiday_pause', 'recovered', 'Enabled khmer_holidays_pause=true', 0.2, 1, ?, ?)`
-    )
-    .bind(`Public Holiday active: ${holiday}`, nowTs, nowTs)
-    .run()
-    .catch(() => {});
   await sendCentralAlert(
     env,
-    `hermes_holiday:${todayIso}`,
-    `🟢 <b>Hermes AI Holiday Guard Activated</b>\n` +
-      `🟢 <b>Hermes AI បានបើកការផ្អាកថ្ងៃបុណ្យជាតិដោយស្វ័យប្រវត្តិ</b>\n\n` +
+    `holiday_guard:${todayIso}`,
+    `🟢 <b>Holiday Auto-Skip Guard Activated</b>\n` +
+      `🟢 <b>បានបើកការផ្អាកថ្ងៃបុណ្យជាតិដោយស្វ័យប្រវត្តិ</b>\n\n` +
       `• Holiday: <b>${escapeHtml(holiday)}</b> (${todayIso})\n` +
       `• EN: Auto-enabled Khmer Holiday Auto-Skip so Miss Report alerts are paused today (24/7 GPS tracking &amp; forwarding remain ON).\n` +
       `• KM: បានបើក Auto-Skip ដោយស្វ័យប្រវត្តិដើម្បីផ្អាកការដាស់តឿន Miss Report ថ្ងៃនេះ (ការតាមដាន GPS និង Forward នៅដំណើរការ ២៤/៧)។`,

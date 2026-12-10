@@ -125,38 +125,6 @@ CREATE TABLE IF NOT EXISTS silver_location_v1 (
 CREATE INDEX IF NOT EXISTS idx_silver_loc_dealer ON silver_location_v1(dealer);
 CREATE INDEX IF NOT EXISTS idx_silver_loc_region ON silver_location_v1(region);
 
-CREATE TABLE IF NOT EXISTS hermes_incident_memory_v1 (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  signature TEXT NOT NULL DEFAULT '',
-  component TEXT NOT NULL DEFAULT '',
-  severity TEXT NOT NULL DEFAULT 'error',
-  symptoms TEXT NOT NULL DEFAULT '',
-  investigation TEXT NOT NULL DEFAULT '',
-  root_cause TEXT NOT NULL DEFAULT '',
-  fix_action TEXT NOT NULL DEFAULT '',
-  status TEXT NOT NULL DEFAULT 'resolved',
-  verification TEXT NOT NULL DEFAULT '',
-  duration_seconds REAL NOT NULL DEFAULT 0.0,
-  used_learned_playbook INTEGER NOT NULL DEFAULT 0,
-  created_at TEXT NOT NULL,
-  recovered_at TEXT
-);
-CREATE INDEX IF NOT EXISTS idx_hermes_inc_created ON hermes_incident_memory_v1(created_at);
-
-CREATE TABLE IF NOT EXISTS hermes_playbook_v1 (
-  signature TEXT PRIMARY KEY,
-  component TEXT NOT NULL DEFAULT '',
-  pattern TEXT NOT NULL DEFAULT '',
-  root_cause_en TEXT NOT NULL DEFAULT '',
-  root_cause_km TEXT NOT NULL DEFAULT '',
-  fix_action TEXT NOT NULL DEFAULT '',
-  success_count INTEGER NOT NULL DEFAULT 0,
-  fail_count INTEGER NOT NULL DEFAULT 0,
-  avg_fix_seconds REAL NOT NULL DEFAULT 0.0,
-  last_used_at TEXT,
-  updated_at TEXT
-);
-
 CREATE TABLE IF NOT EXISTS dashboard_users_v1 (
   email TEXT PRIMARY KEY,
   created_at TEXT NOT NULL,

@@ -12,7 +12,6 @@ import ReasonSummaryPage from './ReasonSummaryPage.jsx';
 import DashboardErrorBoundary from './DashboardErrorBoundary.jsx';
 import GPReport from './GPReport.jsx';
 import HistoryRecoveryCard from './HistoryRecoveryCard.jsx';
-import HermesAgentCard from './HermesAgentCard.jsx';
 import CctvMapPage from './CctvMapPage.jsx';
 import CctvOverviewPage from './CctvOverviewPage.jsx';
 import LoginPage from './LoginPage.jsx';
@@ -1950,7 +1949,6 @@ function SettingsPage() {
       )}
 
       <HistoryRecoveryCard api={adminApi} />
-      <HermesAgentCard api={adminApi} />
 
       <div className="panel" style={{ padding: "4px 24px 24px" }}>
         <div className="panel-head" style={{ paddingLeft: 0, paddingRight: 0 }}>

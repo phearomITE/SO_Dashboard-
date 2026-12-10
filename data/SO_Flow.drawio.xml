@@ -1,0 +1,204 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mxfile host="app.diagrams.net" agent="SO_Flow_Generator">
+  <diagram name="SO_Flow" id="echDroMTRAkiqRPKhSq3">
+    <mxGraphModel dx="1540" dy="960" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1520" pageHeight="920" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="banner" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#1e3a4c;strokeColor=#1e3a4c;fontColor=#ffffff;fontSize=21;fontStyle=1;arcSize=10;" value="SO_Flow — SO Alert Bot, Live Dashboard &amp; Hermes AI Ops (Production Architecture)" vertex="1">
+          <mxGeometry height="62" width="1488" x="16" y="14" as="geometry" />
+        </mxCell>
+
+        <!-- LANE 1: Field Operations & Telegram Ingestion -->
+        <mxCell id="lane1_bg" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#6c8ebf;strokeWidth=1.5;" value="" vertex="1">
+          <mxGeometry height="154" width="1488" x="16" y="86" as="geometry" />
+        </mxCell>
+        <mxCell id="lane1_hdr" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;strokeWidth=1.5;fontSize=13;fontColor=#1a1a1a;" value="&lt;b&gt;1. Field Operations&lt;br&gt;&amp;amp; Telegram&lt;br&gt;Ingestion&lt;/b&gt;" vertex="1">
+          <mxGeometry height="154" width="210" x="16" y="86" as="geometry" />
+        </mxCell>
+        <mxCell id="b1_1" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8fafc;strokeColor=#334155;strokeWidth=1.5;fontSize=12;fontColor=#0f172a;" value="&lt;b&gt;SO / SS Field Staff&lt;/b&gt;&lt;br&gt;(R1–R8 · 65 Groups)&lt;br&gt;GPS Pin (1 Pin = 1 Visit),&lt;br&gt;Photo, Form, Morning Talk" vertex="1">
+          <mxGeometry height="96" width="235" x="256" y="115" as="geometry" />
+        </mxCell>
+        <mxCell id="b1_2" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8fafc;strokeColor=#334155;strokeWidth=1.5;fontSize=12;fontColor=#0f172a;" value="&lt;b&gt;Cloudflare Worker Webhook&lt;/b&gt;&lt;br&gt;(telegram.js / bot.py)&lt;br&gt;24/7 Ingestion, Commands,&lt;br&gt;Banner &amp;amp; Parasol Forward" vertex="1">
+          <mxGeometry height="96" width="250" x="546" y="115" as="geometry" />
+        </mxCell>
+        <mxCell id="b1_3" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8fafc;strokeColor=#334155;strokeWidth=1.5;fontSize=12;fontColor=#0f172a;" value="&lt;b&gt;Rules, AL &amp;amp; Form Parser&lt;/b&gt;&lt;br&gt;(rules.js / rules.py)&lt;br&gt;Pin-Only Accept, Morning Talk&lt;br&gt;AL / Day Off (ID + Name), SKUs" vertex="1">
+          <mxGeometry height="96" width="265" x="850" y="115" as="geometry" />
+        </mxCell>
+        <mxCell id="b1_4" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8fafc;strokeColor=#334155;strokeWidth=1.5;fontSize=12;fontColor=#0f172a;" value="&lt;b&gt;Cambodia KML GIS Engine&lt;/b&gt;&lt;br&gt;(cambodia-communes.json)&lt;br&gt;25 Provinces · 210 Districts&lt;br&gt;1,652 Communes + Market Health" vertex="1">
+          <mxGeometry height="96" width="285" x="1170" y="115" as="geometry" />
+        </mxCell>
+
+        <!-- LANE 2: Core Data & Storage -->
+        <mxCell id="lane2_bg" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#82b366;strokeWidth=1.5;" value="" vertex="1">
+          <mxGeometry height="156" width="1488" x="16" y="240" as="geometry" />
+        </mxCell>
+        <mxCell id="lane2_hdr" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;strokeWidth=1.5;fontSize=13;fontColor=#1a1a1a;" value="&lt;b&gt;2. Core Data,&lt;br&gt;Plans &amp;amp;&lt;br&gt;Storage&lt;/b&gt;" vertex="1">
+          <mxGeometry height="156" width="210" x="16" y="240" as="geometry" />
+        </mxCell>
+        <mxCell id="b2_1" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8fafc;strokeColor=#334155;strokeWidth=1.5;fontSize=12;fontColor=#0f172a;" value="&lt;b&gt;Plan Sale &amp;amp; Alert Rules&lt;/b&gt;&lt;br&gt;(Plan_SO.xlsx · Compact D1)&lt;br&gt;Inline Schedule Edit +&lt;br&gt;Per-Day / Per-SO Alert Rules" vertex="1">
+          <mxGeometry height="96" width="250" x="256" y="270" as="geometry" />
+        </mxCell>
+        <mxCell id="db" parent="1" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;size=14;fillColor=#e2e8f0;strokeColor=#334155;strokeWidth=1.6;fontSize=12;fontColor=#0f172a;" value="&lt;b&gt;Cloudflare D1 (5 GB APAC)&lt;/b&gt;&lt;br&gt;so-alert-bot-db · 15 Tables&lt;br&gt;(PostgreSQL 17 Linux Ready)&lt;br&gt;Events, Roster, AL, Auth OTP" vertex="1">
+          <mxGeometry height="114" width="290" x="566" y="261" as="geometry" />
+        </mxCell>
+        <mxCell id="b2_3" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8fafc;strokeColor=#334155;strokeWidth=1.5;fontSize=12;fontColor=#0f172a;" value="&lt;b&gt;Master Roster &amp;amp; CCTV&lt;/b&gt;&lt;br&gt;(List_SO.xlsx · so_roster_v1)&lt;br&gt;248 Active SO/SS · 65 Dealers&lt;br&gt;CCTV Master &amp;amp; Controllers" vertex="1">
+          <mxGeometry height="96" width="255" x="916" y="270" as="geometry" />
+        </mxCell>
+        <mxCell id="b2_4" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8fafc;strokeColor=#334155;strokeWidth=1.5;fontSize=12;fontColor=#0f172a;" value="&lt;b&gt;Hermes Second Brain&lt;/b&gt;&lt;br&gt;(hermes_playbook_v1)&lt;br&gt;Incident Memory &amp;amp;&lt;br&gt;Auto-Heal Playbooks" vertex="1">
+          <mxGeometry height="96" width="240" x="1225" y="270" as="geometry" />
+        </mxCell>
+
+        <!-- LANE 3: Automated Scheduler & Alerts -->
+        <mxCell id="lane3_bg" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#d6b656;strokeWidth=1.5;" value="" vertex="1">
+          <mxGeometry height="162" width="1488" x="16" y="396" as="geometry" />
+        </mxCell>
+        <mxCell id="lane3_hdr" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d6b656;strokeWidth=1.5;fontSize=13;fontColor=#1a1a1a;" value="&lt;b&gt;3. Automated&lt;br&gt;Scheduler &amp;amp;&lt;br&gt;Telegram Alerts&lt;/b&gt;" vertex="1">
+          <mxGeometry height="162" width="210" x="16" y="396" as="geometry" />
+        </mxCell>
+        <mxCell id="b3_1" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8fafc;strokeColor=#334155;strokeWidth=1.5;fontSize=12;fontColor=#0f172a;" value="&lt;b&gt;Cloudflare Cron Triggers&lt;/b&gt;&lt;br&gt;(cron.js · Every 5 Min)&lt;br&gt;30-Min Miss Windows,&lt;br&gt;16:00 Auto AL, 23:15 Summary" vertex="1">
+          <mxGeometry height="96" width="240" x="256" y="429" as="geometry" />
+        </mxCell>
+        <mxCell id="b3_2" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8fafc;strokeColor=#334155;strokeWidth=1.5;fontSize=12;fontColor=#0f172a;" value="&lt;b&gt;AL, Holiday &amp;amp; Plan Check&lt;/b&gt;&lt;br&gt;Skips Dashboard AL (chat=0),&lt;br&gt;Morning Talk AL/Day Off,&lt;br&gt;Khmer Holidays &amp;amp; Plan Rules" vertex="1">
+          <mxGeometry height="96" width="250" x="546" y="429" as="geometry" />
+        </mxCell>
+        <mxCell id="d3" parent="1" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fffbeb;strokeColor=#d97706;strokeWidth=1.6;fontSize=12;fontColor=#0f172a;" value="&lt;b&gt;Pin Sent&lt;br&gt;or On AL?&lt;/b&gt;" vertex="1">
+          <mxGeometry height="112" width="154" x="850" y="421" as="geometry" />
+        </mxCell>
+        <mxCell id="b3_no" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fef2f2;strokeColor=#dc2626;strokeWidth=1.5;fontSize=12;fontColor=#0f172a;" value="&lt;b&gt;Missing Alert + 5m Follow-Up&lt;/b&gt;&lt;br&gt;Group + Group_SO_Controll Topics&lt;br&gt;(Wrong Plan / Over 10km / Distant Dealer)" vertex="1">
+          <mxGeometry height="62" width="380" x="1085" y="410" as="geometry" />
+        </mxCell>
+        <mxCell id="b3_yes" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f0fdf4;strokeColor=#16a34a;strokeWidth=1.5;fontSize=12;fontColor=#0f172a;" value="&lt;b&gt;Verified Outlet Visit (No Alert)&lt;/b&gt;&lt;br&gt;1 Pin = 1 Visit · Actual vs Plan + Market Health" vertex="1">
+          <mxGeometry height="56" width="380" x="1085" y="486" as="geometry" />
+        </mxCell>
+
+        <!-- LANE 4: Edge API & React Admin Dashboard -->
+        <mxCell id="lane4_bg" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#9673a6;strokeWidth=1.5;" value="" vertex="1">
+          <mxGeometry height="162" width="1488" x="16" y="558" as="geometry" />
+        </mxCell>
+        <mxCell id="lane4_hdr" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;strokeWidth=1.5;fontSize=13;fontColor=#1a1a1a;" value="&lt;b&gt;4. Edge API &amp;amp;&lt;br&gt;React Operations&lt;br&gt;Dashboard&lt;/b&gt;" vertex="1">
+          <mxGeometry height="162" width="210" x="16" y="558" as="geometry" />
+        </mxCell>
+        <mxCell id="b4_1" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8fafc;strokeColor=#334155;strokeWidth=1.5;fontSize=12;fontColor=#0f172a;" value="&lt;b&gt;Email OTP Auth &amp;amp; RBAC&lt;/b&gt;&lt;br&gt;(D1 so_states_v1 · 0 KV Puts)&lt;br&gt;Telegram Admin Approval&lt;br&gt;(All / SO / CCTV Scopes)" vertex="1">
+          <mxGeometry height="96" width="240" x="256" y="591" as="geometry" />
+        </mxCell>
+        <mxCell id="b4_2" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8fafc;strokeColor=#334155;strokeWidth=1.5;fontSize=12;fontColor=#0f172a;" value="&lt;b&gt;Cloudflare Edge APIs&lt;/b&gt;&lt;br&gt;(api_dashboard, api_admin,&lt;br&gt;api_gp.js) · Fast SQL GROUP BY,&lt;br&gt;Snapshot &amp;amp; Compliance Engine" vertex="1">
+          <mxGeometry height="96" width="260" x="546" y="591" as="geometry" />
+        </mxCell>
+        <mxCell id="b4_3" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8fafc;strokeColor=#334155;strokeWidth=1.5;fontSize=11.5;fontColor=#0f172a;" value="&lt;b&gt;React Vite Operations Workspace&lt;/b&gt;&lt;br&gt;Live Map (KML + Clickable 25/210/1652 + Plan by SO)&lt;br&gt;CCTV · Performance (Overview, Commune 13-Col,&lt;br&gt;Monthly Matrix, Comparison MoM) · Plan · AL · Reasons" vertex="1">
+          <mxGeometry height="106" width="350" x="856" y="586" as="geometry" />
+        </mxCell>
+        <mxCell id="b4_4" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8fafc;strokeColor=#334155;strokeWidth=1.5;fontSize=12;fontColor=#0f172a;" value="&lt;b&gt;Report GP &amp;amp; Exports&lt;/b&gt;&lt;br&gt;Region &amp;amp; Dealer GP Excel,&lt;br&gt;Aligned AL Counts, Matrix &amp;amp;&lt;br&gt;Comparison CSV Exports" vertex="1">
+          <mxGeometry height="96" width="215" x="1256" y="591" as="geometry" />
+        </mxCell>
+
+        <!-- LANE 5: Hermes AI Autonomous Ops -->
+        <mxCell id="lane5_bg" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#b85450;strokeWidth=1.5;" value="" vertex="1">
+          <mxGeometry height="184" width="1488" x="16" y="720" as="geometry" />
+        </mxCell>
+        <mxCell id="lane5_hdr" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;strokeWidth=1.5;fontSize=13;fontColor=#1a1a1a;" value="&lt;b&gt;5. Hermes AI&lt;br&gt;Autonomous Ops&lt;br&gt;(2-Layer Safety)&lt;/b&gt;" vertex="1">
+          <mxGeometry height="184" width="210" x="16" y="720" as="geometry" />
+        </mxCell>
+        <mxCell id="b5_1" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8fafc;strokeColor=#334155;strokeWidth=1.5;fontSize=12;fontColor=#0f172a;" value="&lt;b&gt;Quota &amp;amp; Health Watchdog&lt;/b&gt;&lt;br&gt;D1 Storage (5 GB), 5M Reads,&lt;br&gt;100k Writes, Forwarding Audit&lt;br&gt;&amp;amp; Holiday Pause Guard" vertex="1">
+          <mxGeometry height="96" width="230" x="256" y="764" as="geometry" />
+        </mxCell>
+        <mxCell id="b5_2" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8fafc;strokeColor=#334155;strokeWidth=1.5;fontSize=12;fontColor=#0f172a;" value="&lt;b&gt;Hermes Brain &amp;amp; Guardrails&lt;/b&gt;&lt;br&gt;Read/Write Saver Mode (≥80%),&lt;br&gt;Prompt-Injection Neutralizer&lt;br&gt;&amp;amp; Deterministic Safety Policy" vertex="1">
+          <mxGeometry height="96" width="235" x="530" y="764" as="geometry" />
+        </mxCell>
+        <mxCell id="d5" parent="1" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fffbeb;strokeColor=#d97706;strokeWidth=1.6;fontSize=12;fontColor=#0f172a;" value="&lt;b&gt;Layer 1&lt;br&gt;Safe?&lt;/b&gt;" vertex="1">
+          <mxGeometry height="108" width="144" x="810" y="758" as="geometry" />
+        </mxCell>
+        <mxCell id="b5_l1" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#5f8c54;strokeWidth=1.5;fontSize=12;fontColor=#0f172a;" value="&lt;b&gt;Layer 1: Auto Self-Heal&lt;/b&gt;&lt;br&gt;Purge Old Logs/Cache, Retry Forward,&lt;br&gt;Holiday Pause + 3/3 Health Verify" vertex="1">
+          <mxGeometry height="66" width="280" x="1020" y="736" as="geometry" />
+        </mxCell>
+        <mxCell id="b5_l2" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;strokeWidth=1.5;fontSize=12;fontColor=#0f172a;" value="&lt;b&gt;Layer 2: Hard-Blocked Escalation&lt;/b&gt;&lt;br&gt;Protects Core Tables, Auth &amp;amp; Billing&lt;br&gt;→ Alert Detect Error Topic" vertex="1">
+          <mxGeometry height="66" width="280" x="1020" y="820" as="geometry" />
+        </mxCell>
+        <mxCell id="b5_obs" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8fafc;strokeColor=#334155;strokeWidth=1.5;fontSize=12;fontColor=#0f172a;" value="&lt;b&gt;Observability&lt;/b&gt;&lt;br&gt;Bilingual EN/KM&lt;br&gt;Alerts, GitHub&lt;br&gt;&amp;amp; Evals" vertex="1">
+          <mxGeometry height="96" width="145" x="1340" y="764" as="geometry" />
+        </mxCell>
+
+        <!-- CONNECTIONS -->
+        <mxCell id="e1_1" edge="1" parent="1" source="b1_1" style="edgeStyle=orthogonalEdgeStyle;html=1;strokeColor=#222222;strokeWidth=1.6;endArrow=classic;endFill=1;" target="b1_2">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e1_2" edge="1" parent="1" source="b1_2" style="edgeStyle=orthogonalEdgeStyle;html=1;strokeColor=#222222;strokeWidth=1.6;endArrow=classic;endFill=1;" target="b1_3">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e1_3" edge="1" parent="1" source="b1_3" style="edgeStyle=orthogonalEdgeStyle;html=1;strokeColor=#222222;strokeWidth=1.6;endArrow=classic;endFill=1;" target="b1_4">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e1_db" edge="1" parent="1" source="b1_4" style="edgeStyle=orthogonalEdgeStyle;html=1;strokeColor=#222222;strokeWidth=1.6;endArrow=classic;endFill=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="db">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1312" y="226" />
+              <mxPoint x="711" y="226" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+
+        <mxCell id="e2_1" edge="1" parent="1" source="b2_1" style="edgeStyle=orthogonalEdgeStyle;html=1;strokeColor=#222222;strokeWidth=1.6;startArrow=classic;startFill=1;endArrow=classic;endFill=1;" target="db">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e2_2" edge="1" parent="1" source="db" style="edgeStyle=orthogonalEdgeStyle;html=1;strokeColor=#222222;strokeWidth=1.6;startArrow=classic;startFill=1;endArrow=classic;endFill=1;" target="b2_3">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e2_3" edge="1" parent="1" source="b2_3" style="edgeStyle=orthogonalEdgeStyle;html=1;strokeColor=#222222;strokeWidth=1.6;startArrow=classic;startFill=1;endArrow=classic;endFill=1;" target="b2_4">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <mxCell id="e3_1" edge="1" parent="1" source="b3_1" style="edgeStyle=orthogonalEdgeStyle;html=1;strokeColor=#222222;strokeWidth=1.6;endArrow=classic;endFill=1;" target="b3_2">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e3_2" edge="1" parent="1" source="b3_2" style="edgeStyle=orthogonalEdgeStyle;html=1;strokeColor=#222222;strokeWidth=1.6;endArrow=classic;endFill=1;" target="d3">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e3_no" edge="1" parent="1" source="d3" style="edgeStyle=orthogonalEdgeStyle;html=1;strokeColor=#dc2626;strokeWidth=1.6;endArrow=classic;endFill=1;fontSize=12;fontStyle=1;labelBackgroundColor=#ffffff;exitX=0.75;exitY=0.25;entryX=0;entryY=0.5;" target="b3_no" value="No">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e3_yes" edge="1" parent="1" source="d3" style="edgeStyle=orthogonalEdgeStyle;html=1;strokeColor=#16a34a;strokeWidth=1.6;endArrow=classic;endFill=1;fontSize=12;fontStyle=1;labelBackgroundColor=#ffffff;exitX=0.75;exitY=0.75;entryX=0;entryY=0.5;" target="b3_yes" value="Yes">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <mxCell id="e4_1" edge="1" parent="1" source="b4_1" style="edgeStyle=orthogonalEdgeStyle;html=1;strokeColor=#222222;strokeWidth=1.6;endArrow=classic;endFill=1;" target="b4_2">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e4_2" edge="1" parent="1" source="b4_2" style="edgeStyle=orthogonalEdgeStyle;html=1;strokeColor=#222222;strokeWidth=1.6;endArrow=classic;endFill=1;" target="b4_3">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e4_3" edge="1" parent="1" source="b4_3" style="edgeStyle=orthogonalEdgeStyle;html=1;strokeColor=#222222;strokeWidth=1.6;endArrow=classic;endFill=1;" target="b4_4">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <mxCell id="e5_1" edge="1" parent="1" source="b5_1" style="edgeStyle=orthogonalEdgeStyle;html=1;strokeColor=#222222;strokeWidth=1.6;endArrow=classic;endFill=1;" target="b5_2">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e5_2" edge="1" parent="1" source="b5_2" style="edgeStyle=orthogonalEdgeStyle;html=1;strokeColor=#222222;strokeWidth=1.6;endArrow=classic;endFill=1;" target="d5">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e5_yes" edge="1" parent="1" source="d5" style="edgeStyle=orthogonalEdgeStyle;html=1;strokeColor=#16a34a;strokeWidth=1.6;endArrow=classic;endFill=1;fontSize=12;fontStyle=1;labelBackgroundColor=#ffffff;exitX=0.75;exitY=0.25;entryX=0;entryY=0.5;" target="b5_l1" value="Yes">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e5_no" edge="1" parent="1" source="d5" style="edgeStyle=orthogonalEdgeStyle;html=1;strokeColor=#dc2626;strokeWidth=1.6;endArrow=classic;endFill=1;fontSize=12;fontStyle=1;labelBackgroundColor=#ffffff;exitX=0.75;exitY=0.75;entryX=0;entryY=0.5;" target="b5_l2" value="No">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e5_obs1" edge="1" parent="1" source="b5_l1" style="edgeStyle=orthogonalEdgeStyle;html=1;strokeColor=#222222;strokeWidth=1.6;endArrow=classic;endFill=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" target="b5_obs">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1320" y="769" />
+              <mxPoint x="1320" y="812" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e5_obs2" edge="1" parent="1" source="b5_l2" style="edgeStyle=orthogonalEdgeStyle;html=1;strokeColor=#222222;strokeWidth=1.6;endArrow=classic;endFill=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" target="b5_obs">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1320" y="853" />
+              <mxPoint x="1320" y="812" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
