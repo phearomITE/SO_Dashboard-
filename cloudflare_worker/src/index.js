@@ -524,7 +524,7 @@ export default {
           }
         }
         if (kvPath === "/static/dashboard.html" || kvPath === "/dashboard" || kvPath === "/dashboard.html") {
-          const upstream = await fetch("https://raw.githubusercontent.com/phearomITE/SO_Dashboard-/91cea3f/app/static/dashboard.html", { cf: { cacheTtl: 0, cacheEverything: false } });
+          const upstream = await fetch("https://raw.githubusercontent.com/phearomITE/SO_Dashboard-/6ee52c8/app/static/dashboard.html", { cf: { cacheTtl: 0, cacheEverything: false } });
           if (upstream.ok) {
             return withSecurityHeaders(
               new Response(request.method === "HEAD" ? null : upstream.body, {
