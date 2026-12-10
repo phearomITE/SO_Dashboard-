@@ -240,13 +240,87 @@ html.embedded .journey-panel h3{justify-content:space-between}
 .sa-mh-pill.is-critical{background:#fef3c7;color:#b45309}
 .sa-mh-pill.is-emergency{background:#fee2e2;color:#b91c1c}
 .sa-mh-pill.is-none{background:#f1f5f9;color:#64748b}
-html.embedded .kpis{grid-template-columns:repeat(9,minmax(100px,1fr)) minmax(230px,1.7fr)!important;gap:7px!important}
-html.embedded .kpi{padding:7px 9px!important;gap:7px!important}
-html.embedded .kpi .label{font-size:11px!important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-html.embedded .kpi .value{font-size:18px!important}
-@media(max-width:1500px){html.embedded .kpis{grid-template-columns:repeat(5,minmax(0,1fr))!important}html.embedded .kpis .coverage{grid-column:span 2!important}}
-@media(max-width:1000px){html.embedded .kpis{grid-template-columns:repeat(3,minmax(0,1fr))!important}html.embedded .kpis .coverage{grid-column:span 3!important}}
-</style><link rel="stylesheet" href="/static/dashboard-compact.css?v=20261113-map-7"><link rel="stylesheet" href="/static/dashboard-sa-theme.css?v=sa-3"><link rel="stylesheet" href="/static/dashboard-responsive.css?v=responsive-2"></head><body>
+</style><link rel="stylesheet" href="/static/dashboard-compact.css?v=20261113-map-7"><link rel="stylesheet" href="/static/dashboard-sa-theme.css?v=sa-3"><link rel="stylesheet" href="/static/dashboard-responsive.css?v=responsive-2"><style>
+/* Force all KPI cards + Provinces/Districts/Communes onto ONE single clean line */
+html.embedded .kpis, .kpis {
+  display: grid !important;
+  grid-template-columns: repeat(9, minmax(0, 1fr)) minmax(195px, 2.25fr) !important;
+  gap: 6px !important;
+  margin: 0 0 10px !important;
+  align-items: stretch !important;
+}
+html.embedded .kpis .kpi, .kpis .kpi {
+  height: 60px !important;
+  min-width: 0 !important;
+  padding: 6px 8px !important;
+  gap: 6px !important;
+  border-radius: 11px !important;
+}
+html.embedded .kpis .kpi > div:not(.ico):not(.metric), .kpis .kpi > div:not(.ico):not(.metric) {
+  min-width: 0 !important;
+  flex: 1 1 auto !important;
+}
+html.embedded .kpis .kpi .ico, .kpis .kpi .ico {
+  width: 24px !important;
+  height: 24px !important;
+  flex: 0 0 24px !important;
+  border-radius: 7px !important;
+}
+html.embedded .kpis .kpi .ico svg, .kpis .kpi .ico svg {
+  width: 14px !important;
+  height: 14px !important;
+}
+html.embedded .kpis .kpi .label, .kpis .kpi .label {
+  font-size: 10px !important;
+  line-height: 1.15 !important;
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+}
+html.embedded .kpis .kpi .value, .kpis .kpi .value {
+  font-size: 16px !important;
+  line-height: 1.15 !important;
+  margin-top: 2px !important;
+  white-space: nowrap !important;
+}
+html.embedded .kpis .coverage, .kpis .coverage {
+  grid-column: auto !important;
+  display: grid !important;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+  padding: 4px 6px !important;
+  gap: 2px !important;
+}
+html.embedded .kpis .coverage .ico, .kpis .coverage .ico {
+  display: none !important;
+}
+html.embedded .kpis .coverage .metric, .kpis .coverage .metric {
+  border-left: 1px solid #e2e8f0 !important;
+  padding: 0 4px !important;
+  min-width: 0 !important;
+  text-align: center !important;
+}
+html.embedded .kpis .coverage .metric:first-of-type, .kpis .coverage .metric:first-of-type {
+  border-left: 0 !important;
+}
+html.embedded .kpis .coverage .metric b, .kpis .coverage .metric b {
+  font-size: 13.5px !important;
+  line-height: 1.2 !important;
+  white-space: nowrap !important;
+}
+html.embedded .kpis .coverage .metric span, .kpis .coverage .metric span {
+  font-size: 9.5px !important;
+  line-height: 1.1 !important;
+}
+@media(max-width:1100px){
+  html.embedded .kpis, .kpis {
+    display: flex !important;
+    flex-wrap: nowrap !important;
+    overflow-x: auto !important;
+  }
+  html.embedded .kpis .kpi, .kpis .kpi { flex: 0 0 112px !important; }
+  html.embedded .kpis .coverage, .kpis .coverage { flex: 0 0 210px !important; }
+}
+</style></head><body>
 <header class="top"><div class="brand"><img class="brand-logo" src="/static/chip_mong_foodbev.jpg" alt="Chip Mong FoodBev"><div class="title">Sales Live Check-In Tracking</div></div><div><span class="live"><i></i><span id="mode">LIVE</span></span><span id="lastTop">Last refresh: —</span><span class="switch">Real time <b>ON</b></span></div></header>
 <section class="filters sa-filters-live">
   <div class="filter"><label for="date">From Date</label><input id="date" type="date"></div>
