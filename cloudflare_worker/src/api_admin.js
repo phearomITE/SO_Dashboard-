@@ -453,6 +453,7 @@ async function handlePerformance(request, env) {
     dlrFinishBefore5 = {},
     dlrLess20 = {},
     dlrActiveDays = {};
+  const nowIctHm = formatIctTimestamp().slice(11, 16);
   for (const st of personDayStats.values()) {
     const rUp = st.region;
     const rdKey = st.rdKey;
@@ -462,7 +463,8 @@ async function handlePerformance(request, env) {
       regLate830[rUp] = (regLate830[rUp] || 0) + 1;
       dlrLate830[rdKey] = (dlrLate830[rdKey] || 0) + 1;
     }
-    if (st.lastTime && st.lastTime < "17:00:00") {
+    const canCheckEarly = !(st.day === today && nowIctHm < "16:30");
+    if (canCheckEarly && st.lastTime && st.lastTime < "16:30:00") {
       regFinishBefore5[rUp] = (regFinishBefore5[rUp] || 0) + 1;
       dlrFinishBefore5[rdKey] = (dlrFinishBefore5[rdKey] || 0) + 1;
     }
@@ -767,7 +769,8 @@ async function handlePerformanceMonthly(request, env) {
         if (rec.v < 20) less20++;
         else over20++;
         if (rec.s && rec.s > "08:30") late830++;
-        if (rec.f && rec.f < "16:30") early430++;
+        const dayIsoStr = `${monthStr}-${pad2(d)}`;
+        if (rec.f && rec.f < "16:30" && !(dayIsoStr === today && formatIctTimestamp().slice(11, 16) < "16:30")) early430++;
         dayMap[d] = { v: rec.v, s: rec.s, f: rec.f };
       } else if ((uid && alByUid.has(`${uid}:${d}`)) || (empKey && alByEmp.has(`${empKey}:${d}`))) {
         dayMap[d] = { v: 0, s: "", f: "", al: true };
@@ -927,13 +930,15 @@ async function handlePerformanceComparison(request, env) {
     }
   }
 
-  for (const rec of byDayUid.values()) {
+  const nowIctHmComp = formatIctTimestamp().slice(11, 16);
+  for (const [kDayUid, rec] of byDayUid.entries()) {
+    const dayStr = kDayUid.slice(0, 10);
     const idx = rec.m - 1;
     if (rec.s && rec.s > "08:30") {
       ensureReg("late_830", rec.reg)[idx] += 1;
       ensureDlr("late_830", rec.reg, rec.dlr)[idx] += 1;
     }
-    if (rec.f && rec.f < "17:00") {
+    if (rec.f && rec.f < "16:30" && !(dayStr === today && nowIctHmComp < "16:30")) {
       ensureReg("finish_before_5pm", rec.reg)[idx] += 1;
       ensureDlr("finish_before_5pm", rec.reg, rec.dlr)[idx] += 1;
     }

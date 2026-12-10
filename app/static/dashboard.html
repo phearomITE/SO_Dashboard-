@@ -418,6 +418,10 @@ function exportCheckinModalCsv(){
 $('kpiModalSearch')?.addEventListener('input',renderCheckinDetailTable);
 $('kpiModalExport')?.addEventListener('click',exportCheckinModalCsv);
 function computeDailyTimingStats(data){
+ const nowParts=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Phnom_Penh',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).formatToParts(new Date());
+ const pMap=Object.fromEntries(nowParts.map(p=>[p.type,p.value]));
+ const todayIct=`${pMap.year}-${pMap.month}-${pMap.day}`;
+ const nowHm=`${pMap.hour==='24'?'00':pMap.hour}:${pMap.minute}`;
  const byKey=new Map();
  for(const x of data){
   const dk=String(x.date_key||String(x.pin_at||'').slice(0,10));
@@ -426,7 +430,7 @@ function computeDailyTimingStats(data){
   const k=`${dk}|${actor}`;
   const hm=String(x.pin_at||'').slice(11,16);
   let rec=byKey.get(k);
-  if(!rec){rec={first:x,last:x,firstHm:hm,lastHm:hm,count:0};byKey.set(k,rec);}
+  if(!rec){rec={day:dk,first:x,last:x,firstHm:hm,lastHm:hm,count:0};byKey.set(k,rec);}
   rec.count++;
   if(hm&&(!rec.firstHm||hm<rec.firstHm)){rec.firstHm=hm;rec.first=x;}
   if(hm&&(!rec.lastHm||hm>rec.lastHm)){rec.lastHm=hm;rec.last=x;}
@@ -434,7 +438,8 @@ function computeDailyTimingStats(data){
  const late=[],early=[];
  for(const r of byKey.values()){
   if(r.firstHm&&r.firstHm>'08:30')late.push({...r.first,_timing_detail:`First check-in ${r.first.pin_time||r.firstHm} (${r.count} visits)`});
-  if(r.lastHm&&r.lastHm<'17:00')early.push({...r.last,_timing_detail:`Last check-in ${r.last.pin_time||r.lastHm} (${r.count} visits)`});
+  const canCheckEarly=!(r.day===todayIct&&nowHm<'16:30');
+  if(canCheckEarly&&r.lastHm&&r.lastHm<'16:30')early.push({...r.last,_timing_detail:`Last check-in ${r.last.pin_time||r.lastHm} (${r.count} visits)`});
  }
  return {late,early};
 }
@@ -469,7 +474,7 @@ function openKpiDetails(type){
   $('kpiModalBody').innerHTML=`<p><strong>${visited.toLocaleString()} actual check-ins / ${planned.toLocaleString()} planned outlets = ${planned?(visited/planned*100).toFixed(2)+'%':'Not available'}</strong></p><p>Target counts come from #WS/DS and #HORECA Outlet; wrong-plan visits remain flagged on their outlet details.</p><table><thead><tr><th>Name</th><th>Region</th><th>Dealer</th><th>WS/DS</th><th>HORECA</th><th>Plan outlets</th><th>Actual</th><th>Coverage</th><th>Map</th></tr></thead><tbody>${targets.map(x=>{const visits=byEmployee.get(String(x.employee_id))||[],n=visits.length,target=Number(x.total_outlets||0);return `<tr><td>${esc(x.real_name||employeeNames.get(String(x.employee_id))||x.employee_id)}</td><td>${esc(x.region)}</td><td>${esc(x.dealer)}</td><td>${x.ws_ds}</td><td>${x.horeca}</td><td>${target}</td><td>${n}</td><td>${target?(n/target*100).toFixed(2)+'%':'—'}</td><td>${visits.length?`<button class="kpi-map-button" data-jump-pin="${esc(visits[0].pin_id)}">Show on map ↗</button>`:'—'}</td></tr>`}).join('')||'<tr><td colspan="9">No outlet targets in the uploaded plan.</td></tr>'}</tbody></table>`;
   $('kpiModal').showModal();return;
  }
- const names={total:'Total Check-Ins',missing:'Missing Reports',over10:'Over 10 km',wrong:'Wrong Plan',late:'Late Visit (after 8:30 AM)',early:'Early Finish (before 5:00 PM)',active:'Sales Checked In',al:'Annual Leave',actual:'Actual Plan — outlets visited / all planned outlets'};
+ const names={total:'Total Check-Ins',missing:'Missing Reports',over10:'Over 10 km',wrong:'Wrong Plan',late:'Late Visit (after 8:30 AM)',early:'Early Finish (before 4:30 PM)',active:'Sales Checked In',al:'Annual Leave',actual:'Actual Plan — outlets visited / all planned outlets'};
  $('kpiModalTitle').textContent=names[type]||'Details';
  const targets=new Map((raw.plan_targets||[]).map(x=>[String(x.employee_id),x]));
  const rows=items.slice(0,1500).map(x=>{
