@@ -84,67 +84,46 @@ class CommuneLocator:
     """Fast offline point-in-polygon reverse geocoder using app/static/cambodia-communes.json."""
 
     def __init__(self, path: Path):
-        self.items: list[tuple[tuple[float, float, float, float], dict[str, Any], list[list[list[float]]]]] = []
+        self.items: list[tuple[tuple[float, float, float, float], dict[str, Any], list[list[float]]]] = []
         if not path.exists():
             return
         raw = json.loads(path.read_text(encoding="utf-8"))
-        features = raw.get("features") if isinstance(raw, dict) else raw
-        if not isinstance(features, list):
+        if not isinstance(raw, list):
             return
-        for f in features:
-            props = f.get("properties") or f
-            geom = f.get("geometry") or {}
-            gtype = geom.get("type")
-            coords = geom.get("coordinates") or []
-            rings_list: list[list[list[float]]] = []
-            if gtype == "Polygon" and coords:
-                rings_list.append(coords[0])
-            elif gtype == "MultiPolygon" and coords:
-                for poly in coords:
-                    if poly:
-                        rings_list.append(poly[0])
-            if not rings_list:
+        for item in raw:
+            b = item.get("b")
+            rings = item.get("r")
+            if not b or len(b) != 4 or not rings:
                 continue
-            minx = miny = 999.0
-            maxx = maxy = -999.0
-            for ring in rings_list:
-                for pt in ring:
-                    x, y = float(pt[0]), float(pt[1])
-                    if x < minx:
-                        minx = x
-                    if x > maxx:
-                        maxx = x
-                    if y < miny:
-                        miny = y
-                    if y > maxy:
-                        maxy = y
             meta = {
-                "province": str(props.get("province") or props.get("ADM1_EN") or props.get("PROVINCE") or "").strip(),
-                "district": str(props.get("district") or props.get("ADM2_EN") or props.get("DISTRICT") or "").strip(),
-                "commune": str(props.get("commune") or props.get("ADM3_EN") or props.get("COMMUNE") or props.get("name") or "").strip(),
+                "province": str(item.get("p") or "").strip(),
+                "district": str(item.get("d") or "").strip(),
+                "commune": str(item.get("n") or "").strip(),
                 "village": "",
-                "commune_code": str(props.get("commune_code") or props.get("ADM3_PCODE") or props.get("code") or "").strip(),
+                "commune_code": str(item.get("c") or "").strip(),
             }
-            self.items.append(((minx, miny, maxx, maxy), meta, rings_list))
+            self.items.append(((float(b[0]), float(b[1]), float(b[2]), float(b[3])), meta, rings))
 
     @staticmethod
-    def _pip(x: float, y: float, ring: list[list[float]]) -> bool:
+    def _pip_flat(x: float, y: float, flat: list[float]) -> bool:
         inside = False
-        n = len(ring)
+        n = len(flat) // 2
+        if n < 3:
+            return False
         j = n - 1
         for i in range(n):
-            xi, yi = float(ring[i][0]), float(ring[i][1])
-            xj, yj = float(ring[j][0]), float(ring[j][1])
+            xi, yi = flat[i * 2], flat[i * 2 + 1]
+            xj, yj = flat[j * 2], flat[j * 2 + 1]
             if ((yi > y) != (yj > y)) and (x < (xj - xi) * (y - yi) / ((yj - yi) or 1e-12) + xi):
                 inside = not inside
             j = i
         return inside
 
     def locate(self, lat: float, lon: float) -> dict[str, Any]:
-        for (minx, miny, maxx, maxy), meta, rings_list in self.items:
+        for (minx, miny, maxx, maxy), meta, rings in self.items:
             if minx <= lon <= maxx and miny <= lat <= maxy:
-                for ring in rings_list:
-                    if self._pip(lon, lat, ring):
+                for flat in rings:
+                    if self._pip_flat(lon, lat, flat):
                         return dict(meta)
         return {"province": "", "district": "", "commune": "", "village": "", "commune_code": ""}
 
@@ -348,15 +327,35 @@ async def run_recovery(day_str: str, from_hm: str, to_hm: str, base_url: str, ou
         print(f"DONE! Total newly inserted into D1: {total_inserted}")
 
 
+def upload_events(events: list[dict[str, Any]], base_url: str) -> int:
+    print(f"[4/4] Uploading {len(events)} events in batches of 50 to {base_url}/api/v1/admin/history-recovery/backfill ...")
+    total_inserted = 0
+    for i in range(0, len(events), 50):
+        batch = events[i : i + 50]
+        resp = http_json(f"{base_url}/api/v1/admin/history-recovery/backfill", {"events": batch})
+        total_inserted += int(resp.get("inserted") or 0)
+        if (i // 50) % 10 == 0 or i + 50 >= len(events):
+            print(f"      Batch {i + len(batch)}/{len(events)} -> inserted={total_inserted}")
+    print(f"DONE! Total newly inserted into D1: {total_inserted}")
+    return total_inserted
+
+
 def main() -> None:
     p = argparse.ArgumentParser()
-    p.add_argument("--date", required=True, help="YYYY-MM-DD (Cambodia ICT)")
+    p.add_argument("--date", default="", help="YYYY-MM-DD (Cambodia ICT)")
     p.add_argument("--from", dest="from_hm", default="10:30")
     p.add_argument("--to", dest="to_hm", default="23:59")
     p.add_argument("--base-url", default=BASE_URL)
     p.add_argument("--out", default="")
     p.add_argument("--upload", action="store_true")
+    p.add_argument("--upload-file", default="", help="Upload previously saved JSON file directly")
     args = p.parse_args()
+    if args.upload_file:
+        payload = json.loads(Path(args.upload_file).read_text(encoding="utf-8"))
+        upload_events(payload.get("events") or [], args.base_url)
+        return
+    if not args.date:
+        p.error("--date is required unless --upload-file is provided")
     out_path = Path(args.out) if args.out else None
     asyncio.run(run_recovery(args.date, args.from_hm, args.to_hm, args.base_url, out_path, args.upload))
 
