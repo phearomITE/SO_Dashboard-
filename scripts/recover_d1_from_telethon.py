@@ -328,6 +328,12 @@ async def run_recovery(day_str: str, from_hm: str, to_hm: str, base_url: str, ou
 
 
 def upload_events(events: list[dict[str, Any]], base_url: str) -> int:
+    # First trigger Cloudflare KV queue replay (non-fatal if endpoint not yet deployed)
+    try:
+        kv_resp = http_json(f"{base_url}/api/v1/admin/history-recovery/replay-kv", {})
+        print(f"[KV Replay] {kv_resp}")
+    except Exception:
+        pass
     print(f"[4/4] Uploading {len(events)} events in batches of 50 to {base_url}/api/v1/admin/history-recovery/backfill ...")
     total_inserted = 0
     for i in range(0, len(events), 50):
@@ -340,24 +346,48 @@ def upload_events(events: list[dict[str, Any]], base_url: str) -> int:
     return total_inserted
 
 
+def resolve_target_date(raw_date: str) -> str:
+    val = str(raw_date or "").strip().lower()
+    now_ict = datetime.now(ICT)
+    if val in ("yesterday", "prev"):
+        return (now_ict - timedelta(days=1)).strftime("%Y-%m-%d")
+    if val == "today":
+        return now_ict.strftime("%Y-%m-%d")
+    return str(raw_date).strip()
+
+
 def main() -> None:
     p = argparse.ArgumentParser()
-    p.add_argument("--date", default="", help="YYYY-MM-DD (Cambodia ICT)")
-    p.add_argument("--from", dest="from_hm", default="10:30")
+    p.add_argument("--date", default="", help="YYYY-MM-DD, 'yesterday', or 'today' (Cambodia ICT)")
+    p.add_argument("--from", dest="from_hm", default="06:00")
     p.add_argument("--to", dest="to_hm", default="23:59")
     p.add_argument("--base-url", default=BASE_URL)
     p.add_argument("--out", default="")
     p.add_argument("--upload", action="store_true")
     p.add_argument("--upload-file", default="", help="Upload previously saved JSON file directly")
+    p.add_argument("--log-file", default="", help="Optional log file path (appends output)")
     args = p.parse_args()
-    if args.upload_file:
-        payload = json.loads(Path(args.upload_file).read_text(encoding="utf-8"))
-        upload_events(payload.get("events") or [], args.base_url)
-        return
-    if not args.date:
-        p.error("--date is required unless --upload-file is provided")
-    out_path = Path(args.out) if args.out else None
-    asyncio.run(run_recovery(args.date, args.from_hm, args.to_hm, args.base_url, out_path, args.upload))
+    log_fh = None
+    if args.log_file:
+        lp = Path(args.log_file)
+        lp.parent.mkdir(parents=True, exist_ok=True)
+        log_fh = lp.open("a", encoding="utf-8")
+        sys.stdout = log_fh
+        sys.stderr = log_fh
+        print(f"\n=== Telethon Auto-Recovery Run: {datetime.now(ICT).strftime('%Y-%m-%d %H:%M:%S ICT')} ===")
+    try:
+        if args.upload_file:
+            payload = json.loads(Path(args.upload_file).read_text(encoding="utf-8"))
+            upload_events(payload.get("events") or [], args.base_url)
+            return
+        if not args.date:
+            p.error("--date is required unless --upload-file is provided")
+        target_day = resolve_target_date(args.date)
+        out_path = Path(args.out) if args.out else None
+        asyncio.run(run_recovery(target_day, args.from_hm, args.to_hm, args.base_url, out_path, args.upload))
+    finally:
+        if log_fh is not None:
+            log_fh.close()
 
 
 if __name__ == "__main__":

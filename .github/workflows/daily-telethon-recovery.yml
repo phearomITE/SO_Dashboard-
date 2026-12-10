@@ -1,0 +1,48 @@
+name: Daily Telethon Auto-Recovery (07:10 AM ICT)
+
+on:
+  schedule:
+    # 00:10 UTC = 07:10 AM ICT (right after Cloudflare D1 free-tier quota resets at 07:00 AM ICT)
+    - cron: "10 0 * * *"
+  workflow_dispatch:
+    inputs:
+      target_date:
+        description: "Date to recover (YYYY-MM-DD, 'yesterday', or 'today' in ICT)"
+        required: false
+        default: "yesterday"
+      from_time:
+        description: "Start time (HH:MM ICT)"
+        required: false
+        default: "06:00"
+      to_time:
+        description: "End time (HH:MM ICT)"
+        required: false
+        default: "23:59"
+
+jobs:
+  recover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Telethon & python-dotenv
+        run: pip install --no-cache-dir telethon python-dotenv
+
+      - name: Run silent Telethon D1 backfill
+        env:
+          TELETHON_API_ID: ${{ secrets.TELETHON_API_ID }}
+          TELETHON_API_HASH: ${{ secrets.TELETHON_API_HASH }}
+          TELETHON_STRING_SESSION: ${{ secrets.TELETHON_STRING_SESSION }}
+        run: |
+          python scripts/recover_d1_from_telethon.py \
+            --date "${{ github.event.inputs.target_date || 'yesterday' }}" \
+            --from "${{ github.event.inputs.from_time || '06:00' }}" \
+            --to "${{ github.event.inputs.to_time || '23:59' }}" \
+            --upload

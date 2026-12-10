@@ -2844,7 +2844,27 @@ export async function handleAdminRoutes(request, env, path) {
     return jsonResp({ active: true, public_url: origin, message: "Live on Cloudflare Workers Edge HTTPS (no ngrok required)." });
   }
   if (path === "/api/v1/admin/history-recovery/status") {
-    return jsonResp({ configured: false, auto_enabled: false, status: "Cloudflare Edge webhook active (zero missed messages)", last_run: null });
+    let kvQueued = 0;
+    if (env.SO_CACHE) {
+      try {
+        const listed = await env.SO_CACHE.list({ prefix: "kv_queue:", limit: 1000 });
+        kvQueued = (listed?.keys || []).length;
+      } catch {}
+    }
+    return jsonResp({
+      configured: true,
+      auto_enabled: true,
+      kv_queued: kvQueued,
+      status: kvQueued
+        ? `Cloudflare KV Auto-Queue active (${kvQueued} events queued for 07:05 AM ICT replay)`
+        : "Cloudflare KV Auto-Queue + Daily 07:10 AM Telethon Auto-Recovery active",
+      last_run: null,
+    });
+  }
+  if (path === "/api/v1/admin/history-recovery/replay-kv" && method === "POST") {
+    const { replayKvQueuedEvents } = await import("./cron.js");
+    const result = await replayKvQueuedEvents(env, { maxKeys: 500 });
+    return jsonResp({ ok: true, ...result });
   }
   if (path === "/api/v1/admin/history-recovery/backfill" && method === "POST") {
     const body = await request.json().catch(() => null);

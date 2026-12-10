@@ -997,6 +997,66 @@ async function ensureChatUidAtIndex(env) {
   }
 }
 
+export async function replayKvQueuedEvents(env, { maxKeys = 200 } = {}) {
+  if (!env?.SO_CACHE || !env?.DB) return { queued: 0, replayed: 0, remaining: 0 };
+  const listed = await env.SO_CACHE.list({ prefix: "kv_queue:", limit: Math.min(500, Math.max(1, maxKeys)) });
+  const keys = listed?.keys || [];
+  if (!keys.length) return { queued: 0, replayed: 0, remaining: 0 };
+
+  // Probe D1 availability before touching KV keys (keeps queue intact if D1 is still quota-limited)
+  try {
+    await env.DB.prepare("SELECT 1").first();
+  } catch (err) {
+    console.warn("replayKvQueuedEvents deferred (D1 unavailable/quota):", err?.message);
+    return { queued: keys.length, replayed: 0, remaining: keys.length, deferred: true };
+  }
+
+  let replayed = 0;
+  const CHUNK = 25;
+  for (let i = 0; i < keys.length; i += CHUNK) {
+    const slice = keys.slice(i, i + CHUNK);
+    const payloads = await Promise.all(
+      slice.map(async (k) => {
+        try {
+          const raw = await env.SO_CACHE.get(k.name);
+          return { key: k.name, ev: raw ? JSON.parse(raw) : null };
+        } catch {
+          return { key: k.name, ev: null };
+        }
+      })
+    );
+    const valid = payloads.filter((p) => p.ev && p.ev.chat && p.ev.mid && p.ev.uid && p.ev.at && p.ev.kind);
+    if (valid.length) {
+      try {
+        const stmts = valid.map(({ ev }) =>
+          env.DB
+            .prepare("INSERT OR IGNORE INTO so_events_v1 (chat, mid, uid, at, kind, data) VALUES (?, ?, ?, ?, ?, ?)")
+            .bind(
+              Number(ev.chat),
+              Number(ev.mid),
+              Number(ev.uid),
+              String(ev.at),
+              String(ev.kind),
+              typeof ev.data === "string" ? ev.data : JSON.stringify(ev.data || {})
+            )
+        );
+        await env.DB.batch(stmts);
+        await Promise.all(valid.map(({ key }) => env.SO_CACHE.delete(key).catch(() => {})));
+        replayed += valid.length;
+      } catch (err) {
+        console.warn("replayKvQueuedEvents batch stopped (D1 error):", err?.message);
+        break;
+      }
+    }
+    // Clean up any corrupted/empty queue keys
+    const invalid = payloads.filter((p) => !p.ev || !p.ev.chat || !p.ev.mid);
+    if (invalid.length) {
+      await Promise.all(invalid.map(({ key }) => env.SO_CACHE.delete(key).catch(() => {})));
+    }
+  }
+  return { queued: keys.length, replayed, remaining: Math.max(0, keys.length - replayed) };
+}
+
 export async function handleScheduled(event, env, ctx) {
   const cron = event.cron || "*/5 * * * *";
   if (cron === "0 9 * * 1-5") {
@@ -1012,6 +1072,7 @@ export async function handleScheduled(event, env, ctx) {
     (async () => {
       const hr = nowIctDate().getUTCHours();
       await ensureChatUidAtIndex(env);
+      await replayKvQueuedEvents(env, { maxKeys: 200 });
       await clearOldPlanSaleData(env);
       await syncPendingMasterRoster(env);
       await runHermesQuotaGuard(env);

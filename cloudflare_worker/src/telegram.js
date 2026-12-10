@@ -1153,6 +1153,19 @@ async function handleAuthCallbackQuery(env, cb) {
   }
 }
 
+async function queueEventToKv(env, eventObj) {
+  if (!env?.SO_CACHE) return false;
+  const day = String(eventObj.at || "").slice(0, 10) || formatIctDate();
+  const key = `kv_queue:${day}:${eventObj.chat}:${eventObj.mid}`;
+  try {
+    await env.SO_CACHE.put(key, JSON.stringify(eventObj), { expirationTtl: 7 * 86400 });
+    return true;
+  } catch (e) {
+    console.error("KV auto-queue write failed:", e?.message);
+    return false;
+  }
+}
+
 export async function handleTelegramWebhook(request, env, ctx) {
   let update;
   try {
@@ -1210,11 +1223,16 @@ export async function handleTelegramWebhook(request, env, ctx) {
         if (group && isTestGroup(group.title, group.code)) return;
 
         const fullName = [msg.from.first_name, msg.from.last_name].filter(Boolean).join(" ").trim();
-        const person = await resolvePerson(db, uid, { name: fullName, username: msg.from.username || "" });
+        let person = { uid, employee: "", name: fullName, username: msg.from.username || "", region: "", dealer: "", position: "SO" };
+        try {
+          person = await resolvePerson(db, uid, { name: fullName, username: msg.from.username || "" });
+        } catch (pErr) {
+          console.warn("resolvePerson D1 fallback (quota/transient):", pErr?.message);
+        }
 
         // Keep group title fresh
         if (group && msg.chat.title && group.title !== msg.chat.title) {
-          await db.prepare("UPDATE so_groups_v1 SET title = ? WHERE id = ?").bind(msg.chat.title, chatId).run();
+          await db.prepare("UPDATE so_groups_v1 SET title = ? WHERE id = ?").bind(msg.chat.title, chatId).run().catch(() => {});
           GROUP_CACHE.set(chatId, { ts: Date.now(), group: { ...group, title: msg.chat.title } });
         }
 
@@ -1259,15 +1277,15 @@ export async function handleTelegramWebhook(request, env, ctx) {
           data.pin_source = loc ? "telegram_location" : "explicit_coordinates";
           pinDealerKey = person.region && person.dealer ? `${person.region}-${person.dealer}` : group?.code || "";
           const [geo, route] = await Promise.all([
-            reverseGeocodeCached(db, data.lat, data.lon),
-            computePinRoute(env, chatId, uid, data.lat, data.lon, atTs, pinDealerKey),
+            reverseGeocodeCached(db, data.lat, data.lon).catch(async () => (await locateOfficialCommuneWorker(data.lat, data.lon)) || { province: "", district: "", commune: "", village: "", commune_code: "" }),
+            computePinRoute(env, chatId, uid, data.lat, data.lon, atTs, pinDealerKey).catch(() => ({})),
           ]);
           pinRoute = route;
           data.geo = geo;
-          if (route.distance_km) data.route = route;
-          pinPlanEval = await evaluatePinPlan(env, atTs.slice(0, 10), person, geo);
-          if (pinPlanEval.status) data.plan_check = pinPlanEval.status;
-          if (pinPlanEval.issue) data.plan_issue = pinPlanEval.issue;
+          if (route?.distance_km) data.route = route;
+          pinPlanEval = await evaluatePinPlan(env, atTs.slice(0, 10), person, geo).catch(() => ({}));
+          if (pinPlanEval?.status) data.plan_check = pinPlanEval.status;
+          if (pinPlanEval?.issue) data.plan_issue = pinPlanEval.issue;
         } else if (hasPhoto) {
           // Cut D1 writes by ~60%: skip saving duplicate captionless 2nd/3rd/4th album photos
           // unless this album qualified for Banner_Report or Parasol forwarding
@@ -1282,33 +1300,67 @@ export async function handleTelegramWebhook(request, env, ctx) {
           kind = "form";
         } else {
           // Check if this plain text message is a written reason reply to a Miss Report alert
-          await tryCaptureWrittenReason(env, msg, uid, text, atTs, person, group);
+          await tryCaptureWrittenReason(env, msg, uid, text, atTs, person, group).catch(() => {});
           return;
         }
 
-        await db
-          .prepare(
-            `INSERT INTO so_events_v1 (chat, mid, uid, at, kind, data) VALUES (?, ?, ?, ?, ?, ?)
-             ON CONFLICT(chat, mid) DO UPDATE SET kind = excluded.kind, data = excluded.data`
-          )
-          .bind(chatId, Number(msg.message_id), uid, atTs, kind, JSON.stringify(data))
-          .run();
+        let dbSaved = false;
+        try {
+          await db
+            .prepare(
+              `INSERT INTO so_events_v1 (chat, mid, uid, at, kind, data) VALUES (?, ?, ?, ?, ?, ?)
+               ON CONFLICT(chat, mid) DO UPDATE SET kind = excluded.kind, data = excluded.data`
+            )
+            .bind(chatId, Number(msg.message_id), uid, atTs, kind, JSON.stringify(data))
+            .run();
+          dbSaved = true;
+        } catch (dbErr) {
+          console.warn("D1 insert failed, auto-queuing to Cloudflare KV:", dbErr?.message);
+          data.queued_reason = String(dbErr?.message || "d1_quota_limit").slice(0, 120);
+          await queueEventToKv(env, { chat: chatId, mid: Number(msg.message_id), uid, at: atTs, kind, data });
+        }
 
-        if (kind === "pin") {
+        if (dbSaved && kind === "pin") {
           await sendPinOperationalAlerts(env, chatId, msg, uid, atTs, person, group, data, pinRoute, pinDealerKey, pinPlanEval);
         }
 
         // Only query Banner/Parasol forwarding when relevant (eliminates ~90% of unnecessary event scans)
         const recentParasolTs = RECENT_PARASOL_USERS.get(`${chatId}:${uid}`) || 0;
         const shouldCheckForward =
-          isBannerOrParasolText ||
-          (albumId && QUALIFIED_ALBUMS.has(albumId)) ||
-          (kind === "pin" && Date.now() - recentParasolTs < 30 * 60 * 1000);
+          dbSaved &&
+          (isBannerOrParasolText ||
+            (albumId && QUALIFIED_ALBUMS.has(albumId)) ||
+            (kind === "pin" && Date.now() - recentParasolTs < 30 * 60 * 1000));
         if (shouldCheckForward) {
           await checkAndForwardBannerParasol(env, chatId, uid, atTs.slice(0, 10));
         }
       } catch (err) {
         console.error("Webhook background ingestion error:", err.message);
+        // Final safety net: if D1 threw before INSERT (e.g. loadGroup/quota), still preserve pin/photo/form in KV
+        try {
+          const fallbackLoc = msg.location;
+          const fallbackText = String(msg.text || msg.caption || "").trim();
+          const fallbackCoords = fallbackLoc ? [fallbackLoc.latitude, fallbackLoc.longitude] : coordinatesFromText(fallbackText);
+          const fallbackPin = Boolean(fallbackCoords && isCambodiaCoord(fallbackCoords[0], fallbackCoords[1]));
+          const fallbackPhoto = Boolean((Array.isArray(msg.photo) && msg.photo.length > 0) || (msg.document && String(msg.document.mime_type || "").startsWith("image/")));
+          const fallbackKind = fallbackPin ? "pin" : fallbackPhoto ? "photo" : isForm(fallbackText) ? "form" : null;
+          if (fallbackKind && msg.message_id && uid) {
+            const fbData = {
+              text: fallbackText,
+              person: { uid, employee: "", name: [msg.from?.first_name, msg.from?.last_name].filter(Boolean).join(" ").trim(), username: msg.from?.username || "", region: "", dealer: "", position: "SO" },
+              reply: msg.reply_to_message?.message_id || null,
+              album: msg.media_group_id || null,
+              queued_reason: "outer_catch_fallback",
+            };
+            if (fallbackPin) {
+              fbData.lat = Number(fallbackCoords[0]);
+              fbData.lon = Number(fallbackCoords[1]);
+              fbData.pin_source = fallbackLoc ? "telegram_location" : "explicit_coordinates";
+              fbData.geo = (await locateOfficialCommuneWorker(fbData.lat, fbData.lon).catch(() => null)) || { province: "", district: "", commune: "", village: "", commune_code: "" };
+            }
+            await queueEventToKv(env, { chat: chatId, mid: Number(msg.message_id), uid, at: atTs, kind: fallbackKind, data: fbData });
+          }
+        } catch {}
       }
     })()
   );
