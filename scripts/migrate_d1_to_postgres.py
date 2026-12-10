@@ -38,7 +38,6 @@ TABLES: list[tuple[str, str, set[str], bool]] = [
     ("so_leave_v1", "id", set(), True),
     ("so_missing_v1", "id", {"person"}, True),
     ("so_plans_v1", "id", {"data"}, True),
-    ("hermes_playbook_v1", "id", set(), True),
     ("so_events_v1", "id", {"data"}, True),
 ]
 
