@@ -1073,14 +1073,23 @@ async function handleAuthCallbackQuery(env, cb) {
 
   const kv = env.SO_CACHE;
   let reqRaw = null;
-  if (env.DB) {
+  if (kv) {
+    reqRaw = await kv.get(`auth_req:${reqId}`).catch(() => null);
+  }
+  if (!reqRaw && env.DB) {
     const row = await getState(env.DB, `auth_req:${reqId}`, null).catch(() => null);
     if (row) reqRaw = JSON.stringify(row);
   }
-  if (!reqRaw && kv) {
-    reqRaw = await kv.get(`auth_req:${reqId}`).catch(() => null);
+  let email = "";
+  if (reqRaw) {
+    try { email = String(JSON.parse(reqRaw)?.email || "").trim().toLowerCase(); } catch {}
   }
-  if (!reqRaw) {
+  if (!email) {
+    const msgTxt = String(cb.message?.text || cb.message?.caption || "");
+    const mEmail = msgTxt.match(/Email:\s*([^\s<>]+@[^\s<>]+)/i);
+    if (mEmail) email = mEmail[1].trim().toLowerCase();
+  }
+  if (!email) {
     await tgCall(env, "answerCallbackQuery", {
       callback_query_id: cb.id,
       text: "Request expired. Ask user to sign in again.",
@@ -1088,7 +1097,6 @@ async function handleAuthCallbackQuery(env, cb) {
     }).catch(() => {});
     return;
   }
-  const { email } = JSON.parse(reqRaw);
   let status = "approved";
   let scope = action;
   let allowed_pages = [];

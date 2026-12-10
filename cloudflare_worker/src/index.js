@@ -34,6 +34,8 @@ function timingSafeEqualStr(a, b) {
 const FULL_ACCESS_EMAILS = new Set([
   "sopheun.ke@chipmongfoodbev.com",
   "phearom.ra@chipmongfoodbev.com",
+  "raphearom098@gmail.com",
+  "phearomitera@gmail.com",
 ]);
 
 const SO_PAGES = [
@@ -74,18 +76,21 @@ async function resolveUserAccess(env, email) {
     return { role: "admin", status: "approved", scope: "all", allowed_pages: ALL_PAGES };
   }
   let perm = null;
-  if (env.DB) {
-    try {
-      const row = await env.DB.prepare("SELECT data FROM so_states_v1 WHERE key = ?").bind(`auth_perm:${clean}`).first();
-      if (row?.data) perm = JSON.parse(row.data);
-    } catch {
-      // fallback to KV below
-    }
-  }
-  if (!perm && env.SO_CACHE) {
-    const raw = await env.SO_CACHE.get(`auth_perm:${clean}`);
+  if (env.SO_CACHE) {
+    const raw = await env.SO_CACHE.get(`auth_perm:${clean}`).catch(() => null);
     if (raw) {
       try { perm = JSON.parse(raw); } catch {}
+    }
+  }
+  if (!perm && env.DB) {
+    try {
+      const row = await env.DB.prepare("SELECT data FROM so_states_v1 WHERE key = ?").bind(`auth_perm:${clean}`).first();
+      if (row?.data) {
+        perm = JSON.parse(row.data);
+        if (env.SO_CACHE) await env.SO_CACHE.put(`auth_perm:${clean}`, row.data).catch(() => {});
+      }
+    } catch {
+      // ignore D1 quota errors
     }
   }
   if (!perm) {
