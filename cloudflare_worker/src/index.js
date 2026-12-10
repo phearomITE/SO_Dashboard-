@@ -214,6 +214,20 @@ function getSessionToken(request) {
 }
 
 async function authStoreGet(env, key) {
+  // Prefer Cloudflare KV (SO_CACHE) first: 0 D1 reads and immune to D1 daily free-tier limits
+  if (env.SO_CACHE) {
+    try {
+      const kvVal = await env.SO_CACHE.get(key);
+      if (kvVal) {
+        const parsed = JSON.parse(kvVal);
+        if (parsed && parsed._exp && Date.now() > Number(parsed._exp)) {
+          await env.SO_CACHE.delete(key).catch(() => {});
+          return null;
+        }
+        return kvVal;
+      }
+    } catch {}
+  }
   if (env.DB) {
     try {
       const row = await env.DB.prepare("SELECT data FROM so_states_v1 WHERE key = ?").bind(key).first();
@@ -223,12 +237,14 @@ async function authStoreGet(env, key) {
           await env.DB.prepare("DELETE FROM so_states_v1 WHERE key = ?").bind(key).run().catch(() => {});
           return null;
         }
+        // Backfill into KV so future refreshes never need D1
+        if (env.SO_CACHE) {
+          const remSec = parsed?._exp ? Math.max(60, Math.floor((Number(parsed._exp) - Date.now()) / 1000)) : 30 * 86400;
+          await env.SO_CACHE.put(key, row.data, { expirationTtl: remSec }).catch(() => {});
+        }
         return row.data;
       }
     } catch {}
-  }
-  if (env.SO_CACHE) {
-    return await env.SO_CACHE.get(key).catch(() => null);
   }
   return null;
 }
@@ -236,16 +252,17 @@ async function authStoreGet(env, key) {
 async function authStorePut(env, key, obj, ttlSec = 0) {
   const payload = ttlSec > 0 ? { ...obj, _exp: Date.now() + ttlSec * 1000 } : obj;
   const serialized = JSON.stringify(payload);
+  // Always persist in Cloudflare KV (SO_CACHE) so sign-in survives D1 quota limits
+  if (env.SO_CACHE) {
+    await env.SO_CACHE.put(key, serialized, ttlSec > 0 ? { expirationTtl: Math.max(60, ttlSec) } : undefined).catch(() => {});
+  }
   if (env.DB) {
     await env.DB.prepare(
       "INSERT INTO so_states_v1 (key, data) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET data = excluded.data"
     )
       .bind(key, serialized)
-      .run();
-    return;
-  }
-  if (env.SO_CACHE) {
-    await env.SO_CACHE.put(key, serialized, ttlSec > 0 ? { expirationTtl: ttlSec } : undefined);
+      .run()
+      .catch(() => {});
   }
 }
 
