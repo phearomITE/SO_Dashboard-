@@ -2846,6 +2846,34 @@ export async function handleAdminRoutes(request, env, path) {
   if (path === "/api/v1/admin/history-recovery/status") {
     return jsonResp({ configured: false, auto_enabled: false, status: "Cloudflare Edge webhook active (zero missed messages)", last_run: null });
   }
+  if (path === "/api/v1/admin/history-recovery/backfill" && method === "POST") {
+    const body = await request.json().catch(() => null);
+    const events = Array.isArray(body?.events) ? body.events : [];
+    if (!events.length) return jsonResp({ ok: true, inserted: 0, total: 0 });
+    if (events.length > 200) return errResp("Max 200 events per batch.", 400);
+    const stmts = [];
+    for (const ev of events) {
+      const chat = Number(ev.chat || 0);
+      const mid = Number(ev.mid || 0);
+      const uid = Number(ev.uid || 0);
+      const at = String(ev.at || "").trim();
+      const kind = String(ev.kind || "").trim();
+      if (!chat || !mid || !uid || !at || !kind) continue;
+      const dataStr = typeof ev.data === "string" ? ev.data : JSON.stringify(ev.data || {});
+      stmts.push(
+        db
+          .prepare("INSERT OR IGNORE INTO so_events_v1 (chat, mid, uid, at, kind, data) VALUES (?, ?, ?, ?, ?, ?)")
+          .bind(chat, mid, uid, at, kind, dataStr)
+      );
+    }
+    if (!stmts.length) return jsonResp({ ok: true, inserted: 0, total: events.length });
+    const results = await db.batch(stmts);
+    let inserted = 0;
+    for (const r of results) {
+      inserted += Number(r?.meta?.changes || 0);
+    }
+    return jsonResp({ ok: true, inserted, total: stmts.length });
+  }
 
   // CCTV Master Map Data (0 D1 reads/writes — stored in KV + static asset fallback)
   if (path === "/api/v1/admin/cctv/data" && method === "GET") {
