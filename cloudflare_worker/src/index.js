@@ -266,6 +266,49 @@ async function authStorePut(env, key, obj, ttlSec = 0) {
   }
 }
 
+async function hmacHex(secret, message) {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const sig = await crypto.subtle.sign("HMAC", key, enc.encode(message));
+  return Array.from(new Uint8Array(sig), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function authSigningSecret(env) {
+  return String(env.AUTH_SECRET || env.TELEGRAM_BOT_TOKEN || "so-alert-bot-stateless-auth-v2");
+}
+
+async function computeStatelessOtp(env, email, bucket) {
+  const hex = await hmacHex(authSigningSecret(env), `otp:${normalizeEmail(email)}:${bucket}`);
+  const num = parseInt(hex.slice(0, 8), 16) % 1000000;
+  return String(num).padStart(6, "0");
+}
+
+async function signStatelessSession(env, email, expMs) {
+  const payload = btoa(JSON.stringify({ email: normalizeEmail(email), exp: expMs }))
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
+  const sig = await hmacHex(authSigningSecret(env), `sess:${payload}`);
+  return `v2.${payload}.${sig.slice(0, 48)}`;
+}
+
+async function verifyStatelessSession(env, token) {
+  if (!token || !token.startsWith("v2.")) return null;
+  const parts = token.split(".");
+  if (parts.length !== 3) return null;
+  const [, payload, sig] = parts;
+  const expected = (await hmacHex(authSigningSecret(env), `sess:${payload}`)).slice(0, 48);
+  if (!timingSafeEqualStr(sig, expected)) return null;
+  try {
+    const b64 = payload.replace(/-/g, "+").replace(/_/g, "/") + "==".slice(0, (4 - (payload.length % 4)) % 4);
+    const obj = JSON.parse(atob(b64));
+    if (!obj?.email || !obj?.exp || Date.now() > Number(obj.exp)) return null;
+    return { email: normalizeEmail(obj.email), expires_at: new Date(Number(obj.exp)).toISOString() };
+  } catch {
+    return null;
+  }
+}
+
 async function authStoreDel(env, key) {
   if (env.DB) {
     await env.DB.prepare("DELETE FROM so_states_v1 WHERE key = ?").bind(key).run().catch(() => {});
@@ -288,11 +331,16 @@ async function handleAuthRoutes(request, env, path) {
 
   if (path === "/api/v1/auth/session" && method === "GET") {
     const token = getSessionToken(request);
-    if (!token || !hasStore) return json({ authenticated: false, email: null, role: null, status: null, allowed_pages: [] });
-    const raw = await authStoreGet(env, `auth_sess:${token}`);
-    if (!raw) return json({ authenticated: false, email: null, role: null, status: null, allowed_pages: [] });
+    if (!token) return json({ authenticated: false, email: null, role: null, status: null, allowed_pages: [] });
+    let sess = await verifyStatelessSession(env, token);
+    if (!sess && hasStore) {
+      const raw = await authStoreGet(env, `auth_sess:${token}`);
+      if (raw) {
+        try { sess = JSON.parse(raw); } catch {}
+      }
+    }
+    if (!sess || !sess.email) return json({ authenticated: false, email: null, role: null, status: null, allowed_pages: [] });
     try {
-      const sess = JSON.parse(raw);
       const email = normalizeEmail(sess.email);
       const access = await resolveUserAccess(env, email);
       return json({
@@ -315,11 +363,11 @@ async function handleAuthRoutes(request, env, path) {
     if (!isValidEmail(email)) {
       return json({ detail: "Please enter a valid email address." }, 422);
     }
-    if (!hasStore) return json({ detail: "Auth storage is not configured." }, 500);
 
-    const code = randomDigits(6);
+    const bucket = Math.floor(Date.now() / (5 * 60 * 1000));
+    const code = await computeStatelessOtp(env, email, bucket);
     const expiresAt = Date.now() + 10 * 60 * 1000;
-    await authStorePut(env, `auth_otp:${email}`, { code, email, expiresAt, attempts: 0 }, 600);
+    await authStorePut(env, `auth_otp:${email}`, { code, email, expiresAt, attempts: 0 }, 600).catch(() => {});
 
     let delivery = "instant";
     let emailError = null;
@@ -370,38 +418,45 @@ async function handleAuthRoutes(request, env, path) {
     if (!isValidEmail(email) || code.length !== 6) {
       return json({ detail: "Enter your email and 6-digit verification code." }, 422);
     }
-    if (!hasStore) return json({ detail: "Auth storage is not configured." }, 500);
-    const raw = await authStoreGet(env, `auth_otp:${email}`);
-    if (!raw) return json({ detail: "Verification code expired or not requested. Please request a new code." }, 400);
-    const rec = JSON.parse(raw);
-    if (Date.now() > Number(rec.expiresAt || 0)) {
-      await authStoreDel(env, `auth_otp:${email}`);
-      return json({ detail: "Verification code expired. Please request a new code." }, 400);
-    }
-    if (!timingSafeEqualStr(rec.code, code)) {
-      const attempts = Number(rec.attempts || 0) + 1;
-      if (attempts >= 5) {
+    const bucket = Math.floor(Date.now() / (5 * 60 * 1000));
+    const [statelessCurr, statelessPrev] = await Promise.all([
+      computeStatelessOtp(env, email, bucket),
+      computeStatelessOtp(env, email, bucket - 1),
+    ]);
+    const statelessMatch = timingSafeEqualStr(statelessCurr, code) || timingSafeEqualStr(statelessPrev, code);
+    if (!statelessMatch) {
+      const raw = hasStore ? await authStoreGet(env, `auth_otp:${email}`) : null;
+      if (!raw) return json({ detail: "Verification code expired or not requested. Please request a new code." }, 400);
+      const rec = JSON.parse(raw);
+      if (Date.now() > Number(rec.expiresAt || 0)) {
         await authStoreDel(env, `auth_otp:${email}`);
-        return json({ detail: "Too many incorrect attempts. Please request a new code." }, 429);
+        return json({ detail: "Verification code expired. Please request a new code." }, 400);
       }
-      await authStorePut(env, `auth_otp:${email}`, { ...rec, attempts }, 600);
-      return json({ detail: "Incorrect verification code. Please try again." }, 401);
+      if (!timingSafeEqualStr(rec.code, code)) {
+        const attempts = Number(rec.attempts || 0) + 1;
+        if (attempts >= 5) {
+          await authStoreDel(env, `auth_otp:${email}`);
+          return json({ detail: "Too many incorrect attempts. Please request a new code." }, 429);
+        }
+        await authStorePut(env, `auth_otp:${email}`, { ...rec, attempts }, 600).catch(() => {});
+        return json({ detail: "Incorrect verification code. Please try again." }, 401);
+      }
     }
 
-    await authStoreDel(env, `auth_otp:${email}`);
-    const token = randomHex(24);
+    await authStoreDel(env, `auth_otp:${email}`).catch(() => {});
+    const expMs = Date.now() + 30 * 24 * 3600 * 1000;
+    const token = await signStatelessSession(env, email, expMs);
     const access = await resolveUserAccess(env, email);
-    const expiresAt = new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString();
-    await authStorePut(env, `auth_sess:${token}`, { email, role: access.role, expires_at: expiresAt }, 7 * 24 * 3600);
+    const expiresAt = new Date(expMs).toISOString();
 
     // Alert Admin on Telegram whenever a non-default user logs in so Admin can choose/update allowed pages
     if (!FULL_ACCESS_EMAILS.has(email)) {
       const reqId = randomHex(6);
-      await authStorePut(env, `auth_req:${reqId}`, { email, created_at: new Date().toISOString() }, 7 * 24 * 3600);
+      await authStorePut(env, `auth_req:${reqId}`, { email, created_at: new Date().toISOString() }, 7 * 24 * 3600).catch(() => {});
       if (access.status === "pending") {
-        await authStorePut(env, `auth_perm:${email}`, { email, status: "pending", scope: "none", allowed_pages: [], updated_at: new Date().toISOString() });
+        await authStorePut(env, `auth_perm:${email}`, { email, status: "pending", scope: "none", allowed_pages: [], updated_at: new Date().toISOString() }).catch(() => {});
       }
-      await sendTelegramLoginApprovalAlert(env, email, reqId, access);
+      await sendTelegramLoginApprovalAlert(env, email, reqId, access).catch(() => {});
     }
 
     return json(
@@ -416,7 +471,7 @@ async function handleAuthRoutes(request, env, path) {
         expires_at: expiresAt,
       },
       200,
-      { "Set-Cookie": `so_dash_sess=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Secure; Max-Age=604800` }
+      { "Set-Cookie": `so_dash_sess=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Secure; Max-Age=2592000` }
     );
   }
 
