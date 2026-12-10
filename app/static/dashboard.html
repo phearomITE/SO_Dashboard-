@@ -477,13 +477,24 @@ function openKpiDetails(type){
  const names={total:'Total Check-Ins',missing:'Missing Reports',over10:'Over 10 km',wrong:'Wrong Plan',late:'Late Visit (after 8:30 AM)',early:'Early Finish (before 4:30 PM)',active:'Sales Checked In',al:'Annual Leave',actual:'Actual Plan — outlets visited / all planned outlets'};
  $('kpiModalTitle').textContent=names[type]||'Details';
  const targets=new Map((raw.plan_targets||[]).map(x=>[String(x.employee_id),x]));
+ const showDistCol=type==='late';
  const rows=items.slice(0,1500).map(x=>{
   const target=targets.get(String(x.employee_id));
   const detail=(type==='late'||type==='early')?(x._timing_detail||x.pin_time||'—'):type==='wrong'?`Actual: ${x.commune||x.district||'—'} | Plan: ${plannedFor(x)}`:type==='missing'?`Missed ${String(x.missing_start||'—').replace('T',' ').slice(0,16)} · Reason: ${x.summary_reason||'Not provided'}`:type==='actual'?(target?.total_outlets?`Plan ${target.total_outlets} outlets`:'Plan target unavailable'):(type==='over10'?`${Number(x.road_distance_km||0).toFixed(2)} km`:(x.pin_time||x.source||x.plan_check||'—'));
   const link=x.pin_id?`<button class="kpi-map-button" data-jump-pin="${esc(x.pin_id)}">Show on map ↗</button>`:(x.telegram_id?`<button class="kpi-map-button" data-jump-employee="${esc(x.employee_id||x.telegram_id)}">Employee route ↗</button>`:'—');
-  return `<tr><td>${esc(x.real_name||'—')}</td><td>${esc(x.region||'—')}</td><td>${esc(x.dealer||'—')}</td><td>${esc(detail)}</td><td>${link}</td></tr>`;
+  let distTd='';
+  if(showDistCol){
+   const rawDist=x.road_distance_km??x._distance_km;
+   let distNum=(rawDist!=null&&rawDist!==''&&Number.isFinite(Number(rawDist)))?Number(rawDist):null;
+   if(distNum==null&&x.latitude!=null&&x.longitude!=null){
+    const dp=(raw.dealers||[]).find(d=>d.dealer===x.dealer&&(!x.region||d.region===x.region));
+    if(dp&&dp.latitude!=null&&dp.longitude!=null)distNum=geoKm(dp,x);
+   }
+   distTd=distNum!=null?`<td><span class="sa-plan-badge ${distNum>10?'sa-plan-badge--bad':'sa-plan-badge--ok'}">${Math.max(0.01,distNum).toFixed(2)} km</span></td>`:'<td>—</td>';
+  }
+  return `<tr><td>${esc(x.real_name||'—')}</td><td>${esc(x.region||'—')}</td><td>${esc(x.dealer||'—')}</td>${distTd}<td>${esc(detail)}</td><td>${link}</td></tr>`;
  }).join('');
- $('kpiModalBody').innerHTML=`<p>${items.length.toLocaleString()} records ${items.length>1500?'(showing first 1,500)':''}</p><table><thead><tr><th>Employee</th><th>Region</th><th>Dealer</th><th>${type==='missing'?'Miss Report Time':'Detail'}</th><th>Action</th></tr></thead><tbody>${rows||'<tr><td colspan="5">No matching records.</td></tr>'}</tbody></table>`;
+ $('kpiModalBody').innerHTML=`<p>${items.length.toLocaleString()} records ${items.length>1500?'(showing first 1,500)':''}</p><table><thead><tr><th>Employee</th><th>Region</th><th>Dealer</th>${showDistCol?'<th>Distance</th>':''}<th>${type==='missing'?'Miss Report Time':'Detail'}</th><th>Action</th></tr></thead><tbody>${rows||`<tr><td colspan="${showDistCol?6:5}">No matching records.</td></tr>`}</tbody></table>`;
  $('kpiModal').showModal();
 }
 for(const [id,type] of Object.entries({total:'total',missing:'missing',over10:'over10',al:'al',active:'active',actualPlan:'actual',lateVisit:'late',earlyFinish:'early',wrongPlan:'wrong'})){
