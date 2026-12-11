@@ -224,8 +224,8 @@ async def lifespan(_app):
         db.engine.dispose()
 
 
-app = FastAPI(title="SO Alert Live Check-In Dashboard", version="1.0.0", lifespan=lifespan,
-              docs_url="/api/docs", redoc_url=None)
+app = FastAPI(title="KHB SO Alert Bot & Operations Dashboard API", version="1.0.0", lifespan=lifespan,
+              docs_url="/api/docs", openapi_url="/openapi.json", redoc_url=None)
 app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=5)
 from app.security_middleware import SecurityShieldMiddleware
 app.add_middleware(SecurityShieldMiddleware)

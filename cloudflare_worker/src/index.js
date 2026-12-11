@@ -13,6 +13,7 @@ import {
 import { handleAdminRoutes } from "./api_admin.js";
 import { handleGpRoutes } from "./api_gp.js";
 import { flushD1Usage, instrumentD1, syncQuotaGuardCache } from "./db.js";
+import { buildOpenApiSpec, renderSwaggerHtml } from "./openapi.js";
 
 function withSecurityHeaders(resp) {
   const headers = new Headers(resp.headers);
@@ -950,6 +951,22 @@ export default {
         return withSecurityHeaders(
           new Response(JSON.stringify({ status: "ready", database: ok, runtime: "cloudflare-workers-d1" }), {
             headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
+          })
+        );
+      }
+
+      // 1B. OpenAPI JSON & Swagger UI (/api/docs) — 0 D1 reads
+      if (path === "/openapi.json" && (request.method === "GET" || request.method === "HEAD")) {
+        return withSecurityHeaders(
+          new Response(request.method === "HEAD" ? null : JSON.stringify(buildOpenApiSpec(url.origin), null, 2), {
+            headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "public, max-age=300" },
+          })
+        );
+      }
+      if ((path === "/api/docs" || path === "/docs" || path === "/swagger") && (request.method === "GET" || request.method === "HEAD")) {
+        return withSecurityHeaders(
+          new Response(request.method === "HEAD" ? null : renderSwaggerHtml(), {
+            headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache" },
           })
         );
       }
