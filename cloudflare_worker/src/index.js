@@ -778,16 +778,24 @@ async function serveWithKvQuotaFallback(request, env, ctx, path, url, handler) {
     if (kv && isGet) {
       let cached = await kv.get(exactKey).catch(() => null);
       let sourceTag = "kv-exact";
-      if (!cached && exactKey !== baseKey) {
-        cached = await kv.get(baseKey).catch(() => null);
-        sourceTag = "kv-base";
-      }
       if (!cached && path === "/api/v1/dashboard/snapshot") {
         const today = new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
         const start = url.searchParams.get("start") || today;
         const end = url.searchParams.get("end") || start;
         cached = await kv.get(`snap:${start}:${end}:${today}`).catch(() => null);
         sourceTag = "kv-snap";
+        if (!cached) {
+          const snapList = await kv.list({ prefix: `snap:${start}:${end}:`, limit: 1 }).catch(() => null);
+          const snapKey = snapList?.keys?.[0]?.name;
+          if (snapKey) {
+            cached = await kv.get(snapKey).catch(() => null);
+            if (cached) sourceTag = "kv-snap-hist";
+          }
+        }
+      }
+      if (!cached && exactKey !== baseKey) {
+        cached = await kv.get(baseKey).catch(() => null);
+        sourceTag = "kv-base";
       }
       if (!cached && path === "/api/v1/admin/roster") {
         const kvRoster = await kv.get("asset:/static/master-so-roster.json").catch(() => null);
@@ -875,39 +883,157 @@ async function serveWithKvQuotaFallback(request, env, ctx, path, url, handler) {
   }
 }
 
+let LAST_PREWARM_BUCKET = "";
+
+async function handleAdminWriteWithKvFallback(request, env, path) {
+  const ct = (request.headers.get("Content-Type") || "").toLowerCase();
+  const bypassQueue =
+    !env?.SO_CACHE ||
+    ct.includes("multipart/form-data") ||
+    path === "/api/v1/admin/history-recovery/backfill" ||
+    path === "/api/v1/admin/history-recovery/replay-kv";
+  if (bypassQueue) {
+    const resp = await handleAdminRoutes(request, env, path);
+    return resp ? withSecurityHeaders(resp) : null;
+  }
+
+  const bodyText = request.method !== "GET" && request.method !== "HEAD"
+    ? await request.text().catch(() => "")
+    : "";
+  const fwdReq = new Request(request.url, {
+    method: request.method,
+    headers: request.headers,
+    body: bodyText ? bodyText : undefined,
+  });
+
+  let adminResp = null;
+  try {
+    adminResp = await handleAdminRoutes(fwdReq, env, path);
+    if (adminResp && adminResp.status < 500) {
+      return withSecurityHeaders(adminResp);
+    }
+  } catch (err) {
+    console.warn("Admin write D1 error, queuing to KV:", path, err?.message);
+  }
+
+  try {
+    const randHex = Array.from(crypto.getRandomValues(new Uint8Array(4)))
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+    const qKey = `kv_admin_write:${Date.now()}:${randHex}`;
+    await env.SO_CACHE.put(
+      qKey,
+      JSON.stringify({
+        url: request.url,
+        method: request.method,
+        path,
+        body: bodyText,
+        at: new Date().toISOString(),
+      }),
+      { expirationTtl: 7 * 86400 }
+    );
+    return withSecurityHeaders(
+      new Response(
+        JSON.stringify({
+          ok: true,
+          queued_to_kv: true,
+          queue_key: qKey,
+          detail: "Saved to KV queue (D1 daily limit reached — will sync automatically at 07:05 AM ICT).",
+        }),
+        {
+          status: 200,
+          headers: {
+            "Content-Type": "application/json; charset=utf-8",
+            "Cache-Control": "no-store",
+            "X-Quota-Fallback": "kv-write-queued",
+          },
+        }
+      )
+    );
+  } catch {
+    return adminResp ? withSecurityHeaders(adminResp) : null;
+  }
+}
+
 async function prewarmKvFallbackSlot(env, ctx) {
   if (!env?.SO_CACHE || !env?.DB) return;
-  const ict = new Date(Date.now() + 7 * 3600 * 1000);
+  const ictMs = Date.now() + 7 * 3600 * 1000;
+  const ict = new Date(ictMs);
   const hr = ict.getUTCHours();
   if (hr < 7 || hr > 19) return;
   const slot = Math.floor(ict.getUTCMinutes() / 5);
   const today = ict.toISOString().slice(0, 10);
+  const bucket = `${today}:${hr}:${slot}`;
+  if (LAST_PREWARM_BUCKET === bucket) return;
+  LAST_PREWARM_BUCKET = bucket;
+
+  const yesterday = new Date(ictMs - 86400000).toISOString().slice(0, 10);
   const month = today.slice(0, 7);
+  const year = today.slice(0, 4);
   const monthStart = `${month}-01`;
   const origin = "https://so-dashboard.so-alert-bot.workers.dev";
+  const adm = (u) => [u, () => handleAdminRoutes(new Request(u), env, new URL(u).pathname)];
+  const gp = (u) => [u, () => handleGpRoutes(new Request(u), env, new URL(u).pathname)];
   let targets = [];
+
   if (slot === 1) {
-    targets = [[`${origin}/api/v1/dashboard/snapshot?start=${today}&end=${today}`, () => handleDashboardSnapshot(new Request(`${origin}/api/v1/dashboard/snapshot?start=${today}&end=${today}`), env)]];
-  } else if (slot === 3) {
-    const u = `${origin}/api/v1/admin/performance?start=${monthStart}&end=${today}&summary=1`;
-    targets = [[u, () => handleAdminRoutes(new Request(u), env, "/api/v1/admin/performance")]];
-  } else if (slot === 5) {
-    const u = `${origin}/api/v1/admin/performance/monthly?month=${month}`;
-    targets = [[u, () => handleAdminRoutes(new Request(u), env, "/api/v1/admin/performance/monthly")]];
-  } else if (slot === 7) {
-    const u = `${origin}/api/v1/admin/performance/plan-coverage?month=${month}`;
-    targets = [[u, () => handleAdminRoutes(new Request(u), env, "/api/v1/admin/performance/plan-coverage")]];
-  } else if (slot === 9) {
-    const u = `${origin}/api/v1/admin/gp/live-daily?start=${today}&end=${today}`;
-    targets = [[u, () => handleGpRoutes(new Request(u), env, "/api/v1/admin/gp/live-daily")]];
-  } else if (slot === 11) {
-    const uAl = `${origin}/api/v1/admin/al?day=${today}`;
-    const uPlans = `${origin}/api/v1/admin/plans`;
-    const uMiss = `${origin}/api/v1/admin/miss-report?day=${today}`;
     targets = [
-      [uAl, () => handleAdminRoutes(new Request(uAl), env, "/api/v1/admin/al")],
-      [uPlans, () => handleAdminRoutes(new Request(uPlans), env, "/api/v1/admin/plans")],
-      [uMiss, () => handleAdminRoutes(new Request(uMiss), env, "/api/v1/admin/miss-report")],
+      [`${origin}/api/v1/dashboard/snapshot?start=${today}&end=${today}`, () => handleDashboardSnapshot(new Request(`${origin}/api/v1/dashboard/snapshot?start=${today}&end=${today}`), env)],
+      [`${origin}/api/v1/dashboard/available-dates`, () => handleAvailableDates(env)],
+    ];
+  } else if (slot === 2) {
+    targets = [
+      [`${origin}/api/v1/dashboard/snapshot?start=${yesterday}&end=${yesterday}`, () => handleDashboardSnapshot(new Request(`${origin}/api/v1/dashboard/snapshot?start=${yesterday}&end=${yesterday}`), env)],
+      adm(`${origin}/api/v1/admin/miss-report?day=${today}`),
+      adm(`${origin}/api/v1/admin/miss-report?day=${yesterday}`),
+    ];
+  } else if (slot === 3) {
+    targets = [
+      adm(`${origin}/api/v1/admin/performance?start=${monthStart}&end=${today}&summary=1`),
+      adm(`${origin}/api/v1/admin/performance?start=${today}&end=${today}`),
+      adm(`${origin}/api/v1/admin/performance?start=${yesterday}&end=${yesterday}`),
+    ];
+  } else if (slot === 4) {
+    targets = [
+      adm(`${origin}/api/v1/admin/performance?start=${monthStart}&end=${today}`),
+      adm(`${origin}/api/v1/admin/performance/comparison?year=${year}`),
+    ];
+  } else if (slot === 5) {
+    targets = [
+      adm(`${origin}/api/v1/admin/performance/monthly?month=${month}`),
+      adm(`${origin}/api/v1/admin/performance/plan-coverage?month=${month}`),
+    ];
+  } else if (slot === 7) {
+    targets = [
+      adm(`${origin}/api/v1/admin/roster`),
+      adm(`${origin}/api/v1/admin/dealers`),
+      adm(`${origin}/api/v1/admin/reasons?start=${monthStart}&end=${today}`),
+      adm(`${origin}/api/v1/admin/reasons/users`),
+    ];
+  } else if (slot === 8) {
+    targets = [
+      adm(`${origin}/api/v1/admin/plans`),
+      adm(`${origin}/api/v1/admin/plans/actual?day=${today}`),
+      adm(`${origin}/api/v1/admin/plans/alert-rules`),
+    ];
+  } else if (slot === 9) {
+    targets = [
+      gp(`${origin}/api/v1/admin/gp/live-daily?start=${today}&end=${today}`),
+      gp(`${origin}/api/v1/admin/gp/live-daily?start=${yesterday}&end=${yesterday}`),
+      gp(`${origin}/api/v1/admin/gp/status`),
+    ];
+  } else if (slot === 10) {
+    targets = [
+      adm(`${origin}/api/v1/admin/al?day=${today}`),
+      adm(`${origin}/api/v1/admin/al?day=${yesterday}`),
+      adm(`${origin}/api/v1/admin/al/range?start=${monthStart}&end=${today}`),
+      adm(`${origin}/api/v1/admin/first-check-alerts?start=${today}&end=${today}`),
+    ];
+  } else if (slot === 11) {
+    targets = [
+      adm(`${origin}/api/v1/admin/telegram`),
+      adm(`${origin}/api/v1/admin/settings`),
+      [`${origin}/api/v1/dashboard/snapshot?start=${today}&end=${today}`, () => handleDashboardSnapshot(new Request(`${origin}/api/v1/dashboard/snapshot?start=${today}&end=${today}`), env)],
     ];
   }
   for (const [uStr, fn] of targets) {
@@ -1019,14 +1145,14 @@ export default {
         }
       }
 
-      // 5. Admin APIs (auto KV fallback on GET when D1 hits daily limit)
+      // 5. Admin APIs (auto KV fallback on GET + KV write-queue on mutations when D1 hits daily limit)
       if (path.startsWith("/api/v1/admin/")) {
         if (request.method === "GET") {
           const adminResp = await serveWithKvQuotaFallback(request, meteredEnv, ctx, path, url, () => handleAdminRoutes(request, meteredEnv, path));
           if (adminResp) return adminResp;
         } else {
-          const adminResp = await handleAdminRoutes(request, meteredEnv, path);
-          if (adminResp) return withSecurityHeaders(adminResp);
+          const adminResp = await handleAdminWriteWithKvFallback(request, meteredEnv, path);
+          if (adminResp) return adminResp;
         }
       }
 

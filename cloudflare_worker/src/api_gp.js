@@ -811,7 +811,20 @@ export async function handleGpRoutes(request, env, path) {
     return jsonResp(data);
   }
   if (path === "/api/v1/admin/gp/live-download") {
-    const data = await buildLiveGpStructured(env.DB, start, end);
+    let data = null;
+    try {
+      data = await buildLiveGpStructured(env.DB, start, end);
+    } catch (err) {
+      if (env.SO_CACHE) {
+        const kvRaw =
+          (await env.SO_CACHE.get(`api_fb:/api/v1/admin/gp/live-daily?end=${end}&start=${start}`).catch(() => null)) ||
+          (await env.SO_CACHE.get("api_fb:/api/v1/admin/gp/live-daily").catch(() => null));
+        if (kvRaw) {
+          try { data = JSON.parse(kvRaw); } catch {}
+        }
+      }
+      if (!data) throw err;
+    }
     let tplParts = null;
     if (env.SO_CACHE) {
       const rawTpl = await env.SO_CACHE.get("asset:/static/gp-template-parts.json").catch(() => null);

@@ -996,7 +996,42 @@ export async function replayKvQueuedEvents(env, { maxKeys = 200 } = {}) {
       await Promise.all(invalid.map(({ key }) => env.SO_CACHE.delete(key).catch(() => {})));
     }
   }
-  return { queued: keys.length, replayed, remaining: Math.max(0, keys.length - replayed) };
+
+  // Also replay any admin mutations queued during D1 quota lockouts
+  let adminReplayed = 0;
+  try {
+    const wList = await env.SO_CACHE.list({ prefix: "kv_admin_write:", limit: 100 });
+    const wKeys = (wList?.keys || []).sort((a, b) => a.name.localeCompare(b.name));
+    if (wKeys.length) {
+      const { handleAdminRoutes } = await import("./api_admin.js");
+      for (const wk of wKeys) {
+        try {
+          const raw = await env.SO_CACHE.get(wk.name);
+          if (!raw) {
+            await env.SO_CACHE.delete(wk.name).catch(() => {});
+            continue;
+          }
+          const job = JSON.parse(raw);
+          const req = new Request(job.url, {
+            method: job.method || "POST",
+            headers: { "Content-Type": "application/json", "X-Kv-Replay": "1" },
+            body: job.body !== undefined && job.body !== null ? String(job.body) : undefined,
+          });
+          const resp = await handleAdminRoutes(req, env, job.path);
+          if (!resp || resp.status < 500) {
+            await env.SO_CACHE.delete(wk.name).catch(() => {});
+            adminReplayed++;
+          } else {
+            break;
+          }
+        } catch {
+          break;
+        }
+      }
+    }
+  } catch {}
+
+  return { queued: keys.length, replayed, adminReplayed, remaining: Math.max(0, keys.length - replayed) };
 }
 
 export async function handleScheduled(event, env, ctx) {
