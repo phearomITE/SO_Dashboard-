@@ -1,11 +1,4 @@
-"""Layer 6 — Production Security Shield Middleware (Brute-Force + SQLi/XSS/Path-Traversal Auto-Block).
-
-Autonomously protects FastAPI endpoints on Render without human intervention:
-- Detects SQLi / XSS / path-traversal attack payloads in URLs and query parameters -> 403 Blocked.
-- Tracks failed auth (401/403) per client IP in a 5-minute sliding window; auto-bans offending IP
-  for 30 minutes after 8 failed attempts -> 429 Too Many Requests.
-- Sends a rate-limited bilingual EN/KM alert to Hermes Detect Error topic on new IP blocks.
-"""
+"""Production DDoS, HTTP Flood & WAF Security Shield Middleware for FastAPI."""
 from __future__ import annotations
 
 import asyncio
@@ -19,46 +12,59 @@ from urllib.parse import unquote
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse
 
-log = logging.getLogger("hermes.security")
+log = logging.getLogger("so_dashboard.security")
 
 ATTACK_PAYLOAD_PATTERNS = (
-    re.compile(r"(?:union\s+all\s+select|union\s+select|;\s*drop\s+table|\bor\s+1\s*=\s*1\b)", re.IGNORECASE),
+    re.compile(r"(?:union\s+all\s+select|union\s+select|;\s*drop\s+table|\bor\s+1\s*=\s*1\b|sleep\(\s*\d+)", re.IGNORECASE),
     re.compile(r"<\s*script\b|javascript\s*:|onerror\s*=|onload\s*=", re.IGNORECASE),
-    re.compile(r"\.\./\.\./|/etc/passwd|/proc/self/environ", re.IGNORECASE),
+    re.compile(r"(?:\.\./\.\.|/etc/passwd|/proc/self/environ|/\.env|/\.git|/wp-admin|/wp-login\.php|/phpmyadmin)", re.IGNORECASE),
+)
+SCANNER_UA_PATTERN = re.compile(
+    r"(?:sqlmap|nikto|nessus|masscan|zgrab|nuclei|acunetix|havij|dirbuster|gobuster|wpscan)",
+    re.IGNORECASE,
 )
 
-BRUTE_FORCE_WINDOW_SECONDS = 300.0   # 5 minutes
-BRUTE_FORCE_MAX_FAILURES = 8         # 8 failed auth hits -> auto-block
-BLOCK_DURATION_SECONDS = 1800.0      # 30 minutes
-SECURITY_ALERT_COOLDOWN = 600.0      # 10 minutes per IP
+RATE_WINDOW_SECONDS = 60.0
+BRUTE_FORCE_WINDOW_SECONDS = 300.0
+BRUTE_FORCE_MAX_FAILURES = 8
+BLOCK_DURATION_SECONDS = 900.0      # 15 minutes
+SECURITY_ALERT_COOLDOWN = 600.0     # 10 minutes per IP
 
 
 class SecurityShieldState:
-    """In-memory bounded security tracker (zero DB overhead on hot HTTP paths)."""
+    """In-memory bounded security & DDoS tracker (zero DB overhead on hot HTTP paths)."""
 
     def __init__(self) -> None:
         self.failures: dict[str, list[float]] = defaultdict(list)
+        self.req_windows: dict[str, tuple[float, int]] = {}
         self.blocked_until: dict[str, float] = {}
         self.blocked_reason: dict[str, str] = {}
         self.last_alerted: dict[str, float] = {}
         self.total_blocked_requests: int = 0
         self.total_sqli_xss_blocked: int = 0
         self.total_bruteforce_bans: int = 0
+        self.total_ddos_bans: int = 0
 
     def reset(self) -> None:
         self.failures.clear()
+        self.req_windows.clear()
         self.blocked_until.clear()
         self.blocked_reason.clear()
         self.last_alerted.clear()
         self.total_blocked_requests = 0
         self.total_sqli_xss_blocked = 0
         self.total_bruteforce_bans = 0
+        self.total_ddos_bans = 0
 
     def _prune(self, now_m: float) -> None:
         for ip, until in list(self.blocked_until.items()):
             if until <= now_m:
                 self.blocked_until.pop(ip, None)
                 self.blocked_reason.pop(ip, None)
+        if len(self.req_windows) > 4000:
+            for k, (ts, _) in list(self.req_windows.items()):
+                if now_m - ts > RATE_WINDOW_SECONDS:
+                    self.req_windows.pop(k, None)
         if len(self.failures) > 500:
             cutoff = now_m - BRUTE_FORCE_WINDOW_SECONDS
             for ip in list(self.failures.keys()):
@@ -80,8 +86,21 @@ class SecurityShieldState:
         self.blocked_until[ip] = now + duration
         self.blocked_reason[ip] = reason
         if not already:
-            self.total_bruteforce_bans += 1
+            if "flood" in reason:
+                self.total_ddos_bans += 1
+            else:
+                self.total_bruteforce_bans += 1
         return not already
+
+    def check_rate(self, ip: str, bucket: str, limit: int, now_m: float | None = None) -> int:
+        now = time.monotonic() if now_m is None else now_m
+        key = f"{ip}:{bucket}"
+        ts, count = self.req_windows.get(key, (now, 0))
+        if now - ts > RATE_WINDOW_SECONDS:
+            ts, count = now, 0
+        count += 1
+        self.req_windows[key] = (ts, count)
+        return count if count > limit else 0
 
     def record_auth_failure(self, ip: str, now_m: float | None = None) -> tuple[bool, int]:
         now = time.monotonic() if now_m is None else now_m
@@ -109,6 +128,7 @@ class SecurityShieldState:
             "total_blocked_requests": self.total_blocked_requests,
             "total_sqli_xss_blocked": self.total_sqli_xss_blocked,
             "total_bruteforce_bans": self.total_bruteforce_bans,
+            "total_ddos_bans": self.total_ddos_bans,
         }
 
 
@@ -128,6 +148,9 @@ def detect_attack_payload(path: str, query: str) -> str | None:
 
 
 def _client_ip(request) -> str:
+    cf_ip = request.headers.get("cf-connecting-ip", "")
+    if cf_ip:
+        return cf_ip.strip()[:64]
     xff = request.headers.get("x-forwarded-for", "")
     if xff:
         return xff.split(",")[0].strip()[:64]
@@ -139,47 +162,53 @@ def _client_ip(request) -> str:
 def _schedule_security_alert(ip: str, reason: str, path: str) -> None:
     if not SHIELD.should_alert(ip):
         return
+    log.warning("Security shield blocked IP=%s reason=%s path=%s", ip, reason, path[:120])
 
-    async def _send() -> None:
-        try:
-            from app import db
-            from app.hermes_agent import send_detect_error_message
 
-            ts = db.now().strftime("%H:%M ICT")
-            await send_detect_error_message(
-                f"🛡️ Hermes Security Shield Blocked Threat ({ts})\n"
-                f"🛡️ ប្រព័ន្ធការពារសុវត្ថិភាព Hermes បានទប់ស្កាត់ការវាយប្រហារ ({ts})\n\n"
-                f"• IP: {ip}\n"
-                f"• Threat / ប្រភេទ: {reason}\n"
-                f"• Target / ទីតាំង: {path[:120]}\n"
-                f"• Action / វិធានការ: Auto-blocked for 30 min (Autonomous Layer-1 Defense)"
-            )
-        except Exception as exc:
-            log.debug("Security alert dispatch skipped: %s", exc)
-
-    try:
-        asyncio.get_running_loop().create_task(_send())
-    except RuntimeError:
-        pass
+def _apply_security_headers(response):
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Permissions-Policy", "geolocation=(), microphone=(), camera=(), payment=()")
+    return response
 
 
 class SecurityShieldMiddleware(BaseHTTPMiddleware):
-    """Lightweight autonomous WAF + brute-force shield for FastAPI."""
+    """Lightweight DDoS rate-limiter, WAF, and brute-force shield for FastAPI."""
 
     async def dispatch(self, request, call_next):
+        method = request.method.upper()
+        if method in ("TRACE", "TRACK", "CONNECT"):
+            return JSONResponse(status_code=405, content={"detail": "Method not allowed."})
+
         path = request.url.path or ""
-        # Skip health probe and static assets for zero latency impact
-        if path == "/health" or path.startswith("/assets/"):
-            return await call_next(request)
+        if path == "/health" or path.startswith("/telegram/webhook"):
+            return _apply_security_headers(await call_next(request))
+
+        content_len = request.headers.get("content-length")
+        if content_len and content_len.isdigit():
+            max_bytes = 50 * 1024 * 1024 if path.startswith("/api/v1/admin/plans") else 15 * 1024 * 1024
+            if int(content_len) > max_bytes:
+                return _apply_security_headers(JSONResponse(status_code=413, content={"detail": "Payload too large."}))
 
         ip = _client_ip(request)
         blocked, wait_sec, reason = SHIELD.is_blocked(ip)
         if blocked:
             SHIELD.total_blocked_requests += 1
-            return JSONResponse(
-                status_code=429,
-                content={"detail": f"Temporarily blocked by security shield ({reason}). Retry in {wait_sec}s."},
+            return _apply_security_headers(
+                JSONResponse(
+                    status_code=429,
+                    headers={"Retry-After": str(max(1, wait_sec))},
+                    content={"detail": f"Temporarily blocked by DDoS/Security Shield ({reason}). Retry in {wait_sec}s."},
+                )
             )
+
+        ua = request.headers.get("user-agent", "")
+        if SCANNER_UA_PATTERN.search(ua):
+            SHIELD.total_blocked_requests += 1
+            SHIELD.block_ip(ip, "scanner_bot")
+            _schedule_security_alert(ip, "SCANNER_BOT", path)
+            return _apply_security_headers(JSONResponse(status_code=403, content={"detail": "Forbidden."}))
 
         attack = detect_attack_payload(path, request.url.query or "")
         if attack:
@@ -187,11 +216,33 @@ class SecurityShieldMiddleware(BaseHTTPMiddleware):
             SHIELD.total_sqli_xss_blocked += 1
             SHIELD.block_ip(ip, attack)
             _schedule_security_alert(ip, attack, path)
-            return JSONResponse(status_code=403, content={"detail": "Blocked malicious request payload."})
+            return _apply_security_headers(JSONResponse(status_code=403, content={"detail": "Blocked malicious request payload."}))
+
+        if SHIELD.check_rate(ip, "all", 320):
+            SHIELD.total_blocked_requests += 1
+            SHIELD.block_ip(ip, "http_flood (>320/60s)")
+            _schedule_security_alert(ip, "HTTP_FLOOD", path)
+            return _apply_security_headers(
+                JSONResponse(status_code=429, headers={"Retry-After": "900"}, content={"detail": "Rate limit exceeded."})
+            )
+        if path.startswith("/api/v1/auth/") and SHIELD.check_rate(ip, "auth", 25):
+            SHIELD.total_blocked_requests += 1
+            SHIELD.block_ip(ip, "auth_flood (>25/60s)")
+            _schedule_security_alert(ip, "AUTH_FLOOD", path)
+            return _apply_security_headers(
+                JSONResponse(status_code=429, headers={"Retry-After": "900"}, content={"detail": "Too many sign-in attempts."})
+            )
+        if path.startswith("/api/v1/") and SHIELD.check_rate(ip, "api", 150):
+            SHIELD.total_blocked_requests += 1
+            SHIELD.block_ip(ip, "api_flood (>150/60s)")
+            _schedule_security_alert(ip, "API_FLOOD", path)
+            return _apply_security_headers(
+                JSONResponse(status_code=429, headers={"Retry-After": "900"}, content={"detail": "API rate limit exceeded."})
+            )
 
         response = await call_next(request)
         if response.status_code in (401, 403) and (path.startswith("/api/v1/admin") or path.startswith("/api/v1/auth")):
             newly_banned, fail_cnt = SHIELD.record_auth_failure(ip)
             if newly_banned:
                 _schedule_security_alert(ip, f"BRUTE_FORCE_AUTH ({fail_cnt} failures/5m)", path)
-        return response
+        return _apply_security_headers(response)

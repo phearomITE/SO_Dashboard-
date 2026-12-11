@@ -19,7 +19,192 @@ function withSecurityHeaders(resp) {
   headers.set("X-Content-Type-Options", "nosniff");
   headers.set("X-Frame-Options", "SAMEORIGIN");
   headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
+  headers.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+  headers.set("Permissions-Policy", "geolocation=(), microphone=(), camera=(), payment=()");
   return new Response(resp.body, { status: resp.status, statusText: resp.statusText, headers });
+}
+
+// --- Edge DDoS, Flood & WAF Shield (0 D1 reads, 0 KV reads on hot path) ---
+const DDOS_WINDOW_MS = 60 * 1000;
+const DDOS_BAN_MS = 15 * 60 * 1000;
+const DDOS_COUNTERS = new Map(); // `${ip}:${bucket}` -> { ts, count }
+const DDOS_BANS = new Map(); // ip -> { until, reason }
+const DDOS_ALERT_LAST = new Map(); // ip -> ts
+
+const SCANNER_UA_RE = /(?:sqlmap|nikto|nessus|masscan|zgrab|nuclei|acunetix|havij|dirbuster|gobuster|wpscan|hydra|medusa)/i;
+const BAD_PATH_RE = /(?:\/\.env|\/\.git|\/\.aws|\/wp-admin|\/wp-login\.php|\/xmlrpc\.php|\/phpmyadmin|\/etc\/passwd|\.\.\/\.\.)/i;
+const ATTACK_QUERY_RE = /(?:union\s+all\s+select|union\s+select|;\s*drop\s+table|\bor\s+1\s*=\s*1\b|sleep\(\s*\d+|benchmark\(|<\s*script\b|javascript\s*:|onerror\s*=|onload\s*=)/i;
+
+function getClientIp(request) {
+  const cfIp = request.headers.get("CF-Connecting-IP");
+  if (cfIp) return cfIp.trim().slice(0, 64);
+  const xff = request.headers.get("X-Forwarded-For") || "";
+  if (xff) return xff.split(",")[0].trim().slice(0, 64);
+  return "unknown";
+}
+
+function pruneDdosMaps(now) {
+  if (DDOS_BANS.size > 1000) {
+    for (const [k, v] of DDOS_BANS.entries()) {
+      if (v.until <= now) DDOS_BANS.delete(k);
+    }
+  }
+  if (DDOS_COUNTERS.size > 4000) {
+    for (const [k, v] of DDOS_COUNTERS.entries()) {
+      if (now - v.ts > DDOS_WINDOW_MS) DDOS_COUNTERS.delete(k);
+    }
+  }
+}
+
+function bumpRateCounter(key, now, limit) {
+  let rec = DDOS_COUNTERS.get(key);
+  if (!rec || now - rec.ts > DDOS_WINDOW_MS) {
+    rec = { ts: now, count: 0 };
+  }
+  rec.count += 1;
+  DDOS_COUNTERS.set(key, rec);
+  return rec.count > limit ? rec.count : 0;
+}
+
+function notifyDdosAlert(env, ctx, ip, reason, path) {
+  const now = Date.now();
+  if (now - (DDOS_ALERT_LAST.get(ip) || 0) < DDOS_BAN_MS) return;
+  if (DDOS_ALERT_LAST.size > 500) DDOS_ALERT_LAST.clear();
+  DDOS_ALERT_LAST.set(ip, now);
+  if (!env?.TELEGRAM_BOT_TOKEN || !ctx?.waitUntil) return;
+  const chatId = Number(env.CENTRAL_ALERT_CHAT_ID || -1003887339884);
+  if (!chatId) return;
+  const txt =
+    `🛡️ <b>DDoS / Security Shield Blocked Attack</b>\n` +
+    `🛡️ <b>ប្រព័ន្ធការពារ DDoS បានទប់ស្កាត់ការវាយប្រហារ</b>\n\n` +
+    `• IP: <code>${ip}</code>\n` +
+    `• Reason: <b>${reason}</b>\n` +
+    `• Target: <code>${String(path || "/").slice(0, 100)}</code>\n` +
+    `• Action: Auto-banned at Cloudflare Edge for 15 min (0 D1 cost)`;
+  ctx.waitUntil(
+    fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ chat_id: chatId, text: txt, parse_mode: "HTML" }),
+    }).catch(() => {})
+  );
+}
+
+function checkEdgeDdosShield(request, env, ctx, path, url) {
+  const method = request.method.toUpperCase();
+  if (method === "TRACE" || method === "TRACK" || method === "CONNECT") {
+    return new Response("Method Not Allowed", { status: 405 });
+  }
+
+  // Exempt health checks & Telegram's own webhook infrastructure (protected by secret token)
+  if (path === "/health" || path === "/telegram/webhook" || path.startsWith("/telegram/webhook/")) {
+    return null;
+  }
+
+  const contentLen = Number(request.headers.get("Content-Length") || 0);
+  const maxBodyBytes = path.startsWith("/api/v1/admin/plans") ? 50 * 1024 * 1024 : 15 * 1024 * 1024;
+  if (Number.isFinite(contentLen) && contentLen > maxBodyBytes) {
+    return withSecurityHeaders(
+      new Response(JSON.stringify({ detail: "Payload too large." }), {
+        status: 413,
+        headers: { "Content-Type": "application/json" },
+      })
+    );
+  }
+
+  const ip = getClientIp(request);
+  const now = Date.now();
+  pruneDdosMaps(now);
+
+  const ban = DDOS_BANS.get(ip);
+  if (ban && ban.until > now) {
+    const retryAfter = Math.max(1, Math.ceil((ban.until - now) / 1000));
+    return withSecurityHeaders(
+      new Response(JSON.stringify({ detail: `Too many requests (${ban.reason}). Retry in ${retryAfter}s.` }), {
+        status: 429,
+        headers: { "Content-Type": "application/json", "Retry-After": String(retryAfter) },
+      })
+    );
+  }
+  if (ban) DDOS_BANS.delete(ip);
+
+  const ua = request.headers.get("User-Agent") || "";
+  if (SCANNER_UA_RE.test(ua)) {
+    DDOS_BANS.set(ip, { until: now + DDOS_BAN_MS, reason: "scanner_bot" });
+    notifyDdosAlert(env, ctx, ip, "Scanner/Bot User-Agent", path);
+    return withSecurityHeaders(new Response(JSON.stringify({ detail: "Forbidden" }), { status: 403, headers: { "Content-Type": "application/json" } }));
+  }
+
+  let decoded = path + url.search;
+  try { decoded = decodeURIComponent(decoded); } catch {}
+  if (BAD_PATH_RE.test(decoded) || ATTACK_QUERY_RE.test(decoded)) {
+    DDOS_BANS.set(ip, { until: now + DDOS_BAN_MS, reason: "waf_payload_block" });
+    notifyDdosAlert(env, ctx, ip, "WAF Exploit / SQLi / XSS Probe", path);
+    return withSecurityHeaders(new Response(JSON.stringify({ detail: "Blocked malicious request." }), { status: 403, headers: { "Content-Type": "application/json" } }));
+  }
+
+  // Sliding 60s rate limits per IP
+  const globalHit = bumpRateCounter(`${ip}:all`, now, 320);
+  if (globalHit) {
+    DDOS_BANS.set(ip, { until: now + DDOS_BAN_MS, reason: `http_flood (${globalHit}/60s)` });
+    notifyDdosAlert(env, ctx, ip, `HTTP Flood (${globalHit} req/60s)`, path);
+    return withSecurityHeaders(
+      new Response(JSON.stringify({ detail: "Rate limit exceeded. Temporarily blocked for 15 minutes." }), {
+        status: 429,
+        headers: { "Content-Type": "application/json", "Retry-After": "900" },
+      })
+    );
+  }
+
+  if (path.startsWith("/api/v1/auth/")) {
+    const authHit = bumpRateCounter(`${ip}:auth`, now, 25);
+    if (authHit) {
+      DDOS_BANS.set(ip, { until: now + DDOS_BAN_MS, reason: `auth_flood (${authHit}/60s)` });
+      notifyDdosAlert(env, ctx, ip, `Auth Flood (${authHit} req/60s)`, path);
+      return withSecurityHeaders(
+        new Response(JSON.stringify({ detail: "Too many sign-in requests. Retry in 15 minutes." }), {
+          status: 429,
+          headers: { "Content-Type": "application/json", "Retry-After": "900" },
+        })
+      );
+    }
+  } else if (path === "/api/v1/admin/history-recovery/backfill") {
+    const recHit = bumpRateCounter(`${ip}:backfill`, now, 350);
+    if (recHit) {
+      return withSecurityHeaders(
+        new Response(JSON.stringify({ detail: "Backfill rate limit exceeded. Slow down batches." }), {
+          status: 429,
+          headers: { "Content-Type": "application/json", "Retry-After": "60" },
+        })
+      );
+    }
+  } else if (path.startsWith("/api/v1/") && method !== "GET" && method !== "HEAD") {
+    const writeHit = bumpRateCounter(`${ip}:write`, now, 50);
+    if (writeHit) {
+      DDOS_BANS.set(ip, { until: now + DDOS_BAN_MS, reason: `write_flood (${writeHit}/60s)` });
+      notifyDdosAlert(env, ctx, ip, `Write Flood (${writeHit} req/60s)`, path);
+      return withSecurityHeaders(
+        new Response(JSON.stringify({ detail: "Write rate limit exceeded. Retry later." }), {
+          status: 429,
+          headers: { "Content-Type": "application/json", "Retry-After": "900" },
+        })
+      );
+    }
+  } else if (path.startsWith("/api/v1/")) {
+    const apiHit = bumpRateCounter(`${ip}:api`, now, 150);
+    if (apiHit) {
+      DDOS_BANS.set(ip, { until: now + DDOS_BAN_MS, reason: `api_flood (${apiHit}/60s)` });
+      notifyDdosAlert(env, ctx, ip, `API Flood (${apiHit} req/60s)`, path);
+      return withSecurityHeaders(
+        new Response(JSON.stringify({ detail: "API rate limit exceeded. Retry in 15 minutes." }), {
+          status: 429,
+          headers: { "Content-Type": "application/json", "Retry-After": "900" },
+        })
+      );
+    }
+  }
+
+  return null;
 }
 
 function timingSafeEqualStr(a, b) {
@@ -750,6 +935,10 @@ export default {
     const meteredEnv = rawDb ? { ...env, DB: instrumentD1(rawDb), RAW_DB: rawDb } : env;
 
     try {
+      // 0. Edge DDoS, Flood & WAF Shield (drops attacks before touching D1/KV)
+      const blockedResp = checkEdgeDdosShield(request, env, ctx, path, url);
+      if (blockedResp) return blockedResp;
+
       // 1. Health Check (60s in-memory cache to avoid D1 polling spam)
       if (path === "/health") {
         let ok = Date.now() - LAST_HEALTH_OK_TS < 60_000;
