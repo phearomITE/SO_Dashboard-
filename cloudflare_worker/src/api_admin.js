@@ -522,6 +522,7 @@ async function handlePerformance(request, env) {
     dlrActiveDays = {};
   const dayLess15 = {},
     dayOver15 = {},
+    dayLess20 = {},
     dayOver20 = {};
   const nowIctHm = formatIctTimestamp().slice(11, 16);
   for (const st of personDayStats.values()) {
@@ -541,6 +542,7 @@ async function handlePerformance(request, env) {
     if (st.visits < 20) {
       regLess20[rUp] = (regLess20[rUp] || 0) + 1;
       dlrLess20[rdKey] = (dlrLess20[rdKey] || 0) + 1;
+      dayLess20[st.day] = (dayLess20[st.day] || 0) + 1;
     } else {
       dayOver20[st.day] = (dayOver20[st.day] || 0) + 1;
     }
@@ -641,6 +643,7 @@ async function handlePerformance(request, env) {
       over_10km: dayOver10[dIso] || 0,
       less_15_visit: dayLess15[dIso] || 0,
       over_15_visit: dayOver15[dIso] || 0,
+      less_20_visit: dayLess20[dIso] || 0,
       over_20_visit: dayOver20[dIso] || 0,
     });
   }

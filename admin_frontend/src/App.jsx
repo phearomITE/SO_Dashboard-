@@ -468,6 +468,14 @@ function RegionDealerFilters({ region, setRegion, dealer, setDealer }) {
   );
 }
 function LiveMap({ target }) {
+  const [fullMap, setFullMap] = useState(false);
+  useEffect(() => {
+    const onMsg = (ev) => {
+      if (ev?.data?.type === "sa-full-map") setFullMap(Boolean(ev.data.active));
+    };
+    window.addEventListener("message", onMsg);
+    return () => window.removeEventListener("message", onMsg);
+  }, []);
   const params = new URLSearchParams({embedded:"1"});
   if (target?.employee_id) params.set("employee_id", String(target.employee_id));
   params.set("ui", "20261120-connections");
@@ -476,11 +484,16 @@ function LiveMap({ target }) {
   if (target?.dealer) params.set("dealer", String(target.dealer));
   if (target?.alert_type) params.set("alert", String(target.alert_type));
   return (
-    <div className="live-map-shell">
+    <div
+      className={`live-map-shell${fullMap ? " is-full-map" : ""}`}
+      style={fullMap ? { position: "fixed", inset: 0, zIndex: 9999, width: "100vw", height: "100vh", background: "#fff" } : undefined}
+    >
       <iframe
         title="Live check-in map"
         src={`/static/dashboard.html?${params}`}
         loading="eager"
+        allowFullScreen
+        style={fullMap ? { width: "100%", height: "100%", border: 0 } : undefined}
       />
     </div>
   );
@@ -562,7 +575,13 @@ function Performance({ onSwitchSubPage }) {
   }, [report, region, dealer, search]);
 
   const trendSeries = useMemo(() => {
-    const raw = report?.timeline || [];
+    const raw = (report?.timeline || []).map((pt) => {
+      const over20 = Number(pt.over_20_visit || 0);
+      const less20 = pt.less_20_visit != null
+        ? Number(pt.less_20_visit)
+        : Math.max(0, Number(pt.active_sale || 0) - over20);
+      return { ...pt, less_20_visit: less20, over_20_visit: over20 };
+    });
     if (granularity === "Daily") return raw;
     const buckets = new Map();
     for (const pt of raw) {
@@ -584,15 +603,13 @@ function Performance({ onSwitchSubPage }) {
         checkins: 0,
         miss_reports: 0,
         al_count: 0,
-        less_15_visit: 0,
-        over_15_visit: 0,
+        less_20_visit: 0,
         over_20_visit: 0,
       };
       cur.checkins += Number(pt.checkins || 0);
       cur.miss_reports += Number(pt.miss_reports || 0);
       cur.al_count += Number(pt.al_count || 0);
-      cur.less_15_visit += Number(pt.less_15_visit || 0);
-      cur.over_15_visit += Number(pt.over_15_visit || 0);
+      cur.less_20_visit += Number(pt.less_20_visit || 0);
       cur.over_20_visit += Number(pt.over_20_visit || 0);
       buckets.set(key, cur);
     }
@@ -601,10 +618,60 @@ function Performance({ onSwitchSubPage }) {
 
   const visitTierTotals = useMemo(() => trendSeries.reduce((acc, pt) => ({
     visits: acc.visits + Number(pt.checkins || 0),
-    less15: acc.less15 + Number(pt.less_15_visit || 0),
-    over15: acc.over15 + Number(pt.over_15_visit || 0),
+    less20: acc.less20 + Number(pt.less_20_visit || 0),
     over20: acc.over20 + Number(pt.over_20_visit || 0),
-  }), { visits: 0, less15: 0, over15: 0, over20: 0 }), [trendSeries]);
+  }), { visits: 0, less20: 0, over20: 0 }), [trendSeries]);
+
+  const makeBarBottomPillLabel = (textColor = "#dc2626") => (props) => {
+    const { x, y, width, height, value } = props;
+    const num = Number(value || 0);
+    if (!num) return null;
+    const labelTxt = num.toLocaleString();
+    const cx = Number(x || 0) + Number(width || 0) / 2;
+    const bottomY = Number(y || 0) + Number(height || 0);
+    const pillY = Math.max(Number(y || 0) + 6, bottomY - 14);
+    const boxW = Math.max(32, labelTxt.length * 6.8 + 8);
+    return (
+      <g pointerEvents="none">
+        <rect x={cx - boxW / 2} y={pillY - 10} width={boxW} height={16} rx={4} fill="#ffffff" fillOpacity={0.94} stroke="#fecaca" strokeWidth={1} />
+        <text x={cx} y={pillY + 1} textAnchor="middle" fill={textColor} fontSize={10.5} fontWeight={800}>
+          {labelTxt}
+        </text>
+      </g>
+    );
+  };
+
+  const makeNonOverlapLineLabel = (seriesKey, otherKeys, color) => (props) => {
+    const { x, y, value, index } = props;
+    if (value == null) return null;
+    const row = trendSeries[index];
+    if (!row) return null;
+    const curVal = Number(value || 0);
+    if (seriesKey === "al_count" && curVal === 0) return null;
+    let rankAbove = 0;
+    for (const ok of otherKeys) {
+      const ov = Number(row[ok] || 0);
+      if (ov > curVal || (ov === curVal && ok < seriesKey)) rankAbove++;
+    }
+    // Highest value sits cleanly above its dot (-10); lower value sits below (+16) so numbers never collide
+    const dy = rankAbove === 0 ? -10 : rankAbove === 1 ? 16 : 26;
+    const txt = curVal.toLocaleString();
+    return (
+      <text
+        x={x}
+        y={Number(y) + dy}
+        textAnchor="middle"
+        fill={color}
+        fontSize={10.5}
+        fontWeight={700}
+        stroke="#ffffff"
+        strokeWidth={3.5}
+        paintOrder="stroke"
+      >
+        {txt}
+      </text>
+    );
+  };
 
   const totalCheckins = Number(report?.totals?.checkins ?? 0);
   const totalMiss = Number(report?.totals?.miss_reports ?? 0);
@@ -743,20 +810,20 @@ function Performance({ onSwitchSubPage }) {
           <div className="chart-wrap">
             {loading ? <div className="empty" role="status">Loading performance trend…</div> : error ? <div className="empty">Data unavailable.</div> : (
               <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={trendSeries} margin={{ top: 24, right: 18, left: 6, bottom: 4 }}>
+                <LineChart data={trendSeries} margin={{ top: 26, right: 20, left: 8, bottom: 16 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#e6eeea" vertical={false} />
                   <XAxis dataKey="label" tick={{ fontSize: 11, fill: "#677975" }} />
-                  <YAxis tick={{ fontSize: 11, fill: "#677975" }} />
+                  <YAxis tick={{ fontSize: 11, fill: "#677975" }} padding={{ top: 18, bottom: 18 }} />
                   <Tooltip />
                   <Legend />
                   <Line type="monotone" dataKey="checkins" name="Check In" stroke="#0353a4" strokeWidth={2.5} dot={{ r: 3.5 }}>
-                    <LabelList dataKey="checkins" position="top" offset={6} style={{ fontSize: 10, fontWeight: 700, fill: "#0353a4" }} formatter={(v) => (v > 0 ? v.toLocaleString() : "")} />
+                    <LabelList dataKey="checkins" content={makeNonOverlapLineLabel("checkins", ["miss_reports", "al_count"], "#0353a4")} />
                   </Line>
                   <Line type="monotone" dataKey="miss_reports" name="Miss Report" stroke="#d96b43" strokeWidth={2.5} dot={{ r: 3.5 }}>
-                    <LabelList dataKey="miss_reports" position="top" offset={6} style={{ fontSize: 10, fontWeight: 700, fill: "#d96b43" }} formatter={(v) => (v > 0 ? v.toLocaleString() : "")} />
+                    <LabelList dataKey="miss_reports" content={makeNonOverlapLineLabel("miss_reports", ["checkins", "al_count"], "#d96b43")} />
                   </Line>
                   <Line type="monotone" dataKey="al_count" name="Annual Leave" stroke="#6366f1" strokeWidth={2.5} dot={{ r: 3.5 }}>
-                    <LabelList dataKey="al_count" position="top" offset={6} style={{ fontSize: 10, fontWeight: 700, fill: "#6366f1" }} formatter={(v) => (v > 0 ? v.toLocaleString() : "")} />
+                    <LabelList dataKey="al_count" content={makeNonOverlapLineLabel("al_count", ["checkins", "miss_reports"], "#6366f1")} />
                   </Line>
                 </LineChart>
               </ResponsiveContainer>
@@ -803,33 +870,30 @@ function Performance({ onSwitchSubPage }) {
       <div className="panel sa-card-unified" style={{ marginTop: 16 }}>
         <div className="panel-head sa-recent-head">
           <div>
-            <h2>Outlet Visit &amp; Visit Tier Breakdown ({granularity})</h2>
+            <h2>Outlet Visit &amp; Visit Performance (20 Visits · {granularity})</h2>
             <p>
-              Outlet Visit: <b>{visitTierTotals.visits.toLocaleString()}</b> · Less 15 Visit: <b>{visitTierTotals.less15.toLocaleString()} Case</b> · Over 15 Visit: <b>{visitTierTotals.over15.toLocaleString()} Case</b> · Over 20 Visit: <b>{visitTierTotals.over20.toLocaleString()} Case</b>
+              Outlet Visit: <b>{visitTierTotals.visits.toLocaleString()}</b> · Less 20 Visit: <b>{visitTierTotals.less20.toLocaleString()} Case</b> · Over 20 Visit: <b>{visitTierTotals.over20.toLocaleString()} Case</b>
             </p>
           </div>
         </div>
-        <div style={{ width: "100%", height: 310, padding: "8px 16px 8px" }}>
-          {loading ? <div className="empty" role="status">Loading visit tier chart…</div> : error ? <div className="empty">Data unavailable.</div> : (
+        <div style={{ width: "100%", height: 320, padding: "8px 16px 8px" }}>
+          {loading ? <div className="empty" role="status">Loading visit chart…</div> : error ? <div className="empty">Data unavailable.</div> : (
             <ResponsiveContainer width="100%" height="100%">
-              <ComposedChart data={trendSeries} margin={{ top: 28, right: 20, left: 6, bottom: 4 }}>
+              <ComposedChart data={trendSeries} margin={{ top: 28, right: 20, left: 6, bottom: 8 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#e6eeea" vertical={false} />
                 <XAxis dataKey="label" tick={{ fontSize: 11, fill: "#334155", fontWeight: 600 }} />
-                <YAxis yAxisId="cases" tick={{ fontSize: 11, fill: "#475569" }} allowDecimals={false} />
-                <YAxis yAxisId="visits" orientation="right" tick={{ fontSize: 11, fill: "#64748b" }} allowDecimals={false} />
+                <YAxis yAxisId="cases" tick={{ fontSize: 11, fill: "#475569" }} allowDecimals={false} padding={{ top: 24, bottom: 38 }} />
+                <YAxis yAxisId="visits" orientation="right" tick={{ fontSize: 11, fill: "#64748b" }} allowDecimals={false} domain={[0, (m) => Math.max(10, Math.ceil((m || 100) * 1.15))]} />
                 <Tooltip />
                 <Legend wrapperStyle={{ fontSize: 12 }} />
-                <Bar yAxisId="visits" dataKey="checkins" name="Outlet Visit" fill="#cbd5e1" barSize={28} radius={[4, 4, 0, 0]}>
-                  <LabelList dataKey="checkins" position="top" offset={6} style={{ fontSize: 11, fontWeight: 800, fill: "#dc2626" }} formatter={(v) => (v > 0 ? v.toLocaleString() : "")} />
+                <Bar yAxisId="visits" dataKey="checkins" name="Outlet Visit" fill="#e2e8f0" barSize={32} radius={[4, 4, 0, 0]}>
+                  <LabelList dataKey="checkins" content={makeBarBottomPillLabel("#dc2626")} />
                 </Bar>
-                <Line yAxisId="cases" type="monotone" dataKey="less_15_visit" name="Less 15 Visit" stroke="#2563eb" strokeWidth={2.5} dot={{ r: 4, fill: "#2563eb" }}>
-                  <LabelList dataKey="less_15_visit" position="top" offset={7} style={{ fontSize: 10, fontWeight: 700, fill: "#2563eb" }} formatter={(v) => (v > 0 ? `${v}` : "0")} />
-                </Line>
-                <Line yAxisId="cases" type="monotone" dataKey="over_15_visit" name="Over 15 Visit" stroke="#ea580c" strokeWidth={2.5} dot={{ r: 4, fill: "#ea580c" }}>
-                  <LabelList dataKey="over_15_visit" position="top" offset={7} style={{ fontSize: 10, fontWeight: 700, fill: "#ea580c" }} formatter={(v) => (v > 0 ? `${v}` : "0")} />
+                <Line yAxisId="cases" type="monotone" dataKey="less_20_visit" name="Less 20 Visit" stroke="#ea580c" strokeWidth={2.5} dot={{ r: 4, fill: "#ea580c" }}>
+                  <LabelList dataKey="less_20_visit" content={makeNonOverlapLineLabel("less_20_visit", ["over_20_visit"], "#ea580c")} />
                 </Line>
                 <Line yAxisId="cases" type="monotone" dataKey="over_20_visit" name="Over 20 Visit" stroke="#15803d" strokeWidth={2.5} dot={{ r: 4, fill: "#15803d" }}>
-                  <LabelList dataKey="over_20_visit" position="top" offset={7} style={{ fontSize: 10, fontWeight: 700, fill: "#15803d" }} formatter={(v) => (v > 0 ? `${v}` : "0")} />
+                  <LabelList dataKey="over_20_visit" content={makeNonOverlapLineLabel("over_20_visit", ["less_20_visit"], "#15803d")} />
                 </Line>
               </ComposedChart>
             </ResponsiveContainer>
@@ -900,20 +964,20 @@ function Performance({ onSwitchSubPage }) {
         {summary.length > 0 && (
           <div style={{ width: "100%", height: 260, padding: "8px 16px 4px" }}>
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={summary} margin={{ top: 24, right: 16, left: 0, bottom: 4 }}>
+              <BarChart data={summary} margin={{ top: 26, right: 16, left: 0, bottom: 4 }} barGap={4} barCategoryGap="16%">
                 <CartesianGrid strokeDasharray="3 3" stroke="#e5ebe7" />
                 <XAxis dataKey="region" tick={{ fontSize: 12, fill: "#334155", fontWeight: 600 }} />
-                <YAxis tick={{ fontSize: 11, fill: "#64748b" }} allowDecimals={false} />
+                <YAxis tick={{ fontSize: 11, fill: "#64748b" }} allowDecimals={false} padding={{ top: 18 }} />
                 <Tooltip />
                 <Legend wrapperStyle={{ fontSize: 12 }} />
                 <Bar dataKey="late_after_830" name="Late Report (> 8:30 AM)" fill="#f59e0b" radius={[4, 4, 0, 0]}>
-                  <LabelList dataKey="late_after_830" position="top" offset={4} style={{ fontSize: 10, fontWeight: 700, fill: "#b45309" }} formatter={(v) => (v > 0 ? v : "")} />
+                  <LabelList dataKey="late_after_830" position="top" offset={5} style={{ fontSize: 10, fontWeight: 700, fill: "#b45309", paintOrder: "stroke", stroke: "#ffffff", strokeWidth: 3 }} formatter={(v) => (v > 0 ? v : "")} />
                 </Bar>
                 <Bar dataKey="finish_before_5pm" name="Finish Before 4:30 PM" fill="#ef4444" radius={[4, 4, 0, 0]}>
-                  <LabelList dataKey="finish_before_5pm" position="top" offset={4} style={{ fontSize: 10, fontWeight: 700, fill: "#b91c1c" }} formatter={(v) => (v > 0 ? v : "")} />
+                  <LabelList dataKey="finish_before_5pm" position="top" offset={5} style={{ fontSize: 10, fontWeight: 700, fill: "#b91c1c", paintOrder: "stroke", stroke: "#ffffff", strokeWidth: 3 }} formatter={(v) => (v > 0 ? v : "")} />
                 </Bar>
                 <Bar dataKey="less_than_20_visits" name="Less Than 20 Visits" fill="#8b5cf6" radius={[4, 4, 0, 0]}>
-                  <LabelList dataKey="less_than_20_visits" position="top" offset={4} style={{ fontSize: 10, fontWeight: 700, fill: "#6d28d9" }} formatter={(v) => (v > 0 ? v : "")} />
+                  <LabelList dataKey="less_than_20_visits" position="top" offset={5} style={{ fontSize: 10, fontWeight: 700, fill: "#6d28d9", paintOrder: "stroke", stroke: "#ffffff", strokeWidth: 3 }} formatter={(v) => (v > 0 ? v : "")} />
                 </Bar>
               </BarChart>
             </ResponsiveContainer>
