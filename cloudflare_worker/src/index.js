@@ -362,6 +362,42 @@ async function handleAuthRoutes(request, env, path) {
     }
   }
 
+  if (path === "/api/v1/auth/login" && method === "POST") {
+    const body = await request.json().catch(() => ({}));
+    const email = normalizeEmail(body?.email);
+    if (!isValidEmail(email)) {
+      return json({ detail: "Please enter a valid email address." }, 422);
+    }
+    const expMs = Date.now() + 30 * 24 * 3600 * 1000;
+    const token = await signStatelessSession(env, email, expMs);
+    const access = await resolveUserAccess(env, email);
+    const expiresAt = new Date(expMs).toISOString();
+
+    if (!FULL_ACCESS_EMAILS.has(email)) {
+      const reqId = randomHex(6);
+      await authStorePut(env, `auth_req:${reqId}`, { email, created_at: new Date().toISOString() }, 7 * 24 * 3600).catch(() => {});
+      if (access.status === "pending") {
+        await authStorePut(env, `auth_perm:${email}`, { email, status: "pending", scope: "none", allowed_pages: [], updated_at: new Date().toISOString() }).catch(() => {});
+      }
+      await sendTelegramLoginApprovalAlert(env, email, reqId, access).catch(() => {});
+    }
+
+    return json(
+      {
+        authenticated: true,
+        email,
+        role: access.role,
+        status: access.status,
+        scope: access.scope,
+        allowed_pages: access.allowed_pages,
+        token,
+        expires_at: expiresAt,
+      },
+      200,
+      { "Set-Cookie": `so_dash_sess=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Secure; Max-Age=2592000` }
+    );
+  }
+
   if (path === "/api/v1/auth/request-code" && method === "POST") {
     const body = await request.json().catch(() => ({}));
     const email = normalizeEmail(body?.email);
@@ -494,6 +530,217 @@ async function handleAuthRoutes(request, env, path) {
 }
 
 let LAST_HEALTH_OK_TS = 0;
+const KV_FB_LAST_WRITE = new Map();
+
+function buildQuotaFallbackKeys(path, url) {
+  const sp = new URLSearchParams(url.search);
+  sp.delete("_");
+  sp.sort();
+  const qs = sp.toString();
+  const exactKey = qs ? `api_fb:${path}?${qs}` : `api_fb:${path}`;
+  const baseKey = `api_fb:${path}`;
+  return { exactKey, baseKey };
+}
+
+function emptyQuotaFallbackPayload(path, url) {
+  const sp = url.searchParams;
+  const today = new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
+  const start = sp.get("start") || today;
+  const end = sp.get("end") || start;
+  const month = sp.get("month") || today.slice(0, 7);
+  if (path === "/api/v1/dashboard/snapshot") {
+    return {
+      date: end, start_date: start, end_date: end, current_business_date: today,
+      is_live: end >= today, data_source: "kv_quota_fallback", quota_fallback: true,
+      checkins: [], routes: [], leaves: [], missing_rows: [], plan_communes: [], plan_targets: [],
+      dealers: [], roster: [], employees_total: 248, active_sale: 0, checkin_count: 0,
+      missing_count: 0, over_10km_count: 0, al_count: 0,
+      coverage_master: { provinces: 25, districts: 210, communes: 1652 }, warehouse: {}, refresh_seconds: 120,
+    };
+  }
+  if (path === "/api/v1/dashboard/available-dates") return { dates: [], quota_fallback: true };
+  if (path === "/api/v1/dashboard/routes") return { routes: [], quota_fallback: true };
+  if (path === "/api/v1/admin/performance") {
+    return {
+      start, end, district_visits: [], commune_visits: [],
+      totals: { checkins: 0, active_sale: 0, districts: 0, communes: 0, over_10km: 0, miss_reports: 0, al_days: 0 },
+      active_roster: 248, al_estimate: 0, timeline: [], checkin_series: [], miss_series: [], al_series: [],
+      by_region: [], by_dealer: [], individuals: [], quota_fallback: true,
+    };
+  }
+  if (path === "/api/v1/admin/performance/monthly" || path === "/api/v1/admin/performance/plan-coverage") {
+    return { month, days_in_month: 31, rows: [], totals: {}, quota_fallback: true };
+  }
+  if (path === "/api/v1/admin/performance/comparison") {
+    return { year: Number(sp.get("year") || today.slice(0, 4)), tables: {}, reg_tables: {}, dlr_tables: {}, reason_tables: {}, quota_fallback: true };
+  }
+  if (path === "/api/v1/admin/plans") return { batch: null, dates: [], rows: [], targets: [], quota_fallback: true };
+  if (path === "/api/v1/admin/plans/actual") return { day: sp.get("day") || today, items: [], rows: [], summary: {}, quota_fallback: true };
+  if (path === "/api/v1/admin/gp/live-daily") return { start, end, regions: [], dealers: [], rows: [], summary: {}, quota_fallback: true };
+  if (path === "/api/v1/admin/gp/status") return { saved_groups: 65, database_ready: true, connection_ready: true, expected_groups: 65, today, quota_fallback: true };
+  if (path === "/api/v1/admin/telegram") return { groups: [], central: {}, quota_fallback: true };
+  if (path === "/api/v1/admin/settings") return { items: [], holidays: [], bot_control: {}, question_settings: {}, quota_fallback: true };
+  return { items: [], rows: [], groups: [], quota_fallback: true };
+}
+
+async function serveWithKvQuotaFallback(request, env, ctx, path, url, handler) {
+  const { exactKey, baseKey } = buildQuotaFallbackKeys(path, url);
+  const kv = env.SO_CACHE;
+  const isGet = request.method.toUpperCase() === "GET";
+
+  const tryServeKv = async (reason) => {
+    if (kv && isGet) {
+      let cached = await kv.get(exactKey).catch(() => null);
+      let sourceTag = "kv-exact";
+      if (!cached && exactKey !== baseKey) {
+        cached = await kv.get(baseKey).catch(() => null);
+        sourceTag = "kv-base";
+      }
+      if (!cached && path === "/api/v1/dashboard/snapshot") {
+        const today = new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
+        const start = url.searchParams.get("start") || today;
+        const end = url.searchParams.get("end") || start;
+        cached = await kv.get(`snap:${start}:${end}:${today}`).catch(() => null);
+        sourceTag = "kv-snap";
+      }
+      if (!cached && path === "/api/v1/admin/roster") {
+        const kvRoster = await kv.get("asset:/static/master-so-roster.json").catch(() => null);
+        if (kvRoster) {
+          try {
+            const list = JSON.parse(kvRoster);
+            cached = JSON.stringify({
+              items: list.map((r) => ({
+                employee_id: String(r.employee || ""), telegram_id: r.uid ? Number(r.uid) : null,
+                real_name: r.name || "", username: "", region: r.region || "", dealer: r.dealer || "",
+                position: r.position || "SO", active: true, source: "excel", status_master: "In Master",
+              })),
+              source: "kv_master_fallback",
+            });
+            sourceTag = "kv-master";
+          } catch {}
+        }
+      }
+      if (cached) {
+        return withSecurityHeaders(
+          new Response(cached, {
+            status: 200,
+            headers: {
+              "Content-Type": "application/json; charset=utf-8",
+              "Cache-Control": "no-store",
+              "X-Quota-Fallback": `${sourceTag}:${reason}`,
+            },
+          })
+        );
+      }
+    }
+    return withSecurityHeaders(
+      new Response(JSON.stringify(emptyQuotaFallbackPayload(path, url)), {
+        status: 200,
+        headers: {
+          "Content-Type": "application/json; charset=utf-8",
+          "Cache-Control": "no-store",
+          "X-Quota-Fallback": `empty:${reason}`,
+        },
+      })
+    );
+  };
+
+  try {
+    const resp = await handler();
+    if (!resp) return null;
+    if (resp.status >= 500 && isGet) {
+      return await tryServeKv(`http-${resp.status}`);
+    }
+    if (
+      kv &&
+      isGet &&
+      resp.status === 200 &&
+      (resp.headers.get("Content-Type") || "").includes("application/json")
+    ) {
+      const nowMs = Date.now();
+      const lastW = KV_FB_LAST_WRITE.get(exactKey) || 0;
+      const fromKv = Boolean(resp.headers.get("X-Quota-Fallback") || resp.headers.get("X-Snapshot-Cache") === "HIT-KV" || resp.headers.get("X-Perf-Cache") === "HIT-KV");
+      if (!fromKv && nowMs - lastW > 20 * 60 * 1000) {
+        if (KV_FB_LAST_WRITE.size > 200) KV_FB_LAST_WRITE.clear();
+        KV_FB_LAST_WRITE.set(exactKey, nowMs);
+        const clone = resp.clone();
+        const saveTask = clone
+          .text()
+          .then((txt) => {
+            if (txt && txt.length > 2 && txt.length < 20_000_000) {
+              const p1 = kv.put(exactKey, txt, { expirationTtl: 7 * 86400 }).catch(() => {});
+              const p2 = exactKey !== baseKey && txt.length < 12_000_000
+                ? kv.put(baseKey, txt, { expirationTtl: 7 * 86400 }).catch(() => {})
+                : Promise.resolve();
+              return Promise.all([p1, p2]);
+            }
+          })
+          .catch(() => {});
+        if (ctx?.waitUntil) ctx.waitUntil(saveTask);
+      }
+    }
+    return withSecurityHeaders(resp);
+  } catch (err) {
+    if (isGet) {
+      console.warn("Quota/runtime fallback triggered for", path, err?.message);
+      return await tryServeKv("exception");
+    }
+    throw err;
+  }
+}
+
+async function prewarmKvFallbackSlot(env, ctx) {
+  if (!env?.SO_CACHE || !env?.DB) return;
+  const ict = new Date(Date.now() + 7 * 3600 * 1000);
+  const hr = ict.getUTCHours();
+  if (hr < 7 || hr > 19) return;
+  const slot = Math.floor(ict.getUTCMinutes() / 5);
+  const today = ict.toISOString().slice(0, 10);
+  const month = today.slice(0, 7);
+  const monthStart = `${month}-01`;
+  const origin = "https://so-dashboard.so-alert-bot.workers.dev";
+  let targets = [];
+  if (slot === 1) {
+    targets = [[`${origin}/api/v1/dashboard/snapshot?start=${today}&end=${today}`, () => handleDashboardSnapshot(new Request(`${origin}/api/v1/dashboard/snapshot?start=${today}&end=${today}`), env)]];
+  } else if (slot === 3) {
+    const u = `${origin}/api/v1/admin/performance?start=${monthStart}&end=${today}&summary=1`;
+    targets = [[u, () => handleAdminRoutes(new Request(u), env, "/api/v1/admin/performance")]];
+  } else if (slot === 5) {
+    const u = `${origin}/api/v1/admin/performance/monthly?month=${month}`;
+    targets = [[u, () => handleAdminRoutes(new Request(u), env, "/api/v1/admin/performance/monthly")]];
+  } else if (slot === 7) {
+    const u = `${origin}/api/v1/admin/performance/plan-coverage?month=${month}`;
+    targets = [[u, () => handleAdminRoutes(new Request(u), env, "/api/v1/admin/performance/plan-coverage")]];
+  } else if (slot === 9) {
+    const u = `${origin}/api/v1/admin/gp/live-daily?start=${today}&end=${today}`;
+    targets = [[u, () => handleGpRoutes(new Request(u), env, "/api/v1/admin/gp/live-daily")]];
+  } else if (slot === 11) {
+    const uAl = `${origin}/api/v1/admin/al?day=${today}`;
+    const uPlans = `${origin}/api/v1/admin/plans`;
+    const uMiss = `${origin}/api/v1/admin/miss-report?day=${today}`;
+    targets = [
+      [uAl, () => handleAdminRoutes(new Request(uAl), env, "/api/v1/admin/al")],
+      [uPlans, () => handleAdminRoutes(new Request(uPlans), env, "/api/v1/admin/plans")],
+      [uMiss, () => handleAdminRoutes(new Request(uMiss), env, "/api/v1/admin/miss-report")],
+    ];
+  }
+  for (const [uStr, fn] of targets) {
+    try {
+      const u = new URL(uStr);
+      const { exactKey, baseKey } = buildQuotaFallbackKeys(u.pathname, u);
+      const resp = await fn();
+      if (resp && resp.status === 200) {
+        const txt = await resp.text();
+        if (txt && txt.length > 2 && txt.length < 20_000_000) {
+          await env.SO_CACHE.put(exactKey, txt, { expirationTtl: 7 * 86400 }).catch(() => {});
+          if (exactKey !== baseKey && txt.length < 12_000_000) {
+            await env.SO_CACHE.put(baseKey, txt, { expirationTtl: 7 * 86400 }).catch(() => {});
+          }
+        }
+      }
+    } catch {}
+  }
+}
 
 export default {
   async fetch(request, env, ctx) {
@@ -520,7 +767,7 @@ export default {
 
       // Sync lightweight in-memory quota guard flag (at most once per 60s)
       if (rawDb && (path.startsWith("/telegram/") || path.startsWith("/api/"))) {
-        await syncQuotaGuardCache(rawDb);
+        await syncQuotaGuardCache(rawDb).catch(() => {});
       }
 
       // 2. Telegram Webhook (validated by X-Telegram-Bot-Api-Secret-Token or path secret)
@@ -537,34 +784,44 @@ export default {
         return handleTelegramWebhook(request, meteredEnv, ctx);
       }
 
-      // 3. Dashboard Snapshot & Live Map APIs
+      // 3. Dashboard Snapshot & Live Map APIs (auto KV fallback when D1 hits daily limit)
       if (path === "/api/v1/dashboard/snapshot") {
-        return withSecurityHeaders(await handleDashboardSnapshot(request, meteredEnv));
+        return await serveWithKvQuotaFallback(request, meteredEnv, ctx, path, url, () => handleDashboardSnapshot(request, meteredEnv));
       }
       if (path === "/api/v1/dashboard/routes") {
-        return withSecurityHeaders(await handleDashboardRoutes(request, meteredEnv));
+        return await serveWithKvQuotaFallback(request, meteredEnv, ctx, path, url, () => handleDashboardRoutes(request, meteredEnv));
       }
       if (path === "/api/v1/dashboard/road-route") {
         return withSecurityHeaders(await handleDashboardRoadRoute(request));
       }
       if (path === "/api/v1/dashboard/available-dates") {
-        return withSecurityHeaders(await handleAvailableDates(meteredEnv));
+        return await serveWithKvQuotaFallback(request, meteredEnv, ctx, path, url, () => handleAvailableDates(meteredEnv));
       }
       if (path.startsWith("/api/v1/dashboard/telegram-avatar/")) {
         const uid = path.slice("/api/v1/dashboard/telegram-avatar/".length);
         return await handleTelegramAvatar(meteredEnv, uid);
       }
 
-      // 4. Report GP APIs
+      // 4. Report GP APIs (auto KV fallback on GET when D1 hits daily limit)
       if (path.startsWith("/api/v1/admin/gp/")) {
-        const gpResp = await handleGpRoutes(request, meteredEnv, path);
-        if (gpResp) return withSecurityHeaders(gpResp);
+        if (request.method === "GET" && path !== "/api/v1/admin/gp/live-download") {
+          const gpResp = await serveWithKvQuotaFallback(request, meteredEnv, ctx, path, url, () => handleGpRoutes(request, meteredEnv, path));
+          if (gpResp) return gpResp;
+        } else {
+          const gpResp = await handleGpRoutes(request, meteredEnv, path);
+          if (gpResp) return withSecurityHeaders(gpResp);
+        }
       }
 
-      // 5. Admin APIs
+      // 5. Admin APIs (auto KV fallback on GET when D1 hits daily limit)
       if (path.startsWith("/api/v1/admin/")) {
-        const adminResp = await handleAdminRoutes(request, meteredEnv, path);
-        if (adminResp) return withSecurityHeaders(adminResp);
+        if (request.method === "GET") {
+          const adminResp = await serveWithKvQuotaFallback(request, meteredEnv, ctx, path, url, () => handleAdminRoutes(request, meteredEnv, path));
+          if (adminResp) return adminResp;
+        } else {
+          const adminResp = await handleAdminRoutes(request, meteredEnv, path);
+          if (adminResp) return withSecurityHeaders(adminResp);
+        }
       }
 
       // 6. Email + OTP Authentication & Session APIs (0 D1 usage — stored in KV)
@@ -576,7 +833,7 @@ export default {
       // 7. Static Assets (latest built SPA bundle + KV-synced + Cloudflare ASSETS fallback)
       if (request.method === "GET" || request.method === "HEAD") {
         const kvPath = path === "/" ? "/index.html" : path;
-        const LATEST_BUNDLE = "/assets/index-ridYUQFt.js";
+        const LATEST_BUNDLE = "/assets/index-Czqbyuhg.js";
         if (kvPath === "/index.html") {
           const html = `<!doctype html><html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1.0"/><title>SO Alert Bot — Operations Workspace</title><link rel="preconnect" href="https://fonts.googleapis.com"/><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/><link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..700&family=Kantumruy+Pro:wght@400;500;600;700&display=swap" rel="stylesheet"/><link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/><script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>  <script type="module" crossorigin src="${LATEST_BUNDLE}"></script>\n  <link rel="stylesheet" crossorigin href="/assets/index-DiisRg8g.css">\n</head><body><div id="root"></div></body></html>`;
           return withSecurityHeaders(
@@ -681,6 +938,7 @@ export default {
     const rawDb = env.DB;
     const meteredEnv = rawDb ? { ...env, DB: instrumentD1(rawDb), RAW_DB: rawDb } : env;
     await handleScheduled(event, meteredEnv, ctx);
+    ctx.waitUntil(prewarmKvFallbackSlot(meteredEnv, ctx).catch(() => {}));
     if (rawDb && ctx?.waitUntil) {
       ctx.waitUntil(flushD1Usage(rawDb, { force: true }));
     }

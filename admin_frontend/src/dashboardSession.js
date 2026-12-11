@@ -27,6 +27,19 @@ export async function restoreSession() {
   }
 }
 
+export async function loginWithEmail(email) {
+  const res = await fetch("/api/v1/auth/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email }),
+    credentials: "same-origin",
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || `Sign in failed (${res.status})`);
+  if (data.token) setStoredToken(data.token);
+  return data;
+}
+
 export async function requestVerificationCode(email) {
   const res = await fetch("/api/v1/auth/request-code", {
     method: "POST",
