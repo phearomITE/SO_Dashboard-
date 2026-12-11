@@ -18,6 +18,7 @@ import {
   XAxis,
   YAxis,
   Tooltip,
+  LabelList,
   Legend,
   PieChart,
   Pie,
@@ -402,14 +403,18 @@ export default function CctvOverviewPage({ onOpenMap }) {
           <div style={{ fontSize: 13, fontWeight: 800, color: "#0f2b46", marginBottom: 8 }}>Cameras by Business Unit (BU)</div>
           <div style={{ width: "100%", height: 230 }}>
             <ResponsiveContainer>
-              <BarChart data={analytics.buData} margin={{ top: 5, right: 10, left: -12, bottom: 0 }}>
+              <BarChart data={analytics.buData} margin={{ top: 22, right: 10, left: -12, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#eef2f7" />
                 <XAxis dataKey="name" tick={{ fontSize: 11 }} />
                 <YAxis tick={{ fontSize: 11 }} />
                 <Tooltip />
                 <Legend wrapperStyle={{ fontSize: 11 }} />
-                <Bar dataKey="Working" stackId="a" fill="#15803d" radius={[0, 0, 0, 0]} />
-                <Bar dataKey="Not Working" stackId="a" fill="#dc2626" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="Working" stackId="a" fill="#15803d" radius={[0, 0, 0, 0]}>
+                  <LabelList dataKey="Working" position="center" style={{ fontSize: 10, fontWeight: 700, fill: "#ffffff" }} formatter={(v) => (v > 0 ? v : "")} />
+                </Bar>
+                <Bar dataKey="Not Working" stackId="a" fill="#dc2626" radius={[4, 4, 0, 0]}>
+                  <LabelList dataKey="Not Working" position="top" offset={4} style={{ fontSize: 10, fontWeight: 700, fill: "#b91c1c" }} formatter={(v) => (v > 0 ? v : "")} />
+                </Bar>
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -436,13 +441,17 @@ export default function CctvOverviewPage({ onOpenMap }) {
           <div style={{ fontSize: 13, fontWeight: 800, color: "#0f2b46", marginBottom: 8 }}>Cameras by Province</div>
           <div style={{ width: "100%", height: 230 }}>
             <ResponsiveContainer>
-              <BarChart data={analytics.provData} layout="vertical" margin={{ top: 5, right: 16, left: 12, bottom: 0 }}>
+              <BarChart data={analytics.provData} layout="vertical" margin={{ top: 5, right: 28, left: 12, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#eef2f7" />
                 <XAxis type="number" tick={{ fontSize: 11 }} />
                 <YAxis type="category" dataKey="name" width={92} tick={{ fontSize: 11 }} />
                 <Tooltip />
-                <Bar dataKey="Working" stackId="p" fill="#156454" />
-                <Bar dataKey="Not Working" stackId="p" fill="#dc2626" radius={[0, 4, 4, 0]} />
+                <Bar dataKey="Working" stackId="p" fill="#156454">
+                  <LabelList dataKey="Working" position="insideRight" style={{ fontSize: 10, fontWeight: 700, fill: "#ffffff" }} formatter={(v) => (v > 0 ? v : "")} />
+                </Bar>
+                <Bar dataKey="Not Working" stackId="p" fill="#dc2626" radius={[0, 4, 4, 0]}>
+                  <LabelList dataKey="Not Working" position="right" offset={4} style={{ fontSize: 10, fontWeight: 700, fill: "#b91c1c" }} formatter={(v) => (v > 0 ? v : "")} />
+                </Bar>
               </BarChart>
             </ResponsiveContainer>
           </div>

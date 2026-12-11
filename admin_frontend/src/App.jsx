@@ -59,6 +59,8 @@ import {
   Tooltip,
   LineChart,
   Line,
+  ComposedChart,
+  LabelList,
   Legend,
   PieChart,
   Pie,
@@ -67,8 +69,10 @@ import {
 
 async function adminApi(path, options = {}) {
   let response = await sessionFetch(path, options);
-  if ((response.status === 502 || response.status === 503 || response.status === 504) && (!options.method || options.method.toUpperCase() === "GET")) {
-    await new Promise((r) => setTimeout(r, 600));
+  const isGet = !options.method || options.method.toUpperCase() === "GET";
+  for (const waitMs of [700, 1500]) {
+    if (!(response.status === 502 || response.status === 503 || response.status === 504) || !isGet) break;
+    await new Promise((r) => setTimeout(r, waitMs));
     response = await sessionFetch(path, options);
   }
   if (!response.ok) {
@@ -501,7 +505,7 @@ function Performance({ onSwitchSubPage }) {
 
   useEffect(() => {
     let active = true;
-    const q = new URLSearchParams({ start, end });
+    const q = new URLSearchParams({ start, end, summary: "1" });
     if (region !== "All Regions") q.set("region", region);
     if (dealer !== "All Dealers") q.set("dealer", dealer);
     setLoading(true);
@@ -574,14 +578,33 @@ function Performance({ onSwitchSubPage }) {
         key = pt.date.slice(0, 7);
         label = d.toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: "UTC" });
       }
-      const cur = buckets.get(key) || { date: key, label, checkins: 0, miss_reports: 0, al_count: 0 };
+      const cur = buckets.get(key) || {
+        date: key,
+        label,
+        checkins: 0,
+        miss_reports: 0,
+        al_count: 0,
+        less_15_visit: 0,
+        over_15_visit: 0,
+        over_20_visit: 0,
+      };
       cur.checkins += Number(pt.checkins || 0);
       cur.miss_reports += Number(pt.miss_reports || 0);
       cur.al_count += Number(pt.al_count || 0);
+      cur.less_15_visit += Number(pt.less_15_visit || 0);
+      cur.over_15_visit += Number(pt.over_15_visit || 0);
+      cur.over_20_visit += Number(pt.over_20_visit || 0);
       buckets.set(key, cur);
     }
     return [...buckets.values()];
   }, [report, granularity]);
+
+  const visitTierTotals = useMemo(() => trendSeries.reduce((acc, pt) => ({
+    visits: acc.visits + Number(pt.checkins || 0),
+    less15: acc.less15 + Number(pt.less_15_visit || 0),
+    over15: acc.over15 + Number(pt.over_15_visit || 0),
+    over20: acc.over20 + Number(pt.over_20_visit || 0),
+  }), { visits: 0, less15: 0, over15: 0, over20: 0 }), [trendSeries]);
 
   const totalCheckins = Number(report?.totals?.checkins ?? 0);
   const totalMiss = Number(report?.totals?.miss_reports ?? 0);
@@ -720,15 +743,21 @@ function Performance({ onSwitchSubPage }) {
           <div className="chart-wrap">
             {loading ? <div className="empty" role="status">Loading performance trend…</div> : error ? <div className="empty">Data unavailable.</div> : (
               <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={trendSeries}>
+                <LineChart data={trendSeries} margin={{ top: 24, right: 18, left: 6, bottom: 4 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#e6eeea" vertical={false} />
                   <XAxis dataKey="label" tick={{ fontSize: 11, fill: "#677975" }} />
                   <YAxis tick={{ fontSize: 11, fill: "#677975" }} />
                   <Tooltip />
                   <Legend />
-                  <Line type="monotone" dataKey="checkins" name="Check In" stroke="#0353a4" strokeWidth={2.5} dot={{ r: 3 }} />
-                  <Line type="monotone" dataKey="miss_reports" name="Miss Report" stroke="#d96b43" strokeWidth={2.5} dot={{ r: 3 }} />
-                  <Line type="monotone" dataKey="al_count" name="Annual Leave" stroke="#6366f1" strokeWidth={2.5} dot={{ r: 3 }} />
+                  <Line type="monotone" dataKey="checkins" name="Check In" stroke="#0353a4" strokeWidth={2.5} dot={{ r: 3.5 }}>
+                    <LabelList dataKey="checkins" position="top" offset={6} style={{ fontSize: 10, fontWeight: 700, fill: "#0353a4" }} formatter={(v) => (v > 0 ? v.toLocaleString() : "")} />
+                  </Line>
+                  <Line type="monotone" dataKey="miss_reports" name="Miss Report" stroke="#d96b43" strokeWidth={2.5} dot={{ r: 3.5 }}>
+                    <LabelList dataKey="miss_reports" position="top" offset={6} style={{ fontSize: 10, fontWeight: 700, fill: "#d96b43" }} formatter={(v) => (v > 0 ? v.toLocaleString() : "")} />
+                  </Line>
+                  <Line type="monotone" dataKey="al_count" name="Annual Leave" stroke="#6366f1" strokeWidth={2.5} dot={{ r: 3.5 }}>
+                    <LabelList dataKey="al_count" position="top" offset={6} style={{ fontSize: 10, fontWeight: 700, fill: "#6366f1" }} formatter={(v) => (v > 0 ? v.toLocaleString() : "")} />
+                  </Line>
                 </LineChart>
               </ResponsiveContainer>
             )}
@@ -748,7 +777,7 @@ function Performance({ onSwitchSubPage }) {
                 <div className="sa-pie-box">
                   <ResponsiveContainer width="100%" height={220}>
                     <PieChart>
-                      <Pie data={overallMix} dataKey="value" nameKey="name" cx="50%" cy="50%" innerRadius={54} outerRadius={84} paddingAngle={2}>
+                      <Pie data={overallMix} dataKey="value" nameKey="name" cx="50%" cy="50%" innerRadius={48} outerRadius={78} paddingAngle={2} label={({ value }) => (value > 0 ? value.toLocaleString() : "")} labelLine={false}>
                         {overallMix.map((entry) => <Cell key={entry.name} fill={entry.color} />)}
                       </Pie>
                       <Tooltip />
@@ -771,7 +800,44 @@ function Performance({ onSwitchSubPage }) {
         </div>
       </div>
 
-      <div className="sa-perf-triple-grid">
+      <div className="panel sa-card-unified" style={{ marginTop: 16 }}>
+        <div className="panel-head sa-recent-head">
+          <div>
+            <h2>Outlet Visit &amp; Visit Tier Breakdown ({granularity})</h2>
+            <p>
+              Outlet Visit: <b>{visitTierTotals.visits.toLocaleString()}</b> · Less 15 Visit: <b>{visitTierTotals.less15.toLocaleString()} Case</b> · Over 15 Visit: <b>{visitTierTotals.over15.toLocaleString()} Case</b> · Over 20 Visit: <b>{visitTierTotals.over20.toLocaleString()} Case</b>
+            </p>
+          </div>
+        </div>
+        <div style={{ width: "100%", height: 310, padding: "8px 16px 8px" }}>
+          {loading ? <div className="empty" role="status">Loading visit tier chart…</div> : error ? <div className="empty">Data unavailable.</div> : (
+            <ResponsiveContainer width="100%" height="100%">
+              <ComposedChart data={trendSeries} margin={{ top: 28, right: 20, left: 6, bottom: 4 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#e6eeea" vertical={false} />
+                <XAxis dataKey="label" tick={{ fontSize: 11, fill: "#334155", fontWeight: 600 }} />
+                <YAxis yAxisId="cases" tick={{ fontSize: 11, fill: "#475569" }} allowDecimals={false} />
+                <YAxis yAxisId="visits" orientation="right" tick={{ fontSize: 11, fill: "#64748b" }} allowDecimals={false} />
+                <Tooltip />
+                <Legend wrapperStyle={{ fontSize: 12 }} />
+                <Bar yAxisId="visits" dataKey="checkins" name="Outlet Visit" fill="#cbd5e1" barSize={28} radius={[4, 4, 0, 0]}>
+                  <LabelList dataKey="checkins" position="top" offset={6} style={{ fontSize: 11, fontWeight: 800, fill: "#dc2626" }} formatter={(v) => (v > 0 ? v.toLocaleString() : "")} />
+                </Bar>
+                <Line yAxisId="cases" type="monotone" dataKey="less_15_visit" name="Less 15 Visit" stroke="#2563eb" strokeWidth={2.5} dot={{ r: 4, fill: "#2563eb" }}>
+                  <LabelList dataKey="less_15_visit" position="top" offset={7} style={{ fontSize: 10, fontWeight: 700, fill: "#2563eb" }} formatter={(v) => (v > 0 ? `${v}` : "0")} />
+                </Line>
+                <Line yAxisId="cases" type="monotone" dataKey="over_15_visit" name="Over 15 Visit" stroke="#ea580c" strokeWidth={2.5} dot={{ r: 4, fill: "#ea580c" }}>
+                  <LabelList dataKey="over_15_visit" position="top" offset={7} style={{ fontSize: 10, fontWeight: 700, fill: "#ea580c" }} formatter={(v) => (v > 0 ? `${v}` : "0")} />
+                </Line>
+                <Line yAxisId="cases" type="monotone" dataKey="over_20_visit" name="Over 20 Visit" stroke="#15803d" strokeWidth={2.5} dot={{ r: 4, fill: "#15803d" }}>
+                  <LabelList dataKey="over_20_visit" position="top" offset={7} style={{ fontSize: 10, fontWeight: 700, fill: "#15803d" }} formatter={(v) => (v > 0 ? `${v}` : "0")} />
+                </Line>
+              </ComposedChart>
+            </ResponsiveContainer>
+          )}
+        </div>
+      </div>
+
+      <div className="sa-perf-triple-grid" style={{ marginTop: 16 }}>
         {[
           { title: "Performance Check In", total: totalCheckins, accent: "#0353a4", rows: checkinBreakdown },
           { title: "Performance Miss Report", total: totalMiss, accent: "#d96b43", rows: missBreakdown },
@@ -832,17 +898,23 @@ function Performance({ onSwitchSubPage }) {
         </div>
 
         {summary.length > 0 && (
-          <div style={{ width: "100%", height: 240, padding: "8px 16px 4px" }}>
+          <div style={{ width: "100%", height: 260, padding: "8px 16px 4px" }}>
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={summary} margin={{ top: 8, right: 16, left: 0, bottom: 4 }}>
+              <BarChart data={summary} margin={{ top: 24, right: 16, left: 0, bottom: 4 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#e5ebe7" />
                 <XAxis dataKey="region" tick={{ fontSize: 12, fill: "#334155", fontWeight: 600 }} />
                 <YAxis tick={{ fontSize: 11, fill: "#64748b" }} allowDecimals={false} />
                 <Tooltip />
                 <Legend wrapperStyle={{ fontSize: 12 }} />
-                <Bar dataKey="late_after_830" name="Late Report (> 8:30 AM)" fill="#f59e0b" radius={[4, 4, 0, 0]} />
-                <Bar dataKey="finish_before_5pm" name="Finish Before 5:00 PM" fill="#ef4444" radius={[4, 4, 0, 0]} />
-                <Bar dataKey="less_than_20_visits" name="Less Than 20 Visits" fill="#8b5cf6" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="late_after_830" name="Late Report (> 8:30 AM)" fill="#f59e0b" radius={[4, 4, 0, 0]}>
+                  <LabelList dataKey="late_after_830" position="top" offset={4} style={{ fontSize: 10, fontWeight: 700, fill: "#b45309" }} formatter={(v) => (v > 0 ? v : "")} />
+                </Bar>
+                <Bar dataKey="finish_before_5pm" name="Finish Before 4:30 PM" fill="#ef4444" radius={[4, 4, 0, 0]}>
+                  <LabelList dataKey="finish_before_5pm" position="top" offset={4} style={{ fontSize: 10, fontWeight: 700, fill: "#b91c1c" }} formatter={(v) => (v > 0 ? v : "")} />
+                </Bar>
+                <Bar dataKey="less_than_20_visits" name="Less Than 20 Visits" fill="#8b5cf6" radius={[4, 4, 0, 0]}>
+                  <LabelList dataKey="less_than_20_visits" position="top" offset={4} style={{ fontSize: 10, fontWeight: 700, fill: "#6d28d9" }} formatter={(v) => (v > 0 ? v : "")} />
+                </Bar>
               </BarChart>
             </ResponsiveContainer>
           </div>

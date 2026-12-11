@@ -124,7 +124,7 @@ export async function handleDashboardSnapshot(request, env) {
     db.prepare("SELECT employee, uid, name, username, region, dealer, position, active, source FROM so_roster_v1 WHERE active = 1 ORDER BY region, dealer, name, employee").all(),
     db.prepare("SELECT id, chat, mid, uid, at, data FROM so_events_v1 WHERE kind = 'pin' AND at >= ? AND at < ? ORDER BY at, uid, mid").bind(startTs, endTs).all(),
     rangeDays <= 2
-      ? db.prepare("SELECT chat, mid, uid, at, kind, data FROM so_events_v1 WHERE kind IN ('photo','form') AND at >= ? AND at < ? ORDER BY at, mid").bind(startTs, endTs).all()
+      ? db.prepare("SELECT chat, mid, uid, at, kind, json_extract(data, '$.text') AS txt FROM so_events_v1 WHERE kind IN ('photo','form') AND at >= ? AND at < ? ORDER BY at, mid").bind(startTs, endTs).all()
       : Promise.resolve({ results: [] }),
     db.prepare("SELECT employee, uid, name, region, dealer, position, source, start, end FROM so_leave_v1 WHERE start < ? AND end > ? ORDER BY recorded_at DESC, id DESC").bind(endTs, startTs).all(),
     db.prepare("SELECT id, chat, uid, start, end, reason, reason_at, person FROM so_missing_v1 WHERE start >= ? AND start < ? AND alert_mid IS NOT NULL ORDER BY start DESC, id DESC").bind(startTs, endTs).all(),
@@ -171,8 +171,7 @@ export async function handleDashboardSnapshot(request, env) {
     if (excludedChats.has(cid)) continue;
     const k = `${cid}:${ev.uid}:${String(ev.at).slice(0, 10)}`;
     if (!mediaByKey.has(k)) mediaByKey.set(k, []);
-    const d = parseJson(ev.data, {});
-    const txt = String(d.text || "");
+    const txt = String(ev.txt || "");
     const outlet = txt && /Outlet\s*Nam(?:e)?\s*[:៖]/i.test(txt) ? (parseFormFields(txt)["outlet name"] || "") : "";
     mediaByKey.get(k).push({
       mid: Number(ev.mid),

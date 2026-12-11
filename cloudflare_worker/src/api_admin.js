@@ -186,6 +186,8 @@ async function handleGetRoster(env) {
 }
 
 // --- 2. PERFORMANCE ---
+const PERF_CACHE = new Map();
+
 async function handlePerformance(request, env) {
   const db = env.DB;
   const url = new URL(request.url);
@@ -197,14 +199,76 @@ async function handlePerformance(request, env) {
   }
   const regFilter = url.searchParams.get("region")?.trim().toUpperCase() || null;
   const dlrFilter = url.searchParams.get("dealer")?.trim().toUpperCase() || null;
+  const summaryOnly = url.searchParams.get("summary") === "1";
+
+  const perfCacheKey = `perf:${start}:${end}:${regFilter || ""}:${dlrFilter || ""}:${summaryOnly ? "s" : "f"}:${today}`;
+  const perfTtlSec = isReadSaverActive() ? 600 : end >= today ? 180 : 1800;
+  const memHit = PERF_CACHE.get(perfCacheKey);
+  if (memHit && Date.now() - memHit.ts < perfTtlSec * 1000) {
+    return new Response(memHit.body, {
+      status: 200,
+      headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Perf-Cache": "HIT-MEM" },
+    });
+  }
+  if (env.SO_CACHE) {
+    try {
+      const kvHit = await env.SO_CACHE.get(perfCacheKey);
+      if (kvHit) {
+        if (PERF_CACHE.size >= 12) PERF_CACHE.clear();
+        PERF_CACHE.set(perfCacheKey, { ts: Date.now(), body: kvHit });
+        return new Response(kvHit, {
+          status: 200,
+          headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Perf-Cache": "HIT-KV" },
+        });
+      }
+    } catch {}
+  }
 
   const startTs = `${start} 00:00:00`;
   const endTs = `${addDaysIso(end, 1)} 00:00:00`;
 
+  const pinSelectSql = summaryOnly
+    ? `SELECT chat, uid, at,
+              json_extract(data, '$.lat') AS lat,
+              json_extract(data, '$.lon') AS lon,
+              json_extract(data, '$.person.employee') AS emp,
+              json_extract(data, '$.person.position') AS pos,
+              json_extract(data, '$.person.region') AS preg,
+              json_extract(data, '$.person.dealer') AS pdlr,
+              json_extract(data, '$.geo.district') AS dist,
+              json_extract(data, '$.geo.commune') AS comm,
+              json_extract(data, '$.geo.commune_code') AS ccode,
+              json_extract(data, '$.route.distance_km') AS km
+       FROM so_events_v1 WHERE kind = 'pin' AND at >= ? AND at < ?`
+    : `SELECT chat, uid, at,
+              json_extract(data, '$.lat') AS lat,
+              json_extract(data, '$.lon') AS lon,
+              json_extract(data, '$.person.employee') AS emp,
+              json_extract(data, '$.person.position') AS pos,
+              json_extract(data, '$.person.region') AS preg,
+              json_extract(data, '$.person.dealer') AS pdlr,
+              json_extract(data, '$.person.name') AS pname,
+              json_extract(data, '$.geo.province') AS prov,
+              json_extract(data, '$.geo.district') AS dist,
+              json_extract(data, '$.geo.commune') AS comm,
+              json_extract(data, '$.geo.commune_code') AS ccode,
+              json_extract(data, '$.route.distance_km') AS km,
+              json_extract(data, '$.wrong_plan_reason') AS wp_reason
+       FROM so_events_v1 WHERE kind = 'pin' AND at >= ? AND at < ?`;
+
   const [ref, pinsRes, missRes, leavesRes] = await Promise.all([
     loadRefMaps(db, regFilter, dlrFilter),
-    db.prepare("SELECT chat, uid, at, data FROM so_events_v1 WHERE kind = 'pin' AND at >= ? AND at < ?").bind(startTs, endTs).all(),
-    db.prepare("SELECT chat, uid, start, end, person FROM so_missing_v1 WHERE start >= ? AND start < ? AND alert_mid IS NOT NULL").bind(startTs, endTs).all(),
+    db.prepare(pinSelectSql).bind(startTs, endTs).all(),
+    db
+      .prepare(
+        `SELECT chat, uid, start,
+                json_extract(person, '$.employee') AS emp,
+                json_extract(person, '$.region') AS preg,
+                json_extract(person, '$.dealer') AS pdlr
+         FROM so_missing_v1 WHERE start >= ? AND start < ? AND alert_mid IS NOT NULL`
+      )
+      .bind(startTs, endTs)
+      .all(),
     db.prepare("SELECT uid, employee, start, end FROM so_leave_v1 WHERE start < ? AND end > ?").bind(endTs, startTs).all(),
   ]);
 
@@ -267,29 +331,28 @@ async function handlePerformance(request, env) {
     const cid = Number(ev.chat);
     const grp = groupById.get(cid);
     if (excludedChats.has(cid) || (grp && isTestGroup(grp.title, grp.code))) continue;
-    const d = parseJson(ev.data, {});
-    if (!isCambodiaCoord(d.lat, d.lon)) continue;
-    const pjson = d.person || {};
-    const pkey = pkeyOf(pjson.employee, ev.uid);
+    const lat = Number(ev.lat),
+      lon = Number(ev.lon);
+    if (!isCambodiaCoord(lat, lon)) continue;
+    const pkey = pkeyOf(ev.emp, ev.uid);
     if (!pkey) continue;
     const rObj = pkey.startsWith("emp:") ? rosterByEmp.get(pkey.slice(4)) : null;
-    if (!rObj && !isReporter(pjson.position)) continue;
+    if (!rObj && !isReporter(ev.pos)) continue;
     const gCode = String(grp?.code || "");
     const [gReg, gDlr] = gCode.includes("-") ? gCode.split("-", 2) : ["", ""];
-    const reg = (rObj?.region || pjson.region || gReg || "").toUpperCase();
-    const dlr = (rObj?.dealer || pjson.dealer || gDlr || "").toUpperCase();
+    const reg = (rObj?.region || ev.preg || gReg || "").toUpperCase();
+    const dlr = (rObj?.dealer || ev.pdlr || gDlr || "").toUpperCase();
     if (regFilter && reg !== regFilter) continue;
     if (dlrFilter && dlr !== dlrFilter) continue;
 
     const dayIso = String(ev.at).slice(0, 10);
     const timeHms = String(ev.at).slice(11, 19);
-    const geo = d.geo || {};
-    const prov = String(geo.province || "").trim();
-    const dist = String(geo.district || "").trim();
-    const commName = String(geo.commune || "").trim();
-    const commCode = String(geo.commune_code || "").trim();
+    const prov = String(ev.prov || "").trim();
+    const dist = String(ev.dist || "").trim();
+    const commName = String(ev.comm || "").trim();
+    const commCode = String(ev.ccode || "").trim();
     const comm = String(commCode || commName).trim();
-    const km = Number(d.route?.distance_km || 0);
+    const km = Number(ev.km || 0);
     const rUp = reg || "—";
     const dUp = dlr || "—";
     const rdKey = `${rUp}|${dUp}`;
@@ -305,42 +368,44 @@ async function handlePerformance(request, env) {
     if (timeHms && (!pdRec.lastTime || timeHms > pdRec.lastTime)) pdRec.lastTime = timeHms;
     pdRec.visits += 1;
 
-    if (dist) {
-      const dk = `${rUp}|${dUp}|${prov}|${dist}`.toLowerCase();
-      let dRec = distVisitMap.get(dk);
-      if (!dRec) {
-        dRec = { region: rUp, dealer: dUp, province: prov || "—", district: dist, visits: 0, actors: new Set(), communes: new Set(), days: new Set() };
-        distVisitMap.set(dk, dRec);
+    if (!summaryOnly) {
+      if (dist) {
+        const dk = `${rUp}|${dUp}|${prov}|${dist}`.toLowerCase();
+        let dRec = distVisitMap.get(dk);
+        if (!dRec) {
+          dRec = { region: rUp, dealer: dUp, province: prov || "—", district: dist, visits: 0, actors: new Set(), communes: new Set(), days: new Set() };
+          distVisitMap.set(dk, dRec);
+        }
+        dRec.visits += 1;
+        dRec.actors.add(pkey);
+        if (comm) dRec.communes.add(comm);
+        dRec.days.add(dayIso);
       }
-      dRec.visits += 1;
-      dRec.actors.add(pkey);
-      if (comm) dRec.communes.add(comm);
-      dRec.days.add(dayIso);
-    }
-    if (commName || commCode || dist) {
-      const ck = `${dayIso}|${pkey}|${rUp}|${dUp}|${prov}|${dist}|${commCode || commName || "unknown"}`.toLowerCase();
-      let cRec = commVisitMap.get(ck);
-      if (!cRec) {
-        cRec = {
-          date: dayIso,
-          employee_id: rObj?.employee || String(pjson.employee || ""),
-          name: rObj?.name || pjson.name || String(ev.uid || "—"),
-          region: rUp,
-          dealer: dUp,
-          province: prov || "—",
-          district: dist || "—",
-          commune_actual: commName || commCode || "—",
-          commune_code: commCode,
-          lat: Number(d.lat),
-          lon: Number(d.lon),
-          visits: 0,
-          reasons: [],
-        };
-        commVisitMap.set(ck, cRec);
+      if (commName || commCode || dist) {
+        const ck = `${dayIso}|${pkey}|${rUp}|${dUp}|${prov}|${dist}|${commCode || commName || "unknown"}`.toLowerCase();
+        let cRec = commVisitMap.get(ck);
+        if (!cRec) {
+          cRec = {
+            date: dayIso,
+            employee_id: rObj?.employee || String(ev.emp || ""),
+            name: rObj?.name || ev.pname || String(ev.uid || "—"),
+            region: rUp,
+            dealer: dUp,
+            province: prov || "—",
+            district: dist || "—",
+            commune_actual: commName || commCode || "—",
+            commune_code: commCode,
+            lat,
+            lon,
+            visits: 0,
+            reasons: [],
+          };
+          commVisitMap.set(ck, cRec);
+        }
+        cRec.visits += 1;
+        const wpReason = String(ev.wp_reason || "").trim();
+        if (wpReason && !cRec.reasons.includes(wpReason)) cRec.reasons.push(wpReason);
       }
-      cRec.visits += 1;
-      const wpReason = String(d.wrong_plan_reason || "").trim();
-      if (wpReason && !cRec.reasons.includes(wpReason)) cRec.reasons.push(wpReason);
     }
 
     totalCheckins++;
@@ -349,7 +414,7 @@ async function handlePerformance(request, env) {
     if (comm) allComm.add(comm);
     dayCheckins[dayIso] = (dayCheckins[dayIso] || 0) + 1;
     addSet(dayActive, dayIso, pkey);
-    checkinCube[cKey] = (checkinCube[cKey] || 0) + 1;
+    if (!summaryOnly) checkinCube[cKey] = (checkinCube[cKey] || 0) + 1;
     regCheckins[rUp] = (regCheckins[rUp] || 0) + 1;
     addSet(regActive, rUp, pkey);
     addSet(regDist, rUp, dist);
@@ -358,37 +423,38 @@ async function handlePerformance(request, env) {
     addSet(dlrActive, rdKey, pkey);
     addSet(dlrDist, rdKey, dist);
     addSet(dlrComm, rdKey, comm);
-    personCheckins[pkey] = (personCheckins[pkey] || 0) + 1;
-    addSet(personDist, pkey, dist);
-    addSet(personComm, pkey, comm);
+    if (!summaryOnly) {
+      personCheckins[pkey] = (personCheckins[pkey] || 0) + 1;
+      addSet(personDist, pkey, dist);
+      addSet(personComm, pkey, comm);
+    }
     if (km > 10) {
       totalOver10++;
       dayOver10[dayIso] = (dayOver10[dayIso] || 0) + 1;
       regOver10[rUp] = (regOver10[rUp] || 0) + 1;
       dlrOver10[rdKey] = (dlrOver10[rdKey] || 0) + 1;
-      personOver10[pkey] = (personOver10[pkey] || 0) + 1;
+      if (!summaryOnly) personOver10[pkey] = (personOver10[pkey] || 0) + 1;
     }
-    if (cid) latestChat.set(pkey, cid);
+    if (!summaryOnly && cid) latestChat.set(pkey, cid);
   }
 
   for (const m of missRes.results || []) {
     const cid = Number(m.chat);
     if (excludedChats.has(cid)) continue;
-    const pjson = parseJson(m.person, {});
-    const pkey = pkeyOf(pjson.employee, m.uid);
+    const pkey = pkeyOf(m.emp, m.uid);
     if (!pkey) continue;
     const rObj = pkey.startsWith("emp:") ? rosterByEmp.get(pkey.slice(4)) : null;
-    const reg = (rObj?.region || pjson.region || "").toUpperCase();
-    const dlr = (rObj?.dealer || pjson.dealer || "").toUpperCase();
+    const reg = (rObj?.region || m.preg || "").toUpperCase();
+    const dlr = (rObj?.dealer || m.pdlr || "").toUpperCase();
     if (regFilter && reg !== regFilter) continue;
     if (dlrFilter && dlr !== dlrFilter) continue;
     const dayIso = String(m.start).slice(0, 10);
     const rUp = reg || "—";
     const dUp = dlr || "—";
     totalMiss++;
-    personMiss[pkey] = (personMiss[pkey] || 0) + 1;
+    if (!summaryOnly) personMiss[pkey] = (personMiss[pkey] || 0) + 1;
     dayMiss[dayIso] = (dayMiss[dayIso] || 0) + 1;
-    missCube[`${dayIso}|${rUp}|${dUp}`] = (missCube[`${dayIso}|${rUp}|${dUp}`] || 0) + 1;
+    if (!summaryOnly) missCube[`${dayIso}|${rUp}|${dUp}`] = (missCube[`${dayIso}|${rUp}|${dUp}`] || 0) + 1;
     regMiss[rUp] = (regMiss[rUp] || 0) + 1;
     dlrMiss[`${rUp}|${dUp}`] = (dlrMiss[`${rUp}|${dUp}`] || 0) + 1;
   }
@@ -453,6 +519,9 @@ async function handlePerformance(request, env) {
     dlrFinishBefore5 = {},
     dlrLess20 = {},
     dlrActiveDays = {};
+  const dayLess15 = {},
+    dayOver15 = {},
+    dayOver20 = {};
   const nowIctHm = formatIctTimestamp().slice(11, 16);
   for (const st of personDayStats.values()) {
     const rUp = st.region;
@@ -471,6 +540,13 @@ async function handlePerformance(request, env) {
     if (st.visits < 20) {
       regLess20[rUp] = (regLess20[rUp] || 0) + 1;
       dlrLess20[rdKey] = (dlrLess20[rdKey] || 0) + 1;
+    } else {
+      dayOver20[st.day] = (dayOver20[st.day] || 0) + 1;
+    }
+    if (st.visits < 15) {
+      dayLess15[st.day] = (dayLess15[st.day] || 0) + 1;
+    } else {
+      dayOver15[st.day] = (dayOver15[st.day] || 0) + 1;
     }
   }
 
@@ -518,33 +594,35 @@ async function handlePerformance(request, env) {
     };
   });
 
-  const individuals = rosterList
-    .map((r) => {
-      const pkey = `emp:${r.employee}`;
-      const cid = latestChat.get(pkey);
-      const grp = (cid ? groupById.get(cid) : null) || groupByCode.get(`${r.region}-${r.dealer}`);
-      const ci = personCheckins[pkey] || 0;
-      const ms = personMiss[pkey] || 0;
-      const ald = personAlDays[pkey]?.size || 0;
-      return {
-        employee_id: r.employee,
-        telegram_id: r.uid ? Number(r.uid) : null,
-        real_name: r.name || "—",
-        position: r.position,
-        region: r.region,
-        dealer: r.dealer,
-        telegram_group: grp?.title || grp?.code || `${r.region}-SO-${r.dealer}`,
-        controller: resolveCtrlLabel(r.region, r.dealer, ctrlByCode),
-        checkins: ci,
-        miss_count: ms,
-        al_days: ald,
-        districts: personDist[pkey]?.size || 0,
-        communes: personComm[pkey]?.size || 0,
-        over_10km: personOver10[pkey] || 0,
-        attendance: ci > 0 ? "Present" : ald > 0 ? "AL" : "No Check-in",
-      };
-    })
-    .sort((a, b) => b.checkins - a.checkins || b.miss_count - a.miss_count || a.real_name.localeCompare(b.real_name));
+  const individuals = summaryOnly
+    ? []
+    : rosterList
+        .map((r) => {
+          const pkey = `emp:${r.employee}`;
+          const cid = latestChat.get(pkey);
+          const grp = (cid ? groupById.get(cid) : null) || groupByCode.get(`${r.region}-${r.dealer}`);
+          const ci = personCheckins[pkey] || 0;
+          const ms = personMiss[pkey] || 0;
+          const ald = personAlDays[pkey]?.size || 0;
+          return {
+            employee_id: r.employee,
+            telegram_id: r.uid ? Number(r.uid) : null,
+            real_name: r.name || "—",
+            position: r.position,
+            region: r.region,
+            dealer: r.dealer,
+            telegram_group: grp?.title || grp?.code || `${r.region}-SO-${r.dealer}`,
+            controller: resolveCtrlLabel(r.region, r.dealer, ctrlByCode),
+            checkins: ci,
+            miss_count: ms,
+            al_days: ald,
+            districts: personDist[pkey]?.size || 0,
+            communes: personComm[pkey]?.size || 0,
+            over_10km: personOver10[pkey] || 0,
+            attendance: ci > 0 ? "Present" : ald > 0 ? "AL" : "No Check-in",
+          };
+        })
+        .sort((a, b) => b.checkins - a.checkins || b.miss_count - a.miss_count || a.real_name.localeCompare(b.real_name));
 
   const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   const timeline = [];
@@ -560,6 +638,9 @@ async function handlePerformance(request, env) {
       al_count: dayAl[dIso]?.size || 0,
       active_sale: dayActive[dIso]?.size || 0,
       over_10km: dayOver10[dIso] || 0,
+      less_15_visit: dayLess15[dIso] || 0,
+      over_15_visit: dayOver15[dIso] || 0,
+      over_20_visit: dayOver20[dIso] || 0,
     });
   }
 
@@ -573,66 +654,70 @@ async function handlePerformance(request, env) {
 
   const totalAlDays = Object.values(personAlDays).reduce((acc, s) => acc + s.size, 0);
 
-  const district_visits = [...distVisitMap.values()]
-    .map((x) => ({
-      region: x.region,
-      dealer: x.dealer,
-      province: x.province,
-      district: x.district,
-      visits: x.visits,
-      active_so: x.actors.size,
-      communes: x.communes.size,
-      days: x.days.size,
-    }))
-    .sort((a, b) => b.visits - a.visits || a.province.localeCompare(b.province) || a.district.localeCompare(b.district));
-
-  // Load planned communes for dates in range (compact D1 state: 1 row/day)
-  const planByEmpDay = new Map();
-  try {
-    const dayStates = await getStatesByPrefix(db, "cf_plan_by_day:");
-    for (const [k, arr] of Object.entries(dayStates || {})) {
-      const dayIso = k.slice("cf_plan_by_day:".length);
-      if (dayIso < start || dayIso > end || !Array.isArray(arr)) continue;
-      for (const row of arr) {
-        const emp = String(row.employee || "").trim();
-        if (!emp) continue;
-        const pk = `${emp}:${dayIso}`;
-        if (!planByEmpDay.has(pk)) planByEmpDay.set(pk, []);
-        planByEmpDay.get(pk).push({
-          commune: String(row.commune || "").trim(),
-          commune_code: String(row.commune_code || "").replace(/\.0$/, "").trim(),
-          district: String(row.district || "").trim(),
-        });
-      }
-    }
-  } catch {}
-
-  const commune_visits = [...commVisitMap.values()]
-    .map((x) => {
-      const plans = planByEmpDay.get(`${x.employee_id}:${x.date}`) || [];
-      const planNames = [...new Set(plans.map((p) => p.commune).filter(Boolean))];
-      const planCodes = [...new Set(plans.map((p) => p.commune_code).filter(Boolean))];
-      return {
-        date: x.date,
-        employee_id: x.employee_id,
-        name: x.name,
+  let district_visits = [];
+  let commune_visits = [];
+  if (!summaryOnly) {
+    district_visits = [...distVisitMap.values()]
+      .map((x) => ({
         region: x.region,
         dealer: x.dealer,
         province: x.province,
         district: x.district,
-        commune_actual: x.commune_actual,
-        commune_code: x.commune_code,
-        lat: x.lat,
-        lon: x.lon,
-        commune_plan: planNames.join("; ") || "No plan",
-        commune_plan_codes: planCodes,
         visits: x.visits,
-        reason: x.reasons.join("; ") || "",
-      };
-    })
-    .sort((a, b) => b.date.localeCompare(a.date) || b.visits - a.visits || a.name.localeCompare(b.name));
+        active_so: x.actors.size,
+        communes: x.communes.size,
+        days: x.days.size,
+      }))
+      .sort((a, b) => b.visits - a.visits || a.province.localeCompare(b.province) || a.district.localeCompare(b.district));
 
-  return jsonResp({
+    // Load planned communes for dates in range (compact D1 state: 1 row/day)
+    const planByEmpDay = new Map();
+    try {
+      const dayStates = await getStatesByPrefix(db, "cf_plan_by_day:");
+      for (const [k, arr] of Object.entries(dayStates || {})) {
+        const dayIso = k.slice("cf_plan_by_day:".length);
+        if (dayIso < start || dayIso > end || !Array.isArray(arr)) continue;
+        for (const row of arr) {
+          const emp = String(row.employee || "").trim();
+          if (!emp) continue;
+          const pk = `${emp}:${dayIso}`;
+          if (!planByEmpDay.has(pk)) planByEmpDay.set(pk, []);
+          planByEmpDay.get(pk).push({
+            commune: String(row.commune || "").trim(),
+            commune_code: String(row.commune_code || "").replace(/\.0$/, "").trim(),
+            district: String(row.district || "").trim(),
+          });
+        }
+      }
+    } catch {}
+
+    commune_visits = [...commVisitMap.values()]
+      .map((x) => {
+        const plans = planByEmpDay.get(`${x.employee_id}:${x.date}`) || [];
+        const planNames = [...new Set(plans.map((p) => p.commune).filter(Boolean))];
+        const planCodes = [...new Set(plans.map((p) => p.commune_code).filter(Boolean))];
+        return {
+          date: x.date,
+          employee_id: x.employee_id,
+          name: x.name,
+          region: x.region,
+          dealer: x.dealer,
+          province: x.province,
+          district: x.district,
+          commune_actual: x.commune_actual,
+          commune_code: x.commune_code,
+          lat: x.lat,
+          lon: x.lon,
+          commune_plan: planNames.join("; ") || "No plan",
+          commune_plan_codes: planCodes,
+          visits: x.visits,
+          reason: x.reasons.join("; ") || "",
+        };
+      })
+      .sort((a, b) => b.date.localeCompare(a.date) || b.visits - a.visits || a.name.localeCompare(b.name));
+  }
+
+  const outBody = JSON.stringify({
     start,
     end,
     district_visits,
@@ -649,12 +734,22 @@ async function handlePerformance(request, env) {
     active_roster: rosterList.length,
     al_estimate: totalAlDays || Math.max(0, rosterList.length - activeSaleAll.size),
     timeline,
-    checkin_series: mapSeries(checkinCube, false),
-    miss_series: mapSeries(missCube, false),
-    al_series: mapSeries(alCube, true),
+    checkin_series: summaryOnly ? [] : mapSeries(checkinCube, false),
+    miss_series: summaryOnly ? [] : mapSeries(missCube, false),
+    al_series: summaryOnly ? [] : mapSeries(alCube, true),
     by_region,
     by_dealer,
     individuals,
+  });
+
+  if (PERF_CACHE.size >= 12) PERF_CACHE.clear();
+  PERF_CACHE.set(perfCacheKey, { ts: Date.now(), body: outBody });
+  if (env.SO_CACHE) {
+    await env.SO_CACHE.put(perfCacheKey, outBody, { expirationTtl: perfTtlSec }).catch(() => {});
+  }
+  return new Response(outBody, {
+    status: 200,
+    headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Perf-Cache": "MISS" },
   });
 }
 
