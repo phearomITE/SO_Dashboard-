@@ -2433,34 +2433,89 @@ export async function handleAdminRoutes(request, env, path) {
     if (DEALER_REGIONS[dlr] !== reg) return errResp(`Dealer ${dlr} is not assigned to ${reg}.`, 422);
     const pos = String(body.position || "SO").trim().toUpperCase();
     if (!POSITIONS.has(pos)) return errResp("Invalid position", 422);
-    const exists = await db.prepare("SELECT 1 FROM so_roster_v1 WHERE employee = ?").bind(emp).first();
-    if (exists) return errResp("Employee ID already exists.", 409);
-    await db
-      .prepare("INSERT INTO so_roster_v1 (employee, uid, name, username, region, dealer, position, active, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'dashboard')")
-      .bind(emp, body.telegram_id || null, body.real_name.trim(), String(body.username || "").replace(/^@/, "").trim(), reg, dlr, pos, body.active === false ? 0 : 1)
-      .run();
-    await writeAudit(db, actor, "create", "roster", emp, null, body);
-    return jsonResp({ employee_id: emp, telegram_id: body.telegram_id || null, real_name: body.real_name.trim(), region: reg, dealer: dlr, position: pos, active: body.active !== false, source: "dashboard", status_master: "New Join" }, 201);
+    const [exists, delSt] = await Promise.all([
+      db.prepare("SELECT * FROM so_roster_v1 WHERE employee = ? OR TRIM(employee) = ?").bind(emp, emp).first(),
+      getState(db, "roster_dashboard_deleted_ids", {}),
+    ]);
+    const deletedSet = new Set((delSt.employee_ids || []).map((x) => String(x).trim()));
+    if (exists && exists.active && !deletedSet.has(String(exists.employee || "").trim())) {
+      return errResp("Employee ID already exists.", 409);
+    }
+    const uidVal = body.telegram_id ? Number(body.telegram_id) : null;
+    const activeInt = body.active === false ? 0 : 1;
+    const uname = String(body.username || "").replace(/^@/, "").trim();
+    if (exists) {
+      await db
+        .prepare("UPDATE so_roster_v1 SET employee = ?, uid = ?, name = ?, username = ?, region = ?, dealer = ?, position = ?, active = ?, source = ? WHERE employee = ?")
+        .bind(emp, uidVal, body.real_name.trim(), uname, reg, dlr, pos, activeInt, exists.source || "dashboard", exists.employee)
+        .run();
+      if (deletedSet.delete(String(exists.employee || "").trim()) || deletedSet.delete(emp)) {
+        await putState(db, "roster_dashboard_deleted_ids", { employee_ids: [...deletedSet].sort(), updated_at: formatIctIso() });
+      }
+    } else {
+      await db
+        .prepare("INSERT INTO so_roster_v1 (employee, uid, name, username, region, dealer, position, active, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'dashboard')")
+        .bind(emp, uidVal, body.real_name.trim(), uname, reg, dlr, pos, activeInt)
+        .run();
+    }
+    await writeAudit(db, actor, exists ? "reactivate" : "create", "roster", emp, exists || null, body);
+    return jsonResp({ employee_id: emp, telegram_id: uidVal, real_name: body.real_name.trim(), username: uname, region: reg, dealer: dlr, position: pos, active: body.active !== false, source: exists?.source || "dashboard", status_master: exists?.source === "excel" ? "In Master" : "New Join" }, 201);
   }
   if (path.startsWith("/api/v1/admin/roster/") && method === "PATCH") {
     const emp = decodeURIComponent(path.slice("/api/v1/admin/roster/".length)).trim();
-    const body = await request.json().catch(() => null);
-    const existing = await db.prepare("SELECT * FROM so_roster_v1 WHERE employee = ?").bind(emp).first();
+    const body = await request.json().catch(() => ({}));
+    let existing = await db.prepare("SELECT * FROM so_roster_v1 WHERE employee = ? OR TRIM(employee) = ?").bind(emp, emp).first();
+    if (!existing && env.SO_CACHE) {
+      const kvRoster = await env.SO_CACHE.get("asset:/static/master-so-roster.json").catch(() => null);
+      if (kvRoster) {
+        try {
+          const hit = JSON.parse(kvRoster).find((r) => String(r.employee || "").trim() === emp);
+          if (hit) {
+            await db
+              .prepare("INSERT OR IGNORE INTO so_roster_v1 (employee, uid, name, username, region, dealer, position, active, source) VALUES (?, ?, ?, '', ?, ?, ?, 1, 'excel')")
+              .bind(emp, hit.uid ? Number(hit.uid) : null, String(hit.name || emp), String(hit.region || ""), String(hit.dealer || ""), String(hit.position || "SO"))
+              .run();
+            existing = await db.prepare("SELECT * FROM so_roster_v1 WHERE employee = ?").bind(emp).first();
+          }
+        } catch {}
+      }
+    }
     if (!existing) return errResp("Employee not found.", 404);
+    const nextEmp = String(body.new_employee_id || body.employee_id || existing.employee).trim() || String(existing.employee);
     const dlr = String(body.dealer || existing.dealer).trim().toUpperCase();
     const reg = String(body.region || existing.region).trim().toUpperCase();
     if (DEALER_REGIONS[dlr] !== reg) return errResp(`Dealer ${dlr} is not assigned to ${reg}.`, 422);
     const pos = String(body.position || existing.position).trim().toUpperCase();
+    if (!POSITIONS.has(pos)) return errResp("Invalid position", 422);
+    if (nextEmp !== String(existing.employee)) {
+      const [conflict, delSt] = await Promise.all([
+        db.prepare("SELECT employee, active FROM so_roster_v1 WHERE employee = ?").bind(nextEmp).first(),
+        getState(db, "roster_dashboard_deleted_ids", {}),
+      ]);
+      const deletedSet = new Set((delSt.employee_ids || []).map((x) => String(x).trim()));
+      if (conflict && conflict.active && !deletedSet.has(nextEmp)) {
+        return errResp(`Employee ID ${nextEmp} already exists.`, 409);
+      }
+      if (conflict) {
+        await db.prepare("DELETE FROM so_roster_v1 WHERE employee = ?").bind(nextEmp).run();
+      }
+      if (deletedSet.delete(nextEmp)) {
+        await putState(db, "roster_dashboard_deleted_ids", { employee_ids: [...deletedSet].sort(), updated_at: formatIctIso() });
+      }
+    }
+    const uidVal = body.telegram_id ?? existing.uid;
+    const uname = String(body.username ?? existing.username ?? "").replace(/^@/, "").trim();
+    const realName = (body.real_name || existing.name).trim();
     await db
-      .prepare("UPDATE so_roster_v1 SET uid = ?, name = ?, username = ?, region = ?, dealer = ?, position = ?, active = ? WHERE employee = ?")
-      .bind(body.telegram_id ?? existing.uid, (body.real_name || existing.name).trim(), String(body.username ?? existing.username ?? "").replace(/^@/, "").trim(), reg, dlr, pos, body.active === false ? 0 : 1, emp)
+      .prepare("UPDATE so_roster_v1 SET employee = ?, uid = ?, name = ?, username = ?, region = ?, dealer = ?, position = ?, active = ? WHERE employee = ?")
+      .bind(nextEmp, uidVal, realName, uname, reg, dlr, pos, body.active === false ? 0 : 1, existing.employee)
       .run();
     if ((existing.region !== reg || existing.dealer !== dlr) && (body.telegram_id || existing.uid)) {
       const uid = Number(body.telegram_id || existing.uid);
-      await putState(db, `roster_override:${uid}`, { telegram_id: uid, employee_id: emp, region: reg, dealer: dlr, changed_by: "dashboard_admin", changed_at: formatIctIso(), active: true });
+      await putState(db, `roster_override:${uid}`, { telegram_id: uid, employee_id: nextEmp, region: reg, dealer: dlr, changed_by: "dashboard_admin", changed_at: formatIctIso(), active: true });
     }
-    await writeAudit(db, actor, "update", "roster", emp, existing, body);
-    return jsonResp({ employee_id: emp, telegram_id: body.telegram_id ?? existing.uid, real_name: (body.real_name || existing.name).trim(), region: reg, dealer: dlr, position: pos, active: body.active !== false });
+    await writeAudit(db, actor, "update", "roster", nextEmp, existing, body);
+    return jsonResp({ employee_id: nextEmp, telegram_id: uidVal, real_name: realName, username: uname, region: reg, dealer: dlr, position: pos, active: body.active !== false, source: existing.source || "dashboard" });
   }
   if (path.startsWith("/api/v1/admin/roster/") && method === "DELETE") {
     const emp = decodeURIComponent(path.slice("/api/v1/admin/roster/".length)).trim();

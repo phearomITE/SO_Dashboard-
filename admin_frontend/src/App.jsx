@@ -1204,8 +1204,12 @@ function Master() {
         </label>
         <button
           className="primary"
-          onClick={() =>
+          onClick={() => {
+            setError("");
+            setFeedback("");
             setEdit({
+              isNew: true,
+              originalId: "",
               id: "",
               name: "",
               telegram: "",
@@ -1213,8 +1217,8 @@ function Master() {
               dealer: "CA1",
               role: "SO",
               active: true,
-            })
-          }
+            });
+          }}
         >
           <Plus /> Add Sale User
         </button>
@@ -1299,7 +1303,11 @@ function Master() {
                 <td>
                   <button
                     className="icon-btn"
-                    onClick={() => setEdit({ ...u })}
+                    onClick={() => {
+                      setError("");
+                      setFeedback("");
+                      setEdit({ ...u, isNew: false, originalId: u.id });
+                    }}
                   >
                     <PencilSimple />
                   </button>
@@ -1340,7 +1348,7 @@ function Master() {
             >
               <div className="panel-head">
                 <div>
-                  <h2>{edit.id ? "Edit Sale User" : "Add Sale User"}</h2>
+                  <h2>{edit.isNew ? "Add Sale User" : "Edit Sale User"}</h2>
                   
                 </div>
                 <button className="icon-btn" onClick={() => setEdit(null)}>
@@ -1422,15 +1430,74 @@ function Master() {
                   className="primary"
                   onClick={async () => {
                     setError("");
-                    const payload={employee_id:edit.id.trim(),telegram_id:edit.telegram?Number(edit.telegram):null,real_name:edit.name.trim(),username:edit.username||"",region:edit.region,dealer:edit.dealer,position:edit.role,active:edit.active!==false};
+                    setFeedback("");
+                    const nextId = String(edit.id || "").trim();
+                    const targetId = String(edit.originalId || "").trim();
+                    const isEdit = !edit.isNew && Boolean(targetId);
+                    if (!nextId || !String(edit.name || "").trim()) {
+                      setError("Employee ID and Real Name are required.");
+                      return;
+                    }
+                    const payload = {
+                      employee_id: nextId,
+                      ...(isEdit && nextId !== targetId ? { new_employee_id: nextId } : {}),
+                      telegram_id: edit.telegram ? Number(edit.telegram) : null,
+                      real_name: String(edit.name || "").trim(),
+                      username: edit.username || "",
+                      region: edit.region,
+                      dealer: edit.dealer,
+                      position: edit.role,
+                      active: edit.active !== false,
+                    };
                     try {
-                      const response=await adminApi(edit.id?`/api/v1/admin/roster/${encodeURIComponent(edit.id)}`:"/api/v1/admin/roster",{method:edit.id?"PATCH":"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
-                      const saved={id:response.employee_id,name:response.real_name,telegram:response.telegram_id||"",username:response.username,region:response.region,dealer:response.dealer,role:response.position,active:response.active,source:response.source||edit.source||(edit.id?"excel":"dashboard"),statusMaster:response.status_master||edit.statusMaster||(response.source==="excel"?"In Master":"New Join"),telegramGroup:edit.telegramGroup||"",reportedRegion:edit.reportedRegion||"",reportedDealer:edit.reportedDealer||"",lastReportAt:edit.lastReportAt||""};
-                      setData(rows=>rows.some(x=>x.id===saved.id)?rows.map(x=>x.id===saved.id?saved:x):[saved,...rows]);setEdit(null);
-                    } catch(e){setError(e.message)}
+                      const response = await adminApi(
+                        isEdit ? `/api/v1/admin/roster/${encodeURIComponent(targetId)}` : "/api/v1/admin/roster",
+                        {
+                          method: isEdit ? "PATCH" : "POST",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify(payload),
+                        },
+                      );
+                      const saved = {
+                        id: response.employee_id || payload.employee_id,
+                        name: response.real_name || payload.real_name,
+                        telegram: response.telegram_id ?? payload.telegram_id ?? "",
+                        username: response.username ?? payload.username ?? "",
+                        region: response.region || payload.region,
+                        dealer: response.dealer || payload.dealer,
+                        role: response.position || payload.position,
+                        active: response.active !== undefined ? response.active : payload.active,
+                        source: response.source || edit.source || (isEdit ? "excel" : "dashboard"),
+                        statusMaster:
+                          response.status_master ||
+                          edit.statusMaster ||
+                          (response.source === "excel" ? "In Master" : "New Join"),
+                        telegramGroup:
+                          response.region && response.dealer
+                            ? `${response.region}-${response.dealer}`
+                            : edit.telegramGroup || `${payload.region}-${payload.dealer}`,
+                        reportedRegion: edit.reportedRegion || "",
+                        reportedDealer: edit.reportedDealer || "",
+                        lastReportAt: edit.lastReportAt || "",
+                      };
+                      setData((rows) => {
+                        const matchKey = isEdit ? targetId : saved.id;
+                        return rows.some((x) => x.id === matchKey || x.id === saved.id)
+                          ? rows.map((x) => (x.id === matchKey || x.id === saved.id ? saved : x))
+                          : [saved, ...rows];
+                      });
+                      setEdit(null);
+                      setFeedback(
+                        response.queued_to_kv
+                          ? response.detail || `${saved.name} (${saved.id}) queued for D1 sync.`
+                          : `${saved.name} (${saved.id}) ${isEdit ? "updated" : "added"}.`,
+                      );
+                    } catch (e) {
+                      setError(e.message);
+                    }
                   }}
                 >
-                  <FloppyDisk /> Save Changes
+                  <FloppyDisk /> {edit.isNew ? "Add User" : "Save Changes"}
                 </button>
               </div>
             </motion.div>
