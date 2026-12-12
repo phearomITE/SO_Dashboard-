@@ -513,7 +513,6 @@
 .team-nav-group,.team-nav-children{display:flex;flex-direction:column;gap:2px}
 .team-nav-children{padding-inline-start:20px}
 .team-nav-children button{font-size:12.5px;padding-block:7px}
-.sales-channel-tabs{margin-bottom:10px}
 .plan-upload-panel{padding:14px 18px;margin:0 0 14px}
 .plan-upload-fields{display:flex;gap:10px;flex-wrap:wrap;align-items:end}
 .plan-upload-panel p{margin:8px 0 0;color:#526b63;font-size:13px}

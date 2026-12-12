@@ -149,6 +149,7 @@ const PERFORMANCE_SUBPAGES = [
 const TEAM_SUBPAGES = {
   "Live Map Check In": [["Map GT", MapPin], ["Map HORECA", MapPin]],
   "Master Sale": [["Master Sale GT", Stack], ["Master Sale HORECA", Stack]],
+  "Plan Sale": [["Plan Sale GT", CalendarBlank], ["Plan HORECA", CalendarBlank]],
 };
 const permissionPage = (page) =>
   Object.entries(TEAM_SUBPAGES).find(([, pages]) => pages.some(([id]) => id === page))?.[0] ||
@@ -243,7 +244,13 @@ function Sidebar({ page, setPage, apiHealth, session, onLogout }) {
   const isAdmin = allowedSet.has("Live Map Check In");
   const [cctvOpen, setCctvOpen] = useState(true);
   const [perfOpen, setPerfOpen] = useState(true);
-  const [openTeams, setOpenTeams] = useState({ "Live Map Check In": true, "Master Sale": true });
+  const [openTeams, setOpenTeams] = useState({});
+  useEffect(() => {
+    const group = permissionPage(page);
+    if (TEAM_SUBPAGES[group]) {
+      setOpenTeams(previous => previous[group] === false ? { ...previous, [group]: true } : previous);
+    }
+  }, [page]);
   const workspaceItems = nav.filter(([name]) => {
     if (name === "Setting") return false;
     if (name === "CCTV") return hasCctv;
@@ -277,7 +284,7 @@ function Sidebar({ page, setPage, apiHealth, session, onLogout }) {
         {workspaceItems.map(([name, Icon]) => {
           if (TEAM_SUBPAGES[name]) {
             const pages = TEAM_SUBPAGES[name];
-            const open = openTeams[name];
+            const open = openTeams[name] ?? true;
             const active = permissionPage(page) === name;
             return (
               <div key={name} className="team-nav-group">
@@ -1171,7 +1178,7 @@ function Master({ channel, onOpenPlan }) {
           
         </div>
         <div className="master-actions">
-        {horeca ? <button className="secondary" type="button" onClick={onOpenPlan}><UploadSimple /> Open Plan Sale HORECA</button> :
+        {horeca ? <button className="secondary" type="button" onClick={onOpenPlan}><UploadSimple /> Open Plan HORECA</button> :
         <label className="primary upload-button" aria-label="Upload Master Sale Excel">
           <UploadSimple /> {uploading ? "Uploading…" : "Upload Master Sale"}
           <input type="file" accept=".xlsx" disabled={uploading} onChange={uploadMaster} />
@@ -1488,13 +1495,12 @@ function Master({ channel, onOpenPlan }) {
   );
 }
 
-function Plan({ initialChannel = "gt" }) {
-  const [channel, setChannel] = useState(initialChannel);
+function Plan({ channel }) {
   const [view, setView] = useState("workbook");
   const [plan, setPlan] = useState({ latest: {}, items: [], dates: [], columns: [] });
   const [error, setError] = useState("");
   const refresh = () => adminApi(`/api/v1/admin/plans${channelQuery(channel)}`).then(data => {
-    if (channel === "horeca" && data.channel !== channel) throw new Error("Plan Sale HORECA is temporarily unavailable.");
+    if (channel === "horeca" && data.channel !== channel) throw new Error("Plan HORECA is temporarily unavailable.");
     setPlan(data);
   });
   useEffect(() => {
@@ -1503,23 +1509,13 @@ function Plan({ initialChannel = "gt" }) {
     setError("");
     adminApi(`/api/v1/admin/plans${channelQuery(channel)}`).then(data => {
       if (!active) return;
-      if (channel === "horeca" && data.channel !== channel) throw new Error("Plan Sale HORECA is temporarily unavailable.");
+      if (channel === "horeca" && data.channel !== channel) throw new Error("Plan HORECA is temporarily unavailable.");
       setPlan(data);
     }).catch(e => { if (active) setError(e.message); });
     return () => { active = false; };
   }, [channel]);
   return (
     <div className="plan-page">
-      <div className="plan-view-tabs sales-channel-tabs" role="group" aria-label="Plan Sale team">
-        {[["gt", "Plan Sale GT"], ["horeca", "Plan Sale HORECA"]].map(([id, label]) => (
-          <button key={id} type="button" className={channel === id ? "selected" : ""} aria-pressed={channel === id} onClick={() => {
-            if (channel !== id) {
-              setPlan({ latest: {}, items: [], dates: [], columns: [] });
-              setChannel(id);
-            }
-          }}>{label}</button>
-        ))}
-      </div>
       <div className="plan-view-tabs" role="tablist" aria-label="Plan SO pages">
         <button role="tab" aria-selected={view === "workbook"} className={view === "workbook" ? "selected" : ""} onClick={() => setView("workbook")}>Plan workbook</button>
         <button role="tab" aria-selected={view === "actual"} className={view === "actual" ? "selected" : ""} onClick={() => setView("actual")}>Actual Plan · All employees</button>
@@ -3022,7 +3018,6 @@ export default function App() {
   const [session, setSession] = useState(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [page, setPage] = useState("Map GT");
-  const [initialPlanChannel, setInitialPlanChannel] = useState("gt");
   const [mapTarget, setMapTarget] = useState(null);
   const [apiHealth, setApiHealth] = useState("checking");
 
@@ -3241,9 +3236,9 @@ export default function App() {
     ) : effectivePage === "Performance Plan Coverage" ? (
       <PerformancePlanCoveragePage onSwitchSubPage={setPage} />
     ) : pageGroup === "Master Sale" ? (
-      <Master channel={effectivePage === "Master Sale HORECA" ? "horeca" : "gt"} onOpenPlan={() => { setInitialPlanChannel("horeca"); setPage("Plan Sale"); }} />
-    ) : effectivePage === "Plan Sale" ? (
-      <Plan initialChannel={initialPlanChannel} />
+      <Master channel={effectivePage === "Master Sale HORECA" ? "horeca" : "gt"} onOpenPlan={() => setPage("Plan HORECA")} />
+    ) : pageGroup === "Plan Sale" ? (
+      <Plan channel={effectivePage === "Plan HORECA" ? "horeca" : "gt"} />
     ) : effectivePage === "AL" ? (
       <ALPage />
     ) : effectivePage === "Report GP" ? (
