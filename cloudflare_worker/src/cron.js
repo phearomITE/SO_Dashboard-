@@ -44,7 +44,7 @@ import {
   windowsForDay,
 } from "./rules.js";
 import { forwardCentralMessages, sendCentralAlert, sendMessageRetry } from "./telegram.js";
-import { GT, HORECA, horecaGroupInfo, HORECA_GROUP_PREFIX, loadHorecaRoster, prepareHorecaGroupFromEvent } from "./sales_channel.js";
+import { eventSalesChannel, GT, HORECA, horecaGroupInfo, HORECA_GROUP_PREFIX, prepareHorecaGroupFromEvent } from "./sales_channel.js";
 
 const QUESTIONS = [
   "បងមិចយូរទម្លាក់Report ម៉េស?មានបញ្ហាអ្វី?សូមផ្ដល់ចម្លើយផង🙏",
@@ -105,7 +105,7 @@ export async function runMissReportTick(env) {
 
   let totalDelivered = 0;
   if (dueWindows.length) {
-    const [groupsRes, rosterRes, ctrlRes, checkedStates, overrideStates, exclStates, leaveStates, horecaGroupStates, horecaRoster] = await Promise.all([
+    const [groupsRes, rosterRes, ctrlRes, checkedStates, overrideStates, exclStates, leaveStates, horecaGroupStates] = await Promise.all([
       db.prepare("SELECT * FROM so_groups_v1 WHERE active = 1").all(),
       db.prepare("SELECT * FROM so_roster_v1 WHERE active = 1").all(),
       db.prepare("SELECT * FROM so_controllers_v1").all(),
@@ -114,25 +114,12 @@ export async function runMissReportTick(env) {
       getStatesByPrefix(db, "excluded:"),
       getStatesByPrefix(db, "leave:"),
       getStatesByPrefix(db, HORECA_GROUP_PREFIX),
-      loadHorecaRoster(db),
     ]);
 
-    const gtGroups = (groupsRes.results || []).filter((g) =>
+    const groups = (groupsRes.results || []).filter((g) =>
       !EXCLUDED_CHAT_IDS.has(Number(g.id)) && !isTestGroup(g.title, g.code) &&
       !horecaGroupInfo(g.title, g.code) && !horecaGroupStates[HORECA_GROUP_PREFIX + g.id]);
     const roster = (rosterRes.results || []).filter((r) => isReporter(r.position) && Number(r.uid) > 0);
-    const horecaGroups = Object.values(horecaGroupStates).filter(g => g.id && g.active !== false && g.region && g.dealers?.length);
-    const horecaRosterByChat = new Map();
-    for (const row of horecaRoster) {
-      if (row.active === false || !row.telegram_id || !isReporter(row.position)) continue;
-      const groups = horecaGroups.filter(g => g.region === row.region && g.dealers.includes(row.dealer));
-      if (groups.length !== 1) continue;
-      const id = Number(groups[0].id);
-      const assigned = horecaRosterByChat.get(id) || [];
-      assigned.push({ ...row, uid: row.telegram_id, name: row.real_name, employee: row.employee_id });
-      horecaRosterByChat.set(id, assigned);
-    }
-    const groups = [...gtGroups, ...horecaGroups.filter(g => horecaRosterByChat.has(Number(g.id))).map(g => ({ ...g, channel: HORECA }))];
     const ctrlsByCode = new Map();
     for (const c of ctrlRes.results || []) {
       const code = String(c.code || "").toUpperCase();
@@ -219,16 +206,15 @@ export async function runMissReportTick(env) {
         const seenUids = new Set();
         const seenNames = new Set();
         const groupMissing = [];
-        const isHoreca = g.channel === HORECA;
-        for (const r of isHoreca ? horecaRosterByChat.get(gid) : roster) {
+        for (const r of roster) {
           const uid = Number(r.uid);
           if (seenUids.has(uid)) continue;
-          const ov = isHoreca ? {} : overrideStates[`roster_override:${uid}`] || {};
+          const ov = overrideStates[`roster_override:${uid}`] || {};
           const effReg = (ov.active && ov.region ? ov.region : r.region || "").toUpperCase();
           const effDlr = (ov.active && ov.dealer ? ov.dealer : r.dealer || "").toUpperCase();
           if (Array.isArray(testUids) && testUids.length > 0) {
             if (!testUids.includes(uid)) continue;
-          } else if (!isHoreca && `${effReg}-${effDlr}` !== gCode) {
+          } else if (`${effReg}-${effDlr}` !== gCode) {
             continue;
           }
           if (exclStates[`excluded:${gid}:${uid}`]?.yes) continue;
@@ -253,7 +239,7 @@ export async function runMissReportTick(env) {
             region: effReg,
             dealer: effDlr,
             position: normalizePosition(r.position),
-            sales_channel: isHoreca ? HORECA : GT,
+            sales_channel: GT,
           };
           const prevCount = countByChatUid.get(`${gid}:${uid}`) || 0;
           const nextCount = existing ? prevCount : prevCount + 1;
@@ -366,14 +352,16 @@ async function runFollowupQuestions(env, nowD) {
     .all();
   if (!results?.length) return 0;
 
-  const [{ results: gRows }, { results: dayLeaves }] = await Promise.all([
-    db.prepare("SELECT id, topic FROM so_groups_v1 WHERE active = 1").all(),
+  const [{ results: gRows }, { results: dayLeaves }, horecaGroupStates] = await Promise.all([
+    db.prepare("SELECT id, topic, title, code FROM so_groups_v1 WHERE active = 1").all(),
     db
       .prepare("SELECT uid, employee, start, end FROM so_leave_v1 WHERE start < ? AND end > ?")
       .bind(`${addDaysIso(todayIso, 1)} 00:00:00`, `${todayIso} 00:00:00`)
       .all(),
+    getStatesByPrefix(db, HORECA_GROUP_PREFIX),
   ]);
   const topicByChat = new Map((gRows || []).map((g) => [Number(g.id), g.topic ? Number(g.topic) : null]));
+  const horecaChatIds = new Set((gRows || []).filter(g => horecaGroupInfo(g.title, g.code)).map(g => Number(g.id)));
   const isOnLeaveForWindow = (uid, emp, wStart, wEnd) => {
     const nUid = Number(uid || 0);
     const nEmp = String(emp || "").trim().toLowerCase();
@@ -388,6 +376,7 @@ async function runFollowupQuestions(env, nowD) {
   const grouped = new Map();
   for (const r of results) {
     const pObj = parseJson(r.person, {});
+    if (pObj.sales_channel === HORECA || horecaChatIds.has(Number(r.chat)) || horecaGroupStates[HORECA_GROUP_PREFIX + r.chat]) continue;
     if (isOnLeaveForWindow(r.uid, pObj.employee, r.start, r.end)) continue;
     const key = `${r.chat}:${r.alert_mid}`;
     if (!grouped.has(key)) grouped.set(key, { chat: Number(r.chat), alertMid: Number(r.alert_mid), items: [] });
@@ -454,7 +443,7 @@ export async function runAutoDailyAl(env, targetDayIso = null) {
   const excludedChats = new Set(EXCLUDED_CHAT_IDS);
   const groupByCode = new Map();
   for (const g of groupsRes.results || []) {
-    if (isTestGroup(g.title, g.code)) excludedChats.add(Number(g.id));
+    if (isTestGroup(g.title, g.code) || horecaGroupInfo(g.title, g.code)) excludedChats.add(Number(g.id));
     else if (g.active && g.code) groupByCode.set(String(g.code).toUpperCase(), Number(g.id));
   }
 
@@ -463,6 +452,7 @@ export async function runAutoDailyAl(env, targetDayIso = null) {
   for (const ev of pinsRes.results || []) {
     if (excludedChats.has(Number(ev.chat))) continue;
     const d = parseJson(ev.data, {});
+    if (eventSalesChannel(d) === HORECA) continue;
     if (!isCambodiaCoord(d.lat, d.lon)) continue;
     if (ev.uid) activeUids.add(Number(ev.uid));
     const emp = String(d.person?.employee || "").trim();
@@ -523,9 +513,11 @@ export async function runHermesForwardingAudit(env, { targetDayIso = null, rolli
   const byChat = new Map();
   for (const e of evRes.results) {
     if (EXCLUDED_CHAT_IDS.has(Number(e.chat))) continue;
+    const data = parseJson(e.data, {});
+    if (eventSalesChannel(data) === HORECA) continue;
     const cid = Number(e.chat);
     if (!byChat.has(cid)) byChat.set(cid, []);
-    byChat.get(cid).push({ ...e, data: parseJson(e.data, {}) });
+    byChat.get(cid).push({ ...e, data });
   }
 
   // Collect only the specific candidate keys (zero full scan of central_alert:*)

@@ -261,6 +261,8 @@ async def run_recovery(day_str: str, from_hm: str, to_hm: str, base_url: str, ou
             kind = None
             if coords is not None:
                 kind = "pin"
+            elif channel == "horeca":
+                continue
             elif has_photo and text:
                 kind = "photo"
             elif is_form_text(text):

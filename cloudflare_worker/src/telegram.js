@@ -1230,6 +1230,7 @@ export async function handleTelegramWebhook(request, env, ctx) {
   const text = String(msg.text || msg.caption || "");
   const atTs = msg.date ? unixToIctTimestamp(msg.date) : formatIctTimestamp();
   const db = env.DB;
+  let horeca = horecaGroupInfo(msg.chat.title);
 
   // Auto-bind Approve_View_Page topic when any message arrives inside it in Group_SO_Controll
   const centralId = Number(env.CENTRAL_ALERT_CHAT_ID || -1003887339884);
@@ -1239,7 +1240,7 @@ export async function handleTelegramWebhook(request, env, ctx) {
   }
 
   if (text.trim().startsWith("/")) {
-    ctx.waitUntil(handleCommand(env, msg, text, atTs));
+    if (!horeca) ctx.waitUntil(handleCommand(env, msg, text, atTs));
     return new Response(JSON.stringify({ ok: true }), { headers: { "Content-Type": "application/json" } });
   }
 
@@ -1253,7 +1254,9 @@ export async function handleTelegramWebhook(request, env, ctx) {
     return new Response(JSON.stringify({ ok: true }), { headers: { "Content-Type": "application/json" } });
   }
 
-  let horeca = horecaGroupInfo(msg.chat.title);
+  const loc = msg.location;
+  const coords = loc ? [loc.latitude, loc.longitude] : coordinatesFromText(text);
+  const validPin = Boolean(coords && isCambodiaCoord(coords[0], coords[1]));
   // Let Telegram retry a collectible update if neither storage path accepted it.
   const persisted = await (async () => {
       try {
@@ -1264,7 +1267,7 @@ export async function handleTelegramWebhook(request, env, ctx) {
         if (group && isTestGroup(group.title, group.code)) return;
         if (horeca) {
           await saveHorecaGroup(db, chatId, horeca).catch(err => console.warn("HORECA group registration deferred:", err?.message));
-          if (msg.new_chat_members?.length) return;
+          if (!validPin) return;
         }
 
         const fullName = [msg.from.first_name, msg.from.last_name].filter(Boolean).join(" ").trim();
@@ -1281,7 +1284,7 @@ export async function handleTelegramWebhook(request, env, ctx) {
           GROUP_CACHE.set(chatId, { ts: Date.now(), group: { ...group, title: msg.chat.title } });
         }
 
-        if (isMorningTalk(text)) {
+        if (!horeca && isMorningTalk(text)) {
           await handleMorningTalk(env, msg, uid, text, atTs, group, channel);
           return;
         }
@@ -1290,16 +1293,13 @@ export async function handleTelegramWebhook(request, env, ctx) {
           (Array.isArray(msg.photo) && msg.photo.length > 0) ||
             (msg.document && String(msg.document.mime_type || "").startsWith("image/"))
         );
-        const loc = msg.location;
-        const coords = loc ? [loc.latitude, loc.longitude] : coordinatesFromText(text);
-        const validPin = Boolean(coords && isCambodiaCoord(coords[0], coords[1]));
-        const isBannerOrParasolText = Boolean(text && (qualifiesForBanner(text) || qualifiesForParasol(text)));
+        const isBannerOrParasolText = Boolean(!horeca && text && (qualifiesForBanner(text) || qualifiesForParasol(text)));
         const albumId = msg.media_group_id || null;
         if (albumId && isBannerOrParasolText) {
           if (QUALIFIED_ALBUMS.size > 200) QUALIFIED_ALBUMS.clear();
           QUALIFIED_ALBUMS.set(albumId, Date.now());
         }
-        if (text && qualifiesForParasol(text)) {
+        if (!horeca && text && qualifiesForParasol(text)) {
           if (RECENT_PARASOL_USERS.size > 300) RECENT_PARASOL_USERS.clear();
           RECENT_PARASOL_USERS.set(`${chatId}:${uid}`, Date.now());
         }
@@ -1372,7 +1372,7 @@ export async function handleTelegramWebhook(request, env, ctx) {
           (isBannerOrParasolText ||
             (albumId && QUALIFIED_ALBUMS.has(albumId)) ||
             (kind === "pin" && Date.now() - recentParasolTs < 30 * 60 * 1000));
-        if (kind === "pin" || shouldCheckForward) {
+        if (!horeca && (kind === "pin" || shouldCheckForward)) {
           ctx.waitUntil((async () => {
             if (kind === "pin") {
               await sendPinOperationalAlerts(env, chatId, msg, uid, atTs, person, group, data, pinRoute, pinDealerKey, pinPlanEval)
@@ -1387,15 +1387,11 @@ export async function handleTelegramWebhook(request, env, ctx) {
         console.error("Webhook background ingestion error:", err.message);
         // Final safety net: if D1 threw before INSERT (e.g. loadGroup/quota), still preserve pin/photo/form in KV
         try {
-          const fallbackLoc = msg.location;
-          const fallbackText = String(msg.text || msg.caption || "").trim();
-          const fallbackCoords = fallbackLoc ? [fallbackLoc.latitude, fallbackLoc.longitude] : coordinatesFromText(fallbackText);
-          const fallbackPin = Boolean(fallbackCoords && isCambodiaCoord(fallbackCoords[0], fallbackCoords[1]));
           const fallbackPhoto = Boolean((Array.isArray(msg.photo) && msg.photo.length > 0) || (msg.document && String(msg.document.mime_type || "").startsWith("image/")));
-          const fallbackKind = fallbackPin ? "pin" : fallbackPhoto ? "photo" : isForm(fallbackText) ? "form" : null;
+          const fallbackKind = validPin ? "pin" : horeca ? null : fallbackPhoto ? "photo" : isForm(text.trim()) ? "form" : null;
           if (fallbackKind && msg.message_id && uid) {
             const fbData = {
-              text: fallbackText,
+              text: text.trim(),
               person: { uid, employee: "", name: [msg.from?.first_name, msg.from?.last_name].filter(Boolean).join(" ").trim(), username: msg.from?.username || "", region: horeca?.region || "", dealer: horeca?.dealer || "", position: "SO" },
               sales_channel: horeca ? HORECA : GT,
               ...(horeca ? { telegram_group_title: msg.chat.title || horeca.title } : {}),
@@ -1403,10 +1399,10 @@ export async function handleTelegramWebhook(request, env, ctx) {
               album: msg.media_group_id || null,
               queued_reason: "outer_catch_fallback",
             };
-            if (fallbackPin) {
-              fbData.lat = Number(fallbackCoords[0]);
-              fbData.lon = Number(fallbackCoords[1]);
-              fbData.pin_source = fallbackLoc ? "telegram_location" : "explicit_coordinates";
+            if (validPin) {
+              fbData.lat = Number(coords[0]);
+              fbData.lon = Number(coords[1]);
+              fbData.pin_source = loc ? "telegram_location" : "explicit_coordinates";
               fbData.geo = (await locateOfficialCommuneWorker(fbData.lat, fbData.lon).catch(() => null)) || { province: "", district: "", commune: "", village: "", commune_code: "" };
             }
             return queueEventToKv(env, { chat: chatId, mid: Number(msg.message_id), uid, at: atTs, kind: fallbackKind, data: fbData });

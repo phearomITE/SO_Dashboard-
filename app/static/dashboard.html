@@ -326,9 +326,44 @@ html.embedded .kpis .coverage .metric span, .kpis .coverage .metric span {
 .sa-map-toggle-btn:active{transform:scale(.98)}
 .sa-map-toggle-btn.is-active{background:#0b3b31;border-color:#0b3b31;box-shadow:inset 0 1px 3px rgba(0,0,0,.22)}
 html.horeca-map .kpis .gt-map-kpi{display:none}
-html.horeca-map .kpis{grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr))}
-html.horeca-map .kpis .coverage{grid-column:auto}
-@media(max-width:620px){html.horeca-map .kpis .coverage{grid-column:1/-1}}
+html.horeca-map .kpis{
+  display:grid!important;
+  grid-template-columns:repeat(2,minmax(168px,1.15fr)) repeat(2,minmax(120px,1fr)) minmax(240px,1.65fr)!important;
+  gap:10px!important;
+  overflow:visible!important;
+}
+html.horeca-map .kpis .kpi{
+  width:auto!important;
+  height:auto!important;
+  min-height:60px!important;
+  padding:8px 12px!important;
+  gap:8px!important;
+}
+html.horeca-map .kpis .kpi .label{
+  white-space:normal!important;
+  font-size:12px!important;
+  line-height:1.25!important;
+}
+html.horeca-map .kpis .kpi .value{font-size:19px!important}
+html.horeca-map .kpis .coverage{padding:5px!important;gap:5px!important}
+html.horeca-map .kpis .coverage .metric{
+  grid-column:auto!important;
+  width:auto!important;
+  height:100%;
+  display:grid;
+  align-content:center;
+  justify-items:center;
+  gap:3px;
+}
+html.horeca-map .kpis .coverage .metric b{font-size:15px!important}
+html.horeca-map .kpis .coverage .metric span{font-size:11px!important}
+@media(max-width:1260px){
+  html.horeca-map .kpis{grid-template-columns:repeat(4,minmax(0,1fr))!important}
+  html.horeca-map .kpis .coverage{grid-column:1/-1!important}
+}
+@media(max-width:640px){
+  html.horeca-map .kpis{grid-template-columns:repeat(2,minmax(0,1fr))!important}
+}
 html.map-hide-filters .filters,html.map-hide-filters .kpis{display:none!important}
 html.map-hide-panel .main{grid-template-columns:1fr!important}
 html.map-hide-panel .side{display:none!important}
@@ -610,6 +645,7 @@ function matchedPlanRowsFor(visit){
   const employee=String(visit.employee_id||'').trim(),name=normalizedPlanName(visit.real_name),day=visit.date_key||raw?.date;
   const onVisitDate=p=>!p.plan_date||p.plan_date===day;
   const direct=(plansByEmployee.get(employee)||[]).filter(onVisitDate);
+  if(mapChannel==='horeca')return direct;
   const nameMatches=(plansByName.get(name)||[]).filter(onVisitDate);
   const scopedNames=nameMatches.filter(p=>(!visit.region||p.region===visit.region)&&(!visit.dealer||p.dealer===visit.dealer));
   return direct.length?direct:(scopedNames.length?scopedNames:nameMatches);
@@ -823,7 +859,7 @@ function normComCode(v){const s=String(v||'').replace(/\.0$/,'').trim();return s
 function plannedFor(visit){
   const matched=matchedPlanRowsFor(visit);
   const values=[...new Map(matched.map(p=>{
-    const commune=String(p.planned_commune||'').trim();
+    const commune=String(p.planned_commune||p.planned_outlet||p.planned_outlet_code||'').trim();
     const district=String(p.planned_district||'').trim();
     const province=String(p.planned_province||provinceFromCommuneCode(p.planned_commune_code)||'').trim();
     return [commune.toLowerCase()+'|'+district.toLowerCase(),{commune,district,province,code:normComCode(p.planned_commune_code)}];
@@ -845,11 +881,10 @@ function resolvePlanCheck(visit){
   if(matched.length){
     const offHit=locateOfficialCommune(visit.latitude,visit.longitude);
     const outlet=normalizeGeoKey(visit.outlet_name);
-    const comparable=matched.filter(p=>p.planned_commune||p.planned_commune_code||(outlet&&(p.planned_outlet||p.planned_outlet_code)));
-    if(!comparable.length)return 'No plan';
     const actualCode=normComCode(offHit?.c||visit.commune_code);
     const actualNorm=normalizeGeoKey(offHit?.n||visit.commune||visit.district);
-    if(!actualNorm&&!actualCode&&!outlet)return 'No plan';
+    const comparable=matched.filter(p=>((actualNorm||actualCode)&&(p.planned_commune||p.planned_commune_code))||(outlet&&(p.planned_outlet||p.planned_outlet_code)));
+    if(!comparable.length)return 'No plan';
     const ok=comparable.some(p=>{
       if(outlet&&[p.planned_outlet,p.planned_outlet_code].some(value=>normalizeGeoKey(value)===outlet))return true;
       const pCode=normComCode(p.planned_commune_code);

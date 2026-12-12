@@ -6,7 +6,9 @@ import test from "node:test";
 import { handleAdminRoutes } from "../cloudflare_worker/src/api_admin.js";
 import { handleDashboardRoutes, handleDashboardSnapshot } from "../cloudflare_worker/src/api_dashboard.js";
 import worker from "../cloudflare_worker/src/index.js";
+import { runMissReportTick } from "../cloudflare_worker/src/cron.js";
 import { isEarlyFinish, putState } from "../cloudflare_worker/src/db.js";
+import { handleTelegramWebhook } from "../cloudflare_worker/src/telegram.js";
 import { parsePlanWorkbookBuffer } from "../admin_frontend/src/planExcelParser.js";
 
 const require = createRequire(new URL("../admin_frontend/package.json", import.meta.url));
@@ -109,6 +111,46 @@ test("health and HORECA pages report a reached D1 daily quota", async () => {
   assert.equal(plan.status, 503);
   assert.equal(plan.headers.get("X-Quota-Fallback"), "empty:d1-daily-limit");
   assert.match((await plan.json()).detail, /7:00 AM ICT/);
+});
+
+test("HORECA records Telegram pins and checks their plan without running other bot workflows", async (t) => {
+  const { raw, db } = makeDb();
+  t.after(() => raw.close());
+  const env = { DB: db };
+  const chat = { id: -1001234567891, type: "supergroup", title: "KA/R2-KDL1 Execution Excellent" };
+  const date = "2026-12-04";
+  const visitAt = Date.parse(`${date}T08:30:00+07:00`) / 1000;
+  const remote = t.mock.method(globalThis, "fetch", async (url) => {
+    if (!String(url).endsWith("/cambodia-communes.json")) return new Response(null, { status: 404 });
+    return Response.json([
+      { c: "080903", n: "Commune One", b: [104.8, 11.1, 104.9, 11.2], r: [[104.8, 11.1, 104.9, 11.1, 104.9, 11.2, 104.8, 11.2]] },
+      { c: "080904", n: "Commune Two", b: [105.1, 11.1, 105.2, 11.2], r: [[105.1, 11.1, 105.2, 11.1, 105.2, 11.2, 105.1, 11.2]] },
+    ]);
+  });
+  await putState(db, "horeca_roster:0001", { employee_id: "0001", telegram_id: 412349, real_name: "Demo Rep", region: "R2", dealer: "KDL1", position: "SO" });
+  await putState(db, `horeca:cf_plan_by_day:${date}`, [{ employee: "0001", commune: "Commune One", commune_code: "080903" }]);
+  await putState(db, `cf_plan_by_day:${date}`, [{ employee: "0001", commune: "Commune Two", commune_code: "080904" }]);
+  const ctx = { waitUntil: t.mock.fn() };
+  const post = (message_id, fields) => handleTelegramWebhook(new Request(base + "/telegram/test", {
+    method: "POST",
+    body: JSON.stringify({ message: { chat, from: { id: 412349, first_name: "Demo Rep" }, date: visitAt + message_id, message_id, ...fields } }),
+  }), env, ctx);
+  await post(1, { photo: [{ file_id: "photo" }], caption: "Outlet Name: Hotel" });
+  await post(2, { text: "/start" });
+  await post(3, { location: { latitude: 11.15, longitude: 104.85 } });
+  await post(4, { location: { latitude: 11.15, longitude: 105.15 } });
+  const map = await (await handleDashboardSnapshot(new Request(base + `/api/v1/dashboard/snapshot?day=${date}&channel=horeca`), env)).json();
+  assert.deepEqual(map.checkins.map(pin => [pin.employee_id, pin.plan_check]), [["0001", "Correct"], ["0001", "Incorrect"]]);
+  assert.deepEqual(raw.prepare("SELECT kind FROM so_events_v1 ORDER BY mid").all().map(row => row.kind), ["pin", "pin"]);
+  assert.equal(ctx.waitUntil.mock.callCount(), 0);
+
+  t.mock.timers.enable({ apis: ["Date"], now: new Date(`${date}T10:00:10+07:00`) });
+  raw.prepare("INSERT INTO so_missing_v1 (chat, uid, start, end, sent, alert_mid) VALUES (?, ?, ?, ?, ?, ?)")
+    .run(chat.id, 412349, `${date} 08:00:00`, `${date} 08:30:00`, `${date} 08:30:05`, 100);
+  const tick = await runMissReportTick(env);
+  assert.deepEqual(tick, { delivered: 0, followups: 0 });
+  assert.equal(raw.prepare("SELECT count(*) AS count FROM so_missing_v1").get().count, 1);
+  assert.ok(remote.mock.calls.every(call => !String(call.arguments[0]).includes("api.telegram.org")));
 });
 
 test("dated plan rollovers preserve other dates and HORECA plan imports stay out of GT", async () => {
