@@ -8,6 +8,7 @@ data/gp_reporting/
 data/report_images/
 data/hermes_pipeline_memory.json
 data/telethon_recovery.log
+data/telethon_backlog/
 data/Map_KML.kml
 data/V1_GT*.xlsx
 data/*.lock

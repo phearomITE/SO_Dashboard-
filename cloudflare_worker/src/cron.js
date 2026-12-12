@@ -943,7 +943,6 @@ export async function replayKvQueuedEvents(env, { maxKeys = 200 } = {}) {
   if (!env?.SO_CACHE || !env?.DB) return { queued: 0, replayed: 0, remaining: 0 };
   const listed = await env.SO_CACHE.list({ prefix: "kv_queue:", limit: Math.min(500, Math.max(1, maxKeys)) });
   const keys = listed?.keys || [];
-  if (!keys.length) return { queued: 0, replayed: 0, remaining: 0 };
 
   // Probe D1 availability before touching KV keys (keeps queue intact if D1 is still quota-limited)
   try {
@@ -954,6 +953,7 @@ export async function replayKvQueuedEvents(env, { maxKeys = 200 } = {}) {
   }
 
   let replayed = 0;
+  let removed = 0;
   const CHUNK = 25;
   for (let i = 0; i < keys.length; i += CHUNK) {
     const slice = keys.slice(i, i + CHUNK);
@@ -961,9 +961,9 @@ export async function replayKvQueuedEvents(env, { maxKeys = 200 } = {}) {
       slice.map(async (k) => {
         try {
           const raw = await env.SO_CACHE.get(k.name);
-          return { key: k.name, ev: raw ? JSON.parse(raw) : null };
+          return { key: k.name, ev: raw ? parseJson(raw, null) : null };
         } catch {
-          return { key: k.name, ev: null };
+          return { key: k.name, unavailable: true };
         }
       })
     );
@@ -983,7 +983,8 @@ export async function replayKvQueuedEvents(env, { maxKeys = 200 } = {}) {
             )
         );
         await env.DB.batch(stmts);
-        await Promise.all(valid.map(({ key }) => env.SO_CACHE.delete(key).catch(() => {})));
+        const deletions = await Promise.allSettled(valid.map(({ key }) => env.SO_CACHE.delete(key)));
+        removed += deletions.filter((result) => result.status === "fulfilled").length;
         replayed += valid.length;
       } catch (err) {
         console.warn("replayKvQueuedEvents batch stopped (D1 error):", err?.message);
@@ -991,9 +992,11 @@ export async function replayKvQueuedEvents(env, { maxKeys = 200 } = {}) {
       }
     }
     // Clean up any corrupted/empty queue keys
-    const invalid = payloads.filter((p) => !p.ev || !p.ev.chat || !p.ev.mid);
+    const validKeys = new Set(valid.map(({ key }) => key));
+    const invalid = payloads.filter((p) => !p.unavailable && !validKeys.has(p.key));
     if (invalid.length) {
-      await Promise.all(invalid.map(({ key }) => env.SO_CACHE.delete(key).catch(() => {})));
+      const deletions = await Promise.allSettled(invalid.map(({ key }) => env.SO_CACHE.delete(key)));
+      removed += deletions.filter((result) => result.status === "fulfilled").length;
     }
   }
 
@@ -1031,7 +1034,7 @@ export async function replayKvQueuedEvents(env, { maxKeys = 200 } = {}) {
     }
   } catch {}
 
-  return { queued: keys.length, replayed, adminReplayed, remaining: Math.max(0, keys.length - replayed) };
+  return { queued: keys.length, replayed, adminReplayed, remaining: keys.length - removed, more_queued: listed.list_complete === false };
 }
 
 export async function handleScheduled(event, env, ctx) {
@@ -1049,7 +1052,9 @@ export async function handleScheduled(event, env, ctx) {
     (async () => {
       const hr = nowIctDate().getUTCHours();
       await ensureChatUidAtIndex(env);
-      await replayKvQueuedEvents(env, { maxKeys: 200 });
+      await replayKvQueuedEvents(env, { maxKeys: 200 }).catch((err) => {
+        console.warn("KV replay deferred:", err?.message);
+      });
       await clearOldPlanSaleData(env);
       await syncPendingMasterRoster(env);
       await runHermesQuotaGuard(env);

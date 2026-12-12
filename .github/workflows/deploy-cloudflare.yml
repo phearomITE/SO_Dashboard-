@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
     paths:
+      - ".github/workflows/deploy-cloudflare.yml"
       - "cloudflare_worker/**"
       - "admin_frontend/**"
       - "app/static/**"
@@ -37,6 +38,7 @@ jobs:
           cp -r app/static/admin/* cloudflare_worker/public/
           cp app/static/dashboard.html cloudflare_worker/public/static/
           cp app/static/dashboard-*.css cloudflare_worker/public/static/
+          cp app/static/cambodia-communes.json cloudflare_worker/public/static/
           cp app/static/chip_mong_foodbev* cloudflare_worker/public/static/ || true
           cp app/static/cctv-master.json cloudflare_worker/public/static/ || true
           cp app/static/cambodia-areas.geojson cloudflare_worker/public/static/ || true
@@ -44,7 +46,6 @@ jobs:
           cp cloudflare_worker/public/assets/cmfb-logo.png cloudflare_worker/public/favicon.ico || true
 
       - name: Deploy Cloudflare Worker
-        working-directory: cloudflare_worker
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}

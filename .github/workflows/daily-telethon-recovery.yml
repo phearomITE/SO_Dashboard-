@@ -23,6 +23,9 @@ jobs:
   recover:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    concurrency:
+      group: daily-telethon-recovery
+      cancel-in-progress: false
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -40,9 +43,12 @@ jobs:
           TELETHON_API_ID: ${{ secrets.TELETHON_API_ID }}
           TELETHON_API_HASH: ${{ secrets.TELETHON_API_HASH }}
           TELETHON_STRING_SESSION: ${{ secrets.TELETHON_STRING_SESSION }}
+          TARGET_DATE: ${{ inputs.target_date || 'yesterday' }}
+          FROM_TIME: ${{ inputs.from_time || '06:00' }}
+          TO_TIME: ${{ inputs.to_time || '23:59' }}
         run: |
           python scripts/recover_d1_from_telethon.py \
-            --date "${{ github.event.inputs.target_date || 'yesterday' }}" \
-            --from "${{ github.event.inputs.from_time || '06:00' }}" \
-            --to "${{ github.event.inputs.to_time || '23:59' }}" \
+            --date "$TARGET_DATE" \
+            --from "$FROM_TIME" \
+            --to "$TO_TIME" \
             --upload

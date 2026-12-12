@@ -12,7 +12,7 @@ import json
 import math
 import os
 import re
-import sys
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -31,6 +31,8 @@ FORM_HINTS = (
     "case", "carton", "stock", "banner", "parasol", "cooler", "visicooler",
     "អតិថិជន", "ហាង", "ដេប៉ូ", "លេខទូរស័ព្ទ", "កម្ម៉ង់", "ស្តុក",
 )
+EXCLUDED_CHAT_IDS = {-1004303041907, -1003887339884}
+REMOVED_TELEGRAM_IDS = {477167813, 424220108, 831220255, 7166364893}
 
 
 def in_cambodia(lat: float, lon: float) -> bool:
@@ -130,19 +132,32 @@ class CommuneLocator:
 
 async def run_recovery(day_str: str, from_hm: str, to_hm: str, base_url: str, out_path: Path | None, do_upload: bool) -> None:
     load_dotenv(".env")
-    api_id = int(os.environ["TELETHON_API_ID"])
-    api_hash = os.environ["TELETHON_API_HASH"]
-    string_session = os.environ["TELETHON_STRING_SESSION"]
+    required = ("TELETHON_API_ID", "TELETHON_API_HASH", "TELETHON_STRING_SESSION")
+    missing = [key for key in required if not os.environ.get(key, "").strip()]
+    if missing:
+        raise RuntimeError(f"Missing Telethon configuration: {', '.join(missing)}")
+    api_id, api_hash, string_session = (os.environ[key].strip() for key in required)
 
     start_dt = datetime.strptime(f"{day_str} {from_hm}:00", "%Y-%m-%d %H:%M:%S").replace(tzinfo=ICT)
-    end_dt = datetime.strptime(f"{day_str} {to_hm}:59", "%Y-%m-%d %H:%M:%S").replace(tzinfo=ICT)
+    end_dt = datetime.strptime(f"{day_str} {to_hm}:00", "%Y-%m-%d %H:%M:%S").replace(tzinfo=ICT) + timedelta(minutes=1)
+    if start_dt >= end_dt:
+        raise ValueError("Recovery start time must be at or before the end time.")
 
     print(f"[1/4] Fetching active groups, roster, dealers from {base_url} ...")
     tg_resp = http_json(f"{base_url}/api/v1/admin/telegram")
     roster_resp = http_json(f"{base_url}/api/v1/admin/roster")
     dealers_resp = http_json(f"{base_url}/api/v1/admin/dealers")
 
-    groups = [g for g in (tg_resp.get("groups") or []) if g.get("active", True) and g.get("chat_id")]
+    groups = []
+    for group in tg_resp.get("groups") or []:
+        code = str(group.get("code") or "").strip().upper()
+        title = str(group.get("title") or "").strip().lower()
+        chat_id = int(group.get("chat_id") or 0)
+        if (group.get("active", True) and chat_id and chat_id not in EXCLUDED_CHAT_IDS
+                and title != "test_so" and code != "R9" and not code.startswith("R9-")):
+            groups.append(group)
+    if not groups:
+        raise RuntimeError("Telegram group configuration is unavailable. Recovery can retry when D1 is ready.")
     roster_by_uid: dict[int, dict[str, Any]] = {}
     for r in (roster_resp.get("items") or roster_resp.get("roster") or []):
         uid = int(r.get("uid") or r.get("telegram_id") or 0)
@@ -169,7 +184,7 @@ async def run_recovery(day_str: str, from_hm: str, to_hm: str, base_url: str, ou
     print(f"      Loaded {len(groups)} groups, {len(roster_by_uid)} roster UIDs, {len(locator.items)} communes.")
 
     print(f"[2/4] Connecting to Telegram via Telethon ({day_str} {from_hm}..{to_hm} ICT) ...")
-    client = TelegramClient(StringSession(string_session), api_id, api_hash)
+    client = TelegramClient(StringSession(string_session), int(api_id), api_hash)
     await client.connect()
     if not await client.is_user_authorized():
         raise RuntimeError("Telethon session is not authorized.")
@@ -193,29 +208,31 @@ async def run_recovery(day_str: str, from_hm: str, to_hm: str, base_url: str, ou
                 entity = await client.get_entity(chat_id)
             except Exception:
                 stats["groups_skipped"] += 1
+                print(f"      [warn] {code or chat_id}: session cannot access this chat")
                 continue
-        stats["groups_scanned"] += 1
 
         group_msgs = []
         try:
-            async for msg in client.iter_messages(entity, offset_date=end_dt + timedelta(minutes=1), limit=2000):
+            async for msg in client.iter_messages(entity, offset_date=end_dt):
                 if not msg or not msg.date:
                     continue
                 mdt = msg.date.astimezone(ICT)
                 if mdt < start_dt:
                     break
-                if mdt > end_dt:
+                if mdt >= end_dt:
                     continue
                 group_msgs.append((mdt, msg))
         except Exception as exc:
+            stats["groups_skipped"] += 1
             print(f"      [warn] {code} ({chat_id}): {exc}")
             continue
+        stats["groups_scanned"] += 1
 
         # Process chronologically so route distances are accurate
         group_msgs.sort(key=lambda pair: (pair[0], pair[1].id))
         for mdt, msg in group_msgs:
             sender_id = int(msg.sender_id or 0)
-            if sender_id <= 0:
+            if sender_id <= 0 or sender_id in REMOVED_TELEGRAM_IDS or getattr(msg.sender, "bot", False):
                 continue
             text = str(msg.message or "").strip()
             geo_media = getattr(msg, "geo", None)
@@ -309,22 +326,18 @@ async def run_recovery(day_str: str, from_hm: str, to_hm: str, base_url: str, ou
 
     await client.disconnect()
     print(f"[3/4] Scan complete: {stats} | Total events={len(recovered)}")
+    if not stats["groups_scanned"]:
+        raise RuntimeError("Telethon could not read any configured reporting groups.")
 
     if out_path:
         out_path.parent.mkdir(parents=True, exist_ok=True)
-        out_path.write_text(json.dumps({"date": day_str, "from": from_hm, "to": to_hm, "stats": stats, "events": recovered}, ensure_ascii=False), encoding="utf-8")
+        temp_path = out_path.with_suffix(out_path.suffix + ".tmp")
+        temp_path.write_text(json.dumps({"date": day_str, "from": from_hm, "to": to_hm, "stats": stats, "events": recovered}, ensure_ascii=False), encoding="utf-8")
+        temp_path.replace(out_path)
         print(f"      Saved to {out_path}")
 
     if do_upload and recovered:
-        print(f"[4/4] Uploading {len(recovered)} events in batches of 50 to {base_url}/api/v1/admin/history-recovery/backfill ...")
-        total_inserted = 0
-        for i in range(0, len(recovered), 50):
-            batch = recovered[i : i + 50]
-            resp = http_json(f"{base_url}/api/v1/admin/history-recovery/backfill", {"events": batch})
-            total_inserted += int(resp.get("inserted") or 0)
-            if (i // 50) % 10 == 0 or i + 50 >= len(recovered):
-                print(f"      Batch {i + len(batch)}/{len(recovered)} -> inserted={total_inserted}")
-        print(f"DONE! Total newly inserted into D1: {total_inserted}")
+        upload_events(recovered, base_url)
 
 
 def upload_events(events: list[dict[str, Any]], base_url: str) -> int:
@@ -332,18 +345,49 @@ def upload_events(events: list[dict[str, Any]], base_url: str) -> int:
     try:
         kv_resp = http_json(f"{base_url}/api/v1/admin/history-recovery/replay-kv", {})
         print(f"[KV Replay] {kv_resp}")
-    except Exception:
-        pass
+    except Exception as exc:
+        print(f"[KV Replay] Deferred: {exc}")
     print(f"[4/4] Uploading {len(events)} events in batches of 50 to {base_url}/api/v1/admin/history-recovery/backfill ...")
     total_inserted = 0
     for i in range(0, len(events), 50):
         batch = events[i : i + 50]
         resp = http_json(f"{base_url}/api/v1/admin/history-recovery/backfill", {"events": batch})
+        if not resp.get("ok") or resp.get("total") != len(batch):
+            raise RuntimeError(f"Backfill did not acknowledge all {len(batch)} events at offset {i}.")
         total_inserted += int(resp.get("inserted") or 0)
         if (i // 50) % 10 == 0 or i + 50 >= len(events):
             print(f"      Batch {i + len(batch)}/{len(events)} -> inserted={total_inserted}")
     print(f"DONE! Total newly inserted into D1: {total_inserted}")
     return total_inserted
+
+
+def run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
+    if args.upload_file:
+        payload = json.loads(Path(args.upload_file).read_text(encoding="utf-8"))
+        upload_events(payload["events"], args.base_url)
+        return
+    if not args.date:
+        parser.error("--date is required unless --upload-file is provided")
+    target_day = resolve_target_date(args.date)
+    out_path = Path(args.out) if args.out else None
+    if args.spool_dir:
+        if not args.upload or args.out:
+            parser.error("--spool-dir needs --upload and replaces --out")
+        spool = Path(args.spool_dir)
+        target_replayed = False
+        for pending in sorted(spool.glob("pending-*.json")):
+            print(f"Retrying {pending.name}")
+            payload = json.loads(pending.read_text(encoding="utf-8"))
+            upload_events(payload["events"], args.base_url)
+            pending.unlink()
+            if (payload["date"], payload["from"], payload["to"]) == (target_day, args.from_hm, args.to_hm):
+                target_replayed = True
+        if target_replayed:
+            return
+        out_path = spool / f"pending-{target_day}.json"
+    asyncio.run(run_recovery(target_day, args.from_hm, args.to_hm, args.base_url, out_path, args.upload))
+    if args.spool_dir:
+        out_path.unlink()
 
 
 def resolve_target_date(raw_date: str) -> str:
@@ -365,29 +409,22 @@ def main() -> None:
     p.add_argument("--out", default="")
     p.add_argument("--upload", action="store_true")
     p.add_argument("--upload-file", default="", help="Upload previously saved JSON file directly")
+    p.add_argument("--spool-dir", default="", help="Save pending uploads here and retry them on the next run")
     p.add_argument("--log-file", default="", help="Optional log file path (appends output)")
     args = p.parse_args()
-    log_fh = None
     if args.log_file:
         lp = Path(args.log_file)
         lp.parent.mkdir(parents=True, exist_ok=True)
-        log_fh = lp.open("a", encoding="utf-8")
-        sys.stdout = log_fh
-        sys.stderr = log_fh
-        print(f"\n=== Telethon Auto-Recovery Run: {datetime.now(ICT).strftime('%Y-%m-%d %H:%M:%S ICT')} ===")
-    try:
-        if args.upload_file:
-            payload = json.loads(Path(args.upload_file).read_text(encoding="utf-8"))
-            upload_events(payload.get("events") or [], args.base_url)
-            return
-        if not args.date:
-            p.error("--date is required unless --upload-file is provided")
-        target_day = resolve_target_date(args.date)
-        out_path = Path(args.out) if args.out else None
-        asyncio.run(run_recovery(target_day, args.from_hm, args.to_hm, args.base_url, out_path, args.upload))
-    finally:
-        if log_fh is not None:
-            log_fh.close()
+        with lp.open("a", encoding="utf-8", buffering=1) as log, redirect_stdout(log), redirect_stderr(log):
+            print(f"\n=== Telethon Auto-Recovery Run: {datetime.now(ICT).strftime('%Y-%m-%d %H:%M:%S ICT')} ===")
+            try:
+                run_command(args, p)
+            except Exception:
+                import traceback
+                traceback.print_exc()
+                raise SystemExit(1) from None
+    else:
+        run_command(args, p)
 
 
 if __name__ == "__main__":

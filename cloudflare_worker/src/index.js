@@ -12,7 +12,7 @@ import {
 } from "./api_dashboard.js";
 import { handleAdminRoutes } from "./api_admin.js";
 import { handleGpRoutes } from "./api_gp.js";
-import { flushD1Usage, instrumentD1, syncQuotaGuardCache } from "./db.js";
+import { flushD1Usage, instrumentD1, isReadSaverActive, syncQuotaGuardCache } from "./db.js";
 import { buildOpenApiSpec, renderSwaggerHtml } from "./openapi.js";
 
 function withSecurityHeaders(resp) {
@@ -724,8 +724,7 @@ function buildQuotaFallbackKeys(path, url) {
   sp.sort();
   const qs = sp.toString();
   const exactKey = qs ? `api_fb:${path}?${qs}` : `api_fb:${path}`;
-  const baseKey = `api_fb:${path}`;
-  return { exactKey, baseKey };
+  return { exactKey };
 }
 
 function emptyQuotaFallbackPayload(path, url) {
@@ -734,26 +733,8 @@ function emptyQuotaFallbackPayload(path, url) {
   const start = sp.get("start") || today;
   const end = sp.get("end") || start;
   const month = sp.get("month") || today.slice(0, 7);
-  if (path === "/api/v1/dashboard/snapshot") {
-    return {
-      date: end, start_date: start, end_date: end, current_business_date: today,
-      is_live: end >= today, data_source: "kv_quota_fallback", quota_fallback: true,
-      checkins: [], routes: [], leaves: [], missing_rows: [], plan_communes: [], plan_targets: [],
-      dealers: [], roster: [], employees_total: 248, active_sale: 0, checkin_count: 0,
-      missing_count: 0, over_10km_count: 0, al_count: 0,
-      coverage_master: { provinces: 25, districts: 210, communes: 1652 }, warehouse: {}, refresh_seconds: 120,
-    };
-  }
   if (path === "/api/v1/dashboard/available-dates") return { dates: [], quota_fallback: true };
   if (path === "/api/v1/dashboard/routes") return { routes: [], quota_fallback: true };
-  if (path === "/api/v1/admin/performance") {
-    return {
-      start, end, district_visits: [], commune_visits: [],
-      totals: { checkins: 0, active_sale: 0, districts: 0, communes: 0, over_10km: 0, miss_reports: 0, al_days: 0 },
-      active_roster: 248, al_estimate: 0, timeline: [], checkin_series: [], miss_series: [], al_series: [],
-      by_region: [], by_dealer: [], individuals: [], quota_fallback: true,
-    };
-  }
   if (path === "/api/v1/admin/performance/monthly" || path === "/api/v1/admin/performance/plan-coverage") {
     return { month, days_in_month: 31, rows: [], totals: {}, quota_fallback: true };
   }
@@ -770,7 +751,7 @@ function emptyQuotaFallbackPayload(path, url) {
 }
 
 async function serveWithKvQuotaFallback(request, env, ctx, path, url, handler) {
-  const { exactKey, baseKey } = buildQuotaFallbackKeys(path, url);
+  const { exactKey } = buildQuotaFallbackKeys(path, url);
   const kv = env.SO_CACHE;
   const isGet = request.method.toUpperCase() === "GET";
 
@@ -792,10 +773,6 @@ async function serveWithKvQuotaFallback(request, env, ctx, path, url, handler) {
             if (cached) sourceTag = "kv-snap-hist";
           }
         }
-      }
-      if (!cached && exactKey !== baseKey) {
-        cached = await kv.get(baseKey).catch(() => null);
-        sourceTag = "kv-base";
       }
       if (!cached && path === "/api/v1/admin/roster") {
         const kvRoster = await kv.get("asset:/static/master-so-roster.json").catch(() => null);
@@ -826,6 +803,14 @@ async function serveWithKvQuotaFallback(request, env, ctx, path, url, handler) {
           })
         );
       }
+    }
+    if (path === "/api/v1/dashboard/snapshot" || path === "/api/v1/admin/performance") {
+      return withSecurityHeaders(new Response(JSON.stringify({
+        detail: "D1 is temporarily unavailable and there is no saved data for these dates and filters.",
+      }), {
+        status: 503,
+        headers: { "Content-Type": "application/json", "Cache-Control": "no-store", "X-Quota-Fallback": `empty:${reason}` },
+      }));
     }
     return withSecurityHeaders(
       new Response(JSON.stringify(emptyQuotaFallbackPayload(path, url)), {
@@ -862,11 +847,7 @@ async function serveWithKvQuotaFallback(request, env, ctx, path, url, handler) {
           .text()
           .then((txt) => {
             if (txt && txt.length > 2 && txt.length < 20_000_000) {
-              const p1 = kv.put(exactKey, txt, { expirationTtl: 7 * 86400 }).catch(() => {});
-              const p2 = exactKey !== baseKey && txt.length < 12_000_000
-                ? kv.put(baseKey, txt, { expirationTtl: 7 * 86400 }).catch(() => {})
-                : Promise.resolve();
-              return Promise.all([p1, p2]);
+              return kv.put(exactKey, txt, { expirationTtl: 7 * 86400 }).catch(() => {});
             }
           })
           .catch(() => {});
@@ -955,12 +936,13 @@ async function handleAdminWriteWithKvFallback(request, env, path) {
   }
 }
 
-async function prewarmKvFallbackSlot(env, ctx) {
-  if (!env?.SO_CACHE || !env?.DB) return;
-  const ictMs = Date.now() + 7 * 3600 * 1000;
+async function prewarmKvFallbackSlot(env, scheduledTime) {
+  if (!env?.SO_CACHE || !env?.DB || isReadSaverActive()) return;
+  const ictMs = scheduledTime + 7 * 3600 * 1000;
   const ict = new Date(ictMs);
   const hr = ict.getUTCHours();
-  if (hr < 7 || hr > 19) return;
+  // Warm expensive reports once after the daily reset. Requests refresh the cache during the day.
+  if (hr !== 8) return;
   const slot = Math.floor(ict.getUTCMinutes() / 5);
   const today = ict.toISOString().slice(0, 10);
   const bucket = `${today}:${hr}:${slot}`;
@@ -1039,15 +1021,12 @@ async function prewarmKvFallbackSlot(env, ctx) {
   for (const [uStr, fn] of targets) {
     try {
       const u = new URL(uStr);
-      const { exactKey, baseKey } = buildQuotaFallbackKeys(u.pathname, u);
+      const { exactKey } = buildQuotaFallbackKeys(u.pathname, u);
       const resp = await fn();
       if (resp && resp.status === 200) {
         const txt = await resp.text();
         if (txt && txt.length > 2 && txt.length < 20_000_000) {
           await env.SO_CACHE.put(exactKey, txt, { expirationTtl: 7 * 86400 }).catch(() => {});
-          if (exactKey !== baseKey && txt.length < 12_000_000) {
-            await env.SO_CACHE.put(baseKey, txt, { expirationTtl: 7 * 86400 }).catch(() => {});
-          }
         }
       }
     } catch {}
@@ -1162,62 +1141,12 @@ export default {
         if (authResp) return authResp;
       }
 
-      // 7. Static Assets (latest built SPA bundle + KV-synced + Cloudflare ASSETS fallback)
+      // 7. Static assets staged with this Worker version
       if (request.method === "GET" || request.method === "HEAD") {
         const kvPath = path === "/" ? "/index.html" : path;
-        const LATEST_BUNDLE = "/assets/index-DPJ95nTF.js";
-        if (kvPath === "/index.html") {
-          const html = `<!doctype html><html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1.0"/><title>SO Alert Bot — Operations Workspace</title><link rel="preconnect" href="https://fonts.googleapis.com"/><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/><link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..700&family=Kantumruy+Pro:wght@400;500;600;700&display=swap" rel="stylesheet"/><link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/><script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>  <script type="module" crossorigin src="${LATEST_BUNDLE}"></script>\n  <link rel="stylesheet" crossorigin href="/assets/index-DiisRg8g.css">\n</head><body><div id="root"></div></body></html>`;
-          return withSecurityHeaders(
-            new Response(request.method === "HEAD" ? null : html, {
-              status: 200,
-              headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache" },
-            })
-          );
-        }
-        if (kvPath === "/static/cambodia-communes.json") {
-          const upstream = await fetch("https://raw.githubusercontent.com/phearomITE/SO_Dashboard-/main/app/static/cambodia-communes.json");
-          if (upstream.ok) {
-            return withSecurityHeaders(
-              new Response(request.method === "HEAD" ? null : upstream.body, {
-                status: 200,
-                headers: {
-                  "Content-Type": "application/json; charset=utf-8",
-                  "Cache-Control": "public, max-age=86400",
-                },
-              })
-            );
-          }
-        }
-        if (kvPath === "/static/dashboard.html" || kvPath === "/dashboard" || kvPath === "/dashboard.html") {
-          const upstream = await fetch("https://raw.githubusercontent.com/phearomITE/SO_Dashboard-/ab884ef/app/static/dashboard.html", { cf: { cacheTtl: 0, cacheEverything: false } });
-          if (upstream.ok) {
-            return withSecurityHeaders(
-              new Response(request.method === "HEAD" ? null : upstream.body, {
-                status: 200,
-                headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache" },
-              })
-            );
-          }
-        }
-        if (kvPath === LATEST_BUNDLE) {
-          const upstream = await fetch(`https://raw.githubusercontent.com/phearomITE/SO_Dashboard-/main/app/static/admin${LATEST_BUNDLE}`);
-          if (upstream.ok) {
-            return withSecurityHeaders(
-              new Response(request.method === "HEAD" ? null : upstream.body, {
-                status: 200,
-                headers: {
-                  "Content-Type": "application/javascript; charset=utf-8",
-                  "Cache-Control": "public, max-age=31536000, immutable",
-                },
-              })
-            );
-          }
-        }
         if (
           meteredEnv.SO_CACHE &&
-          (kvPath.startsWith("/assets/index-") ||
-            kvPath === "/static/cctv-master.json" ||
+          (kvPath === "/static/cctv-master.json" ||
             kvPath === "/static/master-so-roster.json")
         ) {
           const kvBody = await meteredEnv.SO_CACHE.get(`asset:${kvPath}`);
@@ -1270,7 +1199,9 @@ export default {
     const rawDb = env.DB;
     const meteredEnv = rawDb ? { ...env, DB: instrumentD1(rawDb), RAW_DB: rawDb } : env;
     await handleScheduled(event, meteredEnv, ctx);
-    ctx.waitUntil(prewarmKvFallbackSlot(meteredEnv, ctx).catch(() => {}));
+    if (event.cron === "*/5 * * * *") {
+      ctx.waitUntil(prewarmKvFallbackSlot(meteredEnv, event.scheduledTime).catch(() => {}));
+    }
     if (rawDb && ctx?.waitUntil) {
       ctx.waitUntil(flushD1Usage(rawDb, { force: true }));
     }

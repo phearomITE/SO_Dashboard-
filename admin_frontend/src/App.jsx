@@ -62,9 +62,6 @@ import {
   ComposedChart,
   LabelList,
   Legend,
-  PieChart,
-  Pie,
-  Cell,
 } from "recharts";
 
 async function adminApi(path, options = {}) {
@@ -79,7 +76,12 @@ async function adminApi(path, options = {}) {
     const detail = await response.json().catch(() => ({}));
     throw new Error(detail.detail || `Request failed (${response.status})`);
   }
-  return response.status === 204 ? null : response.json();
+  if (response.status === 204) return null;
+  const data = await response.json();
+  if (path.startsWith("/api/v1/admin/performance?") && response.headers.has("X-Quota-Fallback")) {
+    return { ...data, quota_fallback: true };
+  }
+  return data;
 }
 
 
@@ -604,10 +606,10 @@ function Performance({ onSwitchSubPage }) {
         less_20_visit: less20,
         over_20_visit: over20,
         al_count: Number(pt.al_count || 0),
-        wrong_plan: Number(pt.wrong_plan || 0),
+        wrong_plan: pt.wrong_plan == null ? null : Number(pt.wrong_plan),
         miss_reports: Number(pt.miss_reports || 0),
-        early_finish: Number(pt.early_finish || 0),
-        late_report: Number(pt.late_report || 0),
+        early_finish: pt.early_finish == null ? null : Number(pt.early_finish),
+        late_report: pt.late_report == null ? null : Number(pt.late_report),
       };
     });
     if (granularity === "Daily") return raw;
@@ -633,18 +635,18 @@ function Performance({ onSwitchSubPage }) {
         al_count: 0,
         less_20_visit: 0,
         over_20_visit: 0,
-        wrong_plan: 0,
-        early_finish: 0,
-        late_report: 0,
+        wrong_plan: null,
+        early_finish: null,
+        late_report: null,
       };
       cur.checkins += Number(pt.checkins || 0);
       cur.miss_reports += Number(pt.miss_reports || 0);
       cur.al_count += Number(pt.al_count || 0);
       cur.less_20_visit += Number(pt.less_20_visit || 0);
       cur.over_20_visit += Number(pt.over_20_visit || 0);
-      cur.wrong_plan += Number(pt.wrong_plan || 0);
-      cur.early_finish += Number(pt.early_finish || 0);
-      cur.late_report += Number(pt.late_report || 0);
+      for (const key of ["wrong_plan", "early_finish", "late_report"]) {
+        if (pt[key] != null) cur[key] = (cur[key] ?? 0) + pt[key];
+      }
       buckets.set(key, cur);
     }
     return [...buckets.values()];
@@ -713,38 +715,6 @@ function Performance({ onSwitchSubPage }) {
       </text>
     );
   };
-
-  const totalCheckins = Number(report?.totals?.checkins ?? 0);
-  const totalMiss = Number(report?.totals?.miss_reports ?? 0);
-  const totalAL = Number(report?.totals?.al_days ?? report?.al_estimate ?? 0);
-  const overallMix = useMemo(() => {
-    const total = totalCheckins + totalMiss + totalAL;
-    const pct = (v) => (total > 0 ? `${((v / total) * 100).toFixed(1)}%` : "0%");
-    return [
-      { name: "Check In", value: totalCheckins, color: "#0353a4", pct: pct(totalCheckins) },
-      { name: "Miss Report", value: totalMiss, color: "#d96b43", pct: pct(totalMiss) },
-      { name: "Annual Leave", value: totalAL, color: "#6366f1", pct: pct(totalAL) },
-    ];
-  }, [totalCheckins, totalMiss, totalAL]);
-
-  const PIE_COLORS = ["#156454", "#0353a4", "#d96b43", "#6366f1", "#16796c", "#e09f3e", "#7a9e9f", "#8d5b4c"];
-  const buildBreakdown = (field) => {
-    const source = region === "All Regions" ? summary : dealerRows;
-    const rows = source
-      .map((r) => ({ name: region === "All Regions" ? r.region : `${r.region}-${r.dealer}`, value: Number(r[field] || 0) }))
-      .filter((r) => r.value > 0)
-      .sort((a, b) => b.value - a.value);
-    const total = rows.reduce((s, r) => s + r.value, 0);
-    return rows.slice(0, 6).map((r, i) => ({
-      ...r,
-      color: PIE_COLORS[i % PIE_COLORS.length],
-      pct: total > 0 ? `${((r.value / total) * 100).toFixed(1)}%` : "0%",
-    }));
-  };
-
-  const checkinBreakdown = useMemo(() => buildBreakdown("checkins"), [summary, dealerRows, region]);
-  const missBreakdown = useMemo(() => buildBreakdown("miss_reports"), [summary, dealerRows, region]);
-  const alBreakdown = useMemo(() => buildBreakdown("al_count"), [summary, dealerRows, region]);
 
   const filteredDealers = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -822,6 +792,7 @@ function Performance({ onSwitchSubPage }) {
       </div>
 
       {error && <p className="api-error" role="alert">{error}</p>}
+      {report?.quota_fallback && <p role="status">Showing saved data while D1 is unavailable. Some totals may be incomplete.</p>}
 
       <div className="sa-analyst-bar">
         <div>
@@ -844,9 +815,11 @@ function Performance({ onSwitchSubPage }) {
         <div className="panel-head sa-recent-head" style={{ flexWrap: "wrap", gap: 10 }}>
           <div>
             <h2>Outlet Visit &amp; Visit Performance (20 Visits · {granularity})</h2>
-            <p style={{ lineHeight: 1.6 }}>
-              Outlet Visit: <b>{visitTierTotals.visits.toLocaleString()}</b> · Less 20 Visit: <b>{visitTierTotals.less20.toLocaleString()}</b> · Over 20 Visit: <b>{visitTierTotals.over20.toLocaleString()}</b> · Annual Leave: <b>{visitTierTotals.al.toLocaleString()}</b> · Wrong Plan: <b>{visitTierTotals.wrongPlan.toLocaleString()}</b> · Miss Report: <b>{visitTierTotals.miss.toLocaleString()}</b> · Finish Before 4:30 PM: <b>{visitTierTotals.early.toLocaleString()}</b> · Late Report (&gt; 8:30 AM): <b>{visitTierTotals.late.toLocaleString()}</b>
-            </p>
+            {trendSeries.length > 0 && (
+              <p style={{ lineHeight: 1.6 }}>
+                Outlet Visit: <b>{visitTierTotals.visits.toLocaleString()}</b> · Less 20 Visit: <b>{visitTierTotals.less20.toLocaleString()}</b> · Over 20 Visit: <b>{visitTierTotals.over20.toLocaleString()}</b> · Annual Leave: <b>{visitTierTotals.al.toLocaleString()}</b> · Wrong Plan: <b>{trendSeries.some((pt) => pt.wrong_plan != null) ? visitTierTotals.wrongPlan.toLocaleString() : "—"}</b> · Miss Report: <b>{visitTierTotals.miss.toLocaleString()}</b> · Finish Before 4:30 PM: <b>{trendSeries.some((pt) => pt.early_finish != null) ? visitTierTotals.early.toLocaleString() : "—"}</b> · Late Report (&gt; 8:30 AM): <b>{trendSeries.some((pt) => pt.late_report != null) ? visitTierTotals.late.toLocaleString() : "—"}</b>
+              </p>
+            )}
           </div>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
             {PERF_LINES.map((s) => {
@@ -855,6 +828,7 @@ function Performance({ onSwitchSubPage }) {
                 <button
                   key={s.key}
                   type="button"
+                  aria-pressed={on}
                   onClick={() => togglePerfLine(s.key)}
                   style={{
                     display: "inline-flex",

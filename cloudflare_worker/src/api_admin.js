@@ -202,7 +202,7 @@ async function handlePerformance(request, env) {
   const dlrFilter = url.searchParams.get("dealer")?.trim().toUpperCase() || null;
   const summaryOnly = url.searchParams.get("summary") === "1";
 
-  const perfCacheKey = `perf_v2:${start}:${end}:${regFilter || ""}:${dlrFilter || ""}:${summaryOnly ? "s" : "f"}:${today}`;
+  const perfCacheKey = `perf_v3:${start}:${end}:${regFilter || ""}:${dlrFilter || ""}:${summaryOnly ? "s" : "f"}:${today}`;
   const perfTtlSec = isReadSaverActive() ? 600 : end >= today ? 180 : 1800;
   const memHit = PERF_CACHE.get(perfCacheKey);
   if (memHit && Date.now() - memHit.ts < perfTtlSec * 1000) {
@@ -240,7 +240,7 @@ async function handlePerformance(request, env) {
               json_extract(data, '$.geo.commune') AS comm,
               json_extract(data, '$.geo.commune_code') AS ccode,
               json_extract(data, '$.route.distance_km') AS km,
-              json_extract(data, '$.plan_check.status') AS plan_status,
+              COALESCE(json_extract(data, '$.plan_check.status'), json_extract(data, '$.plan_check')) AS plan_status,
               json_extract(data, '$.wrong_plan_reason') AS wp_reason
        FROM so_events_v1 WHERE kind = 'pin' AND at >= ? AND at < ?`
     : `SELECT chat, uid, at,
@@ -256,7 +256,7 @@ async function handlePerformance(request, env) {
               json_extract(data, '$.geo.commune') AS comm,
               json_extract(data, '$.geo.commune_code') AS ccode,
               json_extract(data, '$.route.distance_km') AS km,
-              json_extract(data, '$.plan_check.status') AS plan_status,
+              COALESCE(json_extract(data, '$.plan_check.status'), json_extract(data, '$.plan_check')) AS plan_status,
               json_extract(data, '$.wrong_plan_reason') AS wp_reason
        FROM so_events_v1 WHERE kind = 'pin' AND at >= ? AND at < ?`;
 
@@ -389,7 +389,7 @@ async function handlePerformance(request, env) {
     pdRec.visits += 1;
     if (commCode) pdRec.commCodes.add(_normCode(commCode));
     if (commName) pdRec.commNames.add(_normGeo(commName));
-    if (String(ev.plan_status || "").toLowerCase().includes("wrong") || String(ev.wp_reason || "").trim()) {
+    if (/incorrect|wrong/i.test(ev.plan_status || "") || String(ev.wp_reason || "").trim()) {
       pdRec.wrongFlag = true;
     }
 

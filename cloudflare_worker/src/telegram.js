@@ -1191,8 +1191,8 @@ export async function handleTelegramWebhook(request, env, ctx) {
     return new Response(JSON.stringify({ ok: true }), { headers: { "Content-Type": "application/json" } });
   }
 
-  ctx.waitUntil(
-    (async () => {
+  // Let Telegram retry a collectible update if neither storage path accepted it.
+  const persisted = await (async () => {
       try {
         const group = await getGroupCached(db, chatId);
         if (group && isTestGroup(group.title, group.code)) return;
@@ -1279,7 +1279,6 @@ export async function handleTelegramWebhook(request, env, ctx) {
           return;
         }
 
-        let dbSaved = false;
         try {
           await db
             .prepare(
@@ -1288,26 +1287,27 @@ export async function handleTelegramWebhook(request, env, ctx) {
             )
             .bind(chatId, Number(msg.message_id), uid, atTs, kind, JSON.stringify(data))
             .run();
-          dbSaved = true;
         } catch (dbErr) {
           console.warn("D1 insert failed, auto-queuing to Cloudflare KV:", dbErr?.message);
           data.queued_reason = String(dbErr?.message || "d1_quota_limit").slice(0, 120);
-          await queueEventToKv(env, { chat: chatId, mid: Number(msg.message_id), uid, at: atTs, kind, data });
+          return queueEventToKv(env, { chat: chatId, mid: Number(msg.message_id), uid, at: atTs, kind, data });
         }
 
-        if (dbSaved && kind === "pin") {
-          await sendPinOperationalAlerts(env, chatId, msg, uid, atTs, person, group, data, pinRoute, pinDealerKey, pinPlanEval);
-        }
-
-        // Only query Banner/Parasol forwarding when relevant (eliminates ~90% of unnecessary event scans)
         const recentParasolTs = RECENT_PARASOL_USERS.get(`${chatId}:${uid}`) || 0;
         const shouldCheckForward =
-          dbSaved &&
           (isBannerOrParasolText ||
             (albumId && QUALIFIED_ALBUMS.has(albumId)) ||
             (kind === "pin" && Date.now() - recentParasolTs < 30 * 60 * 1000));
-        if (shouldCheckForward) {
-          await checkAndForwardBannerParasol(env, chatId, uid, atTs.slice(0, 10));
+        if (kind === "pin" || shouldCheckForward) {
+          ctx.waitUntil((async () => {
+            if (kind === "pin") {
+              await sendPinOperationalAlerts(env, chatId, msg, uid, atTs, person, group, data, pinRoute, pinDealerKey, pinPlanEval)
+                .catch((error) => console.error("Pin operational alert failed:", error?.message));
+            }
+            if (shouldCheckForward) {
+              await checkAndForwardBannerParasol(env, chatId, uid, atTs.slice(0, 10));
+            }
+          })().catch((error) => console.error("Banner/Parasol forwarding failed:", error?.message)));
         }
       } catch (err) {
         console.error("Webhook background ingestion error:", err.message);
@@ -1333,12 +1333,17 @@ export async function handleTelegramWebhook(request, env, ctx) {
               fbData.pin_source = fallbackLoc ? "telegram_location" : "explicit_coordinates";
               fbData.geo = (await locateOfficialCommuneWorker(fbData.lat, fbData.lon).catch(() => null)) || { province: "", district: "", commune: "", village: "", commune_code: "" };
             }
-            await queueEventToKv(env, { chat: chatId, mid: Number(msg.message_id), uid, at: atTs, kind: fallbackKind, data: fbData });
+            return queueEventToKv(env, { chat: chatId, mid: Number(msg.message_id), uid, at: atTs, kind: fallbackKind, data: fbData });
           }
-        } catch {}
+        } catch (fallbackErr) {
+          console.error("Webhook fallback failed:", fallbackErr?.message);
+          return false;
+        }
       }
-    })()
-  );
+    })();
 
+  if (persisted === false) {
+    return new Response("Check-in storage is temporarily unavailable", { status: 503 });
+  }
   return new Response(JSON.stringify({ ok: true }), { headers: { "Content-Type": "application/json" } });
 }
