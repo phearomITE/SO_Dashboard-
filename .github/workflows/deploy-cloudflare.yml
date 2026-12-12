@@ -51,3 +51,5 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: 0ec392e813d5df369777ee230862bc2e
           workingDirectory: cloudflare_worker
+          wranglerVersion: "4.173.1"
+          command: deploy --config wrangler.jsonc
