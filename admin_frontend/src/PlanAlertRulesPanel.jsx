@@ -3,7 +3,8 @@ import { Bell, BellSlash, FloppyDisk } from "@phosphor-icons/react";
 import { sessionFetch } from "./dashboardSession.js";
 import SearchableSelect from "./SearchableSelect.jsx";
 
-export default function PlanAlertRulesPanel({ plan }) {
+export default function PlanAlertRulesPanel({ plan, channel }) {
+  const endpoint = `/api/v1/admin/plans/alert-rules${channel === "horeca" ? "?channel=horeca" : ""}`;
   const [disabledDays, setDisabledDays] = useState([]);
   const [disabledEmps, setDisabledEmps] = useState([]);
   const [disabledEmpDays, setDisabledEmpDays] = useState({});
@@ -19,7 +20,7 @@ export default function PlanAlertRulesPanel({ plan }) {
   useEffect(() => {
     let alive = true;
     setLoading(true);
-    sessionFetch("/api/v1/admin/plans/alert-rules")
+    sessionFetch(endpoint)
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`Request failed (${r.status})`))))
       .then((d) => {
         if (!alive) return;
@@ -36,7 +37,7 @@ export default function PlanAlertRulesPanel({ plan }) {
     return () => {
       alive = false;
     };
-  }, []);
+  }, [endpoint]);
 
   const dates = useMemo(() => (Array.isArray(plan?.dates) ? plan.dates : []), [plan?.dates]);
 
@@ -106,7 +107,7 @@ export default function PlanAlertRulesPanel({ plan }) {
     setError("");
     setNotice("");
     try {
-      const res = await sessionFetch("/api/v1/admin/plans/alert-rules", {
+      const res = await sessionFetch(endpoint, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

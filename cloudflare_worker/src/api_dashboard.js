@@ -24,6 +24,8 @@ import {
   normalizePosition,
   parseFormFields,
 } from "./rules.js";
+import { dashboardSnapshotPrefix, eventSalesChannel, GT, HORECA, horecaGroupInfo, HORECA_GROUP_PREFIX, loadHorecaRoster, requestSalesChannel, resolveHorecaRosterItem } from "./sales_channel.js";
+import { planKeys, readPlanDays, readPlanTargetsForDate } from "./plan_store.js";
 
 function jsonResp(data, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(data), {
@@ -55,21 +57,24 @@ export async function loadDealers(db) {
 
 const SNAPSHOT_CACHE = new Map();
 
-export async function clearSnapshotCache(env) {
+export async function clearSnapshotCache(env, channel = GT, affectedDates = []) {
   SNAPSHOT_CACHE.clear();
   if (env?.SO_CACHE) {
     const todayIso = formatIctDate();
-    await Promise.all([
-      env.SO_CACHE.delete(`snap:${todayIso}:${todayIso}:${todayIso}`).catch(() => {}),
-      env.SO_CACHE.delete("api_fb:/api/v1/dashboard/snapshot").catch(() => {}),
-      env.SO_CACHE.delete(`api_fb:/api/v1/dashboard/snapshot?end=${todayIso}&start=${todayIso}`).catch(() => {}),
-    ]);
+    const dates = [...new Set([todayIso, ...affectedDates])].slice(0, 16);
+    const scope = channel === HORECA ? "channel=horeca&" : "";
+    await Promise.all(dates.flatMap(day => [
+      env.SO_CACHE.delete(`${dashboardSnapshotPrefix(channel)}${day}:${day}:${todayIso}`).catch(() => {}),
+      env.SO_CACHE.delete(`api_fb:/api/v1/dashboard/snapshot?${scope}end=${day}&start=${day}`).catch(() => {}),
+    ]));
   }
 }
 
 export async function handleDashboardSnapshot(request, env) {
   const db = env.DB;
   const url = new URL(request.url);
+  const channel = requestSalesChannel(request);
+  const keys = planKeys(channel);
   const nowD = nowIctDate();
   const todayIso = formatIctDate(nowD);
 
@@ -79,7 +84,7 @@ export async function handleDashboardSnapshot(request, env) {
   if (daysBetweenIso(winStart, winEnd) > 31) winStart = addDaysIso(winEnd, -31);
   const selected = winEnd;
 
-  const cacheKey = `${winStart}:${winEnd}:${todayIso}`;
+  const cacheKey = `${dashboardSnapshotPrefix(channel)}${winStart}:${winEnd}:${todayIso}`;
   const cacheTtlSec = isReadSaverActive() ? 600 : winEnd >= todayIso ? 300 : 1800;
   const cacheTtlMs = cacheTtlSec * 1000;
   const cached = SNAPSHOT_CACHE.get(cacheKey);
@@ -91,7 +96,7 @@ export async function handleDashboardSnapshot(request, env) {
   }
 
   // L2: Cloudflare Workers KV Cache (100% shared across ALL isolates even on *.workers.dev!)
-  const kvCacheKey = `snap:${cacheKey}`;
+  const kvCacheKey = cacheKey;
   if (env.SO_CACHE) {
     try {
       const kvHit = await env.SO_CACHE.get(kvCacheKey);
@@ -111,6 +116,12 @@ export async function handleDashboardSnapshot(request, env) {
   const startTs = `${winStart} 00:00:00`;
   const endTs = `${addDaysIso(winEnd, 1)} 00:00:00`;
   const rangeDays = daysBetweenIso(winStart, winEnd) + 1;
+  const salesGroups = await getStatesByPrefix(db, HORECA_GROUP_PREFIX);
+  const horecaIds = Object.values(salesGroups).map(group => Number(group.id)).filter(Boolean);
+  const groupFilter = channel === HORECA
+    ? ` AND chat IN (SELECT value FROM json_each(?))`
+    : "";
+  const scope = channel === HORECA ? [JSON.stringify(horecaIds)] : [];
 
   const [
     groupsRes,
@@ -123,19 +134,26 @@ export async function handleDashboardSnapshot(request, env) {
     planTargetsState,
     dealers,
     latestRes,
+    horecaRoster,
   ] = await Promise.all([
     db.prepare("SELECT id, title, code, active FROM so_groups_v1").all(),
-    db.prepare("SELECT employee, uid, name, username, region, dealer, position, active, source FROM so_roster_v1 WHERE active = 1 ORDER BY region, dealer, name, employee").all(),
-    db.prepare("SELECT id, chat, mid, uid, at, data FROM so_events_v1 WHERE kind = 'pin' AND at >= ? AND at < ? ORDER BY at, uid, mid").bind(startTs, endTs).all(),
+    channel === HORECA ? Promise.resolve({ results: [] }) :
+      db.prepare("SELECT employee, uid, name, username, region, dealer, position, active, source FROM so_roster_v1 WHERE active = 1 ORDER BY region, dealer, name, employee").all(),
+    db.prepare(`SELECT id, chat, mid, uid, at, data FROM so_events_v1 WHERE kind = 'pin' AND at >= ? AND at < ?${groupFilter} ORDER BY at, uid, mid`).bind(startTs, endTs, ...scope).all(),
     rangeDays <= 2
-      ? db.prepare("SELECT chat, mid, uid, at, kind, json_extract(data, '$.text') AS txt FROM so_events_v1 WHERE kind IN ('photo','form') AND at >= ? AND at < ? ORDER BY at, mid").bind(startTs, endTs).all()
+      ? db.prepare(`SELECT chat, mid, uid, at, kind, json_extract(data, '$.text') AS txt FROM so_events_v1 WHERE kind IN ('photo','form') AND at >= ? AND at < ?${groupFilter} ORDER BY at, mid`).bind(startTs, endTs, ...scope).all()
       : Promise.resolve({ results: [] }),
     db.prepare("SELECT employee, uid, name, region, dealer, position, source, start, end FROM so_leave_v1 WHERE start < ? AND end > ? ORDER BY recorded_at DESC, id DESC").bind(endTs, startTs).all(),
-    db.prepare("SELECT id, chat, uid, start, end, reason, reason_at, person FROM so_missing_v1 WHERE start >= ? AND start < ? AND alert_mid IS NOT NULL ORDER BY start DESC, id DESC").bind(startTs, endTs).all(),
-    getState(db, "plan_dates", {}),
-    getState(db, "cf_plan_targets", {}),
+    db.prepare(`SELECT id, chat, uid, start, end, reason, reason_at, person FROM so_missing_v1 WHERE start >= ? AND start < ? AND alert_mid IS NOT NULL${groupFilter} ORDER BY start DESC, id DESC`).bind(startTs, endTs, ...scope).all(),
+    channel === GT ? getState(db, "plan_dates", {}) : Promise.resolve({}),
+    readPlanTargetsForDate(db, keys, selected),
     loadDealers(db),
-    db.prepare("SELECT substr(at, 1, 10) AS latest_day FROM so_events_v1 WHERE kind = 'pin' AND chat != -1004303041907 ORDER BY at DESC LIMIT 1").first(),
+    channel === GT
+      ? db.prepare("SELECT substr(at, 1, 10) AS latest_day FROM so_events_v1 WHERE kind = 'pin' AND chat != -1004303041907 AND COALESCE(json_extract(data, '$.sales_channel'), 'gt') = 'gt' ORDER BY at DESC LIMIT 1").first()
+      : horecaIds.length
+        ? db.prepare("SELECT substr(MAX(at), 1, 10) AS latest_day FROM so_events_v1 WHERE kind = 'pin' AND chat IN (SELECT value FROM json_each(?))").bind(scope[0]).first()
+        : Promise.resolve(null),
+    channel === HORECA ? loadHorecaRoster(db) : Promise.resolve([]),
   ]);
 
   const groupById = new Map();
@@ -145,13 +163,27 @@ export async function handleDashboardSnapshot(request, env) {
     const id = Number(g.id);
     groupById.set(id, g);
     if (isTestGroup(g.title, g.code)) excludedChats.add(id);
-    else if (g.active) registeredGroups++;
+    else if (g.active && channel === GT && !horecaGroupInfo(g.title, g.code)) registeredGroups++;
   }
+  for (const g of Object.values(salesGroups)) {
+    if (!g.id) continue;
+    const id = Number(g.id);
+    const wasKnown = groupById.has(id);
+    groupById.set(id, { ...groupById.get(id), ...g, id, sales_channel: HORECA });
+    if (channel === HORECA) registeredGroups++;
+    else if (wasKnown && !horecaGroupInfo(g.title)) registeredGroups = Math.max(0, registeredGroups - 1);
+  }
+
+  const channelRoster = channel === HORECA
+    ? horecaRoster.filter(r => r.active !== false).map(r => ({
+        employee: r.employee_id, uid: r.telegram_id, name: r.real_name, username: r.username, region: r.region, dealer: r.dealer, position: r.position,
+      }))
+    : rosterRes.results || [];
 
   const rosterRows = [];
   const rosterByUid = new Map();
   const rosterByEmp = new Map();
-  for (const r of rosterRes.results || []) {
+  for (const r of channelRoster) {
     const pos = normalizePosition(r.position);
     if (pos !== "SO" && pos !== "SS") continue;
     const item = {
@@ -202,19 +234,23 @@ export async function handleDashboardSnapshot(request, env) {
     const grp = groupById.get(cid);
     if (excludedChats.has(cid) || (grp && isTestGroup(grp.title, grp.code))) continue;
     const d = parseJson(ev.data, {});
+    if (eventSalesChannel(d, grp) !== channel) continue;
     if (!isCambodiaCoord(d.lat, d.lon)) continue;
     const lat = Number(d.lat),
       lon = Number(d.lon);
     const uid = Number(ev.uid);
-    const r = rosterByUid.get(uid);
     const pjson = d.person || {};
+    const inferred = channel === HORECA
+      ? resolveHorecaRosterItem(horecaRoster, { uid, username: pjson.username, name: pjson.name, region: grp?.region })
+      : null;
+    const r = rosterByUid.get(uid) || (channel === HORECA ? rosterByEmp.get(String(pjson.employee || inferred?.employee_id || "")) : null);
     const pos = normalizePosition(r?.position || pjson.position || "SO");
     if (pos === "HEAD OF SALES" || pos === "AREA SALES MANAGER") continue;
 
     const gCode = String(grp?.code || "");
     const [gReg, gDlr] = gCode.includes("-") ? gCode.split("-", 2) : ["", ""];
-    const dlr = String(r?.dealer || pjson.dealer || gDlr || "").trim().toUpperCase();
-    const reg = DEALER_REGIONS[dlr] || String(r?.region || pjson.region || gReg || "").trim().toUpperCase();
+    const dlr = String(r?.dealer || pjson.dealer || grp?.dealer || gDlr || "").trim().toUpperCase();
+    const reg = (channel === GT && DEALER_REGIONS[dlr]) || String(r?.region || pjson.region || grp?.region || gReg || "").trim().toUpperCase();
     const dateKey = String(ev.at).slice(0, 10);
     const pathId = `${uid}-${dateKey.replace(/-/g, "")}`;
     const order = (pointOrderMap.get(pathId) || 0) + 1;
@@ -224,7 +260,7 @@ export async function handleDashboardSnapshot(request, env) {
     const media = mediaByKey.size ? (mediaByKey.get(`${cid}:${uid}:${dateKey}`) || []) : [];
     let bestPhotoMid = null,
       bestPhotoDiff = Infinity;
-    let bestOutlet = "",
+    let bestOutlet = String(d.outlet_name || ""),
       bestFormDiff = Infinity;
     for (const m of media) {
       const diff = Math.abs(m.ms - pinMs);
@@ -233,7 +269,7 @@ export async function handleDashboardSnapshot(request, env) {
         bestPhotoDiff = diff;
         bestPhotoMid = m.mid;
       }
-      if (m.outlet && diff < bestFormDiff) {
+      if (!d.outlet_name && m.outlet && diff < bestFormDiff) {
         bestFormDiff = diff;
         bestOutlet = m.outlet;
       }
@@ -316,7 +352,7 @@ export async function handleDashboardSnapshot(request, env) {
   const leaves = [];
   const leaveSeen = new Set();
   for (const lv of leavesRes.results || []) {
-    const r = rosterByEmp.get(String(lv.employee || "").trim()) || rosterByUid.get(Number(lv.uid));
+    const r = rosterByUid.get(Number(lv.uid)) || (channel === GT ? rosterByEmp.get(String(lv.employee || "").trim()) : null);
     if (!r) continue;
     const lk = `${r.employee_id}:${lv.start}`;
     if (leaveSeen.has(lk)) continue;
@@ -363,6 +399,7 @@ export async function handleDashboardSnapshot(request, env) {
     if (missingByUid.has(uid) || excludedChats.has(Number(m.chat))) continue;
     const r = rosterByUid.get(uid);
     const p = parseJson(m.person, {});
+    if (eventSalesChannel(p, groupById.get(Number(m.chat))) !== channel) continue;
     const pos = normalizePosition(p.position || r?.position || "SO");
     if (pos !== "SO" && pos !== "SS") continue;
     missingByUid.set(uid, {
@@ -380,78 +417,32 @@ export async function handleDashboardSnapshot(request, env) {
   }
   const missingRows = [...missingByUid.values()];
 
-  // Plan communes & targets for selected day: prefer KV (0 D1 reads), fallback to D1
-  let kvPlanMeta = null;
-  let kvPlanCleared = false;
-  if (env.SO_CACHE) {
-    try {
-      const [kvLatestRaw, clearedFlag] = await Promise.all([
-        env.SO_CACHE.get("plan_kv:latest"),
-        env.SO_CACHE.get("plan_kv:cleared"),
-      ]);
-      if (kvLatestRaw) kvPlanMeta = parseJson(kvLatestRaw, null);
-      else if (clearedFlag === "1") kvPlanCleared = true;
-    } catch {
-      // Fall back to D1
+  let dayRows = await getState(db, keys.byDay + selected, null);
+  const plansByDate = rangeDays > 1 ? await readPlanDays(db, keys, winStart, winEnd) : {};
+  let effectiveTargets = planTargetsState.targets || [];
+  if (dayRows === null && channel === GT && !planTargetsState.dated_cycles) {
+    const [rawMeta, cleared] = env.SO_CACHE ? await Promise.all([
+      env.SO_CACHE.get("plan_kv:latest").catch(() => null),
+      env.SO_CACHE.get("plan_kv:cleared").catch(() => null),
+    ]) : [null, null];
+    if (rawMeta) {
+      effectiveTargets = parseJson(rawMeta, {}).targets || [];
+      dayRows = parseJson(await env.SO_CACHE.get(`plan_kv:by_day:${selected}`).catch(() => null), []);
+    } else if (cleared !== "1") {
+      const batch = planDatesState?.batch || planTargetsState?.batch;
+      const query = batch
+        ? db.prepare("SELECT employee, data FROM so_plans_v1 WHERE batch = ? AND day = ?").bind(batch, selected)
+        : db.prepare("SELECT employee, data FROM so_plans_v1 WHERE day = ?").bind(selected);
+      const { results } = await query.all();
+      dayRows = (results || []).map(row => ({ ...parseJson(row.data, {}), employee: row.employee }));
     }
   }
-
-  let planCommunes = [];
-  let effectiveTargets = [];
-  if (kvPlanMeta) {
-    effectiveTargets = Array.isArray(kvPlanMeta.targets) ? kvPlanMeta.targets : [];
-    const dayRaw = await env.SO_CACHE.get(`plan_kv:by_day:${selected}`).catch(() => null);
-    const dayRows = parseJson(dayRaw, []);
-    planCommunes = (Array.isArray(dayRows) ? dayRows : [])
-      .map((pd) => ({
-        employee_id: pd.employee || "",
-        real_name: pd.sale_name || "",
-        region: pd.region || "",
-        dealer: pd.dealer || "",
-        planned_district: pd.district || "",
-        planned_commune: pd.commune || "",
-        planned_commune_code: pd.commune_code || "",
-      }))
-      .sort((a, b) => String(a.employee_id || "").localeCompare(String(b.employee_id || "")));
-  } else if (!kvPlanCleared) {
-    effectiveTargets = planTargetsState.targets || [];
-    const compactDayRows = await getState(db, `cf_plan_by_day:${selected}`, null);
-    if (Array.isArray(compactDayRows)) {
-      planCommunes = compactDayRows
-        .map((pd) => ({
-          employee_id: pd.employee || "",
-          real_name: pd.sale_name || "",
-          region: pd.region || "",
-          dealer: pd.dealer || "",
-          planned_district: pd.district || "",
-          planned_commune: pd.commune || "",
-          planned_commune_code: pd.commune_code || "",
-        }))
-        .sort((a, b) => String(a.employee_id || "").localeCompare(String(b.employee_id || "")));
-    } else {
-      const activePlanBatch = planDatesState[selected] || planTargetsState.batch || null;
-      if (activePlanBatch) {
-        const pRes = await db
-          .prepare("SELECT employee, data FROM so_plans_v1 INDEXED BY idx_plans_batch_day WHERE batch = ? AND day = ?")
-          .bind(activePlanBatch, selected)
-          .all();
-        planCommunes = (pRes.results || [])
-          .map((row) => {
-            const pd = parseJson(row.data, {});
-            return {
-              employee_id: row.employee,
-              real_name: pd.sale_name || "",
-              region: pd.region || "",
-              dealer: pd.dealer || "",
-              planned_district: pd.district || "",
-              planned_commune: pd.commune || "",
-              planned_commune_code: pd.commune_code || "",
-            };
-          })
-          .sort((a, b) => String(a.employee_id || "").localeCompare(String(b.employee_id || "")));
-      }
-    }
-  }
+  plansByDate[keys.byDay + selected] = dayRows || [];
+  const planCommunes = Object.entries(plansByDate).flatMap(([key, rows]) => rows.map(row => ({
+    employee_id: row.employee || "", real_name: row.sale_name || "", region: row.region || "", dealer: row.dealer || "",
+    planned_district: row.district || "", planned_commune: row.commune || "", planned_commune_code: row.commune_code || "",
+    planned_outlet: row.outlet || "", planned_outlet_code: row.outlet_code || "", plan_date: key.slice(keys.byDay.length),
+  }))).sort((a, b) => a.employee_id.localeCompare(b.employee_id) || a.plan_date.localeCompare(b.plan_date));
 
   // Aggregate plan targets by employee
   const targetByEmp = new Map();
@@ -471,10 +462,16 @@ export async function handleDashboardSnapshot(request, env) {
   const activeActors = new Set(checkins.map((c) => c.employee_id || String(c.telegram_id)).filter(Boolean));
   const alActors = new Set(leaves.map((l) => l.employee_id || String(l.telegram_id)).filter(Boolean));
   const over10 = checkins.filter((c) => Number(c.road_distance_km || 0) > 10).length;
-  const latestDay = latestRes?.latest_day || null;
+  const latestDay = latestRes?.latest_day || checkins.at(-1)?.date_key || null;
+  const horecaDealerCodes = new Set([
+    ...rosterRows.map(row => row.dealer),
+    ...checkins.map(row => row.dealer),
+    ...Object.values(salesGroups).flatMap(group => group.dealers || [group.dealer]),
+  ].filter(Boolean));
   const lastRefresh = checkins.length ? checkins[checkins.length - 1].pin_at : null;
 
   const payload = {
+    channel,
     date: selected,
     start_date: winStart,
     end_date: winEnd,
@@ -487,7 +484,7 @@ export async function handleDashboardSnapshot(request, env) {
     missing_rows: missingRows,
     plan_communes: planCommunes,
     plan_targets: [...targetByEmp.values()],
-    dealers,
+    dealers: channel === HORECA ? dealers.filter(dealer => horecaDealerCodes.has(dealer.dealer)) : dealers,
     collection: { registered_groups: registeredGroups, has_received_locations: Boolean(latestDay) },
     roster: rosterRows,
     latest_data_date: latestDay,
@@ -522,11 +519,12 @@ export async function handleDashboardSnapshot(request, env) {
 export async function handleDashboardRoutes(request, env) {
   const db = env.DB;
   const url = new URL(request.url);
+  const channel = requestSalesChannel(request);
   const day = url.searchParams.get("day") || formatIctDate();
   const uid = Number(url.searchParams.get("telegram_id") || 0);
   if (!uid) return jsonResp({ date: day, telegram_id: 0, routes: [] });
 
-  const kvKey = `route_v3:${day}:${uid}`;
+  const kvKey = `route_v4:${channel}:${day}:${uid}`;
   if (env.SO_CACHE) {
     const cached = await env.SO_CACHE.get(kvKey).catch(() => null);
     if (cached) {
@@ -545,12 +543,13 @@ export async function handleDashboardRoutes(request, env) {
   const pins = [];
   for (const ev of results || []) {
     const d = parseJson(ev.data, {});
+    if (eventSalesChannel(d) !== channel) continue;
     const lat = Number(d.lat);
     const lon = Number(d.lon);
     if (!isCambodiaCoord(lat, lon)) continue;
     pins.push({ ev, d, lat, lon, p: d.person || {} });
   }
-  if (!pins.length) return jsonResp({ date: day, telegram_id: uid, routes: [] });
+  if (!pins.length) return jsonResp({ date: day, telegram_id: uid, channel, routes: [] });
 
   // Resolve dealer origin for the first leg (Dealer -> Pin 1) only
   const firstP = pins[0].p || {};
@@ -660,7 +659,7 @@ export async function handleDashboardRoutes(request, env) {
     }
   }
 
-  const bodyStr = JSON.stringify({ date: day, telegram_id: uid, routes });
+  const bodyStr = JSON.stringify({ date: day, telegram_id: uid, channel, routes });
   if (env.SO_CACHE) {
     await env.SO_CACHE.put(kvKey, bodyStr, { expirationTtl: 300 }).catch(() => {});
   }

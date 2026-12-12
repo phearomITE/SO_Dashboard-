@@ -20,7 +20,7 @@ const MONTH_LABELS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "S
 const METRICS = [
   { key: "late_830", title: "Late report after 8:30 am", short: "Late (> 8:30 AM)", color: "#d97706", tint: "rgba(245, 158, 11, 0.16)", bgSoft: "#fffbeb" },
   { key: "miss_30m", title: "Miss Report in 30 min", short: "Miss 30m (Delay 1H)", color: "#dc2626", tint: "rgba(239, 68, 68, 0.14)", bgSoft: "#fef2f2" },
-  { key: "finish_before_5pm", title: "Finish Before 5:00 PM", short: "Finish (< 5:00 PM)", color: "#2563eb", tint: "rgba(59, 130, 246, 0.14)", bgSoft: "#eff6ff" },
+  { key: "finish_before_5pm", title: "Early Finish (before 5:00 PM ICT)", short: "Early Finish (< 5:00 PM ICT)", color: "#2563eb", tint: "rgba(59, 130, 246, 0.14)", bgSoft: "#eff6ff" },
   { key: "less_20_visit", title: "Less than 20 visit", short: "Less Than 20 Visits", color: "#7c3aed", tint: "rgba(139, 92, 246, 0.14)", bgSoft: "#f5f3ff" },
 ];
 
@@ -82,6 +82,7 @@ export default function PerformanceComparisonPage({ onSwitchSubPage }) {
   const [regionFilter, setRegionFilter] = useState("ALL");
   const [dealerSearch, setDealerSearch] = useState("");
   const [data, setData] = useState(null);
+  const metrics = METRICS.filter(metric => metric.key !== "finish_before_5pm" || data?.early_finish_cutoff === "17:00");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -128,7 +129,7 @@ export default function PerformanceComparisonPage({ onSwitchSubPage }) {
       [{ v: `Comparison Issue Monthly ${year} — By Region`, bg: "#1E3A4C", color: "#FFFFFF", bold: true, size: 13 }, ...Array(totalCols - 1).fill({ v: "", bg: "#1E3A4C" })],
     ];
     const regMerges = [[1, 1, 1, totalCols]];
-    for (const m of METRICS) {
+    for (const m of metrics) {
       const tbl = data.by_region?.[m.key];
       if (!tbl) continue;
       regRows.push([]);
@@ -160,7 +161,7 @@ export default function PerformanceComparisonPage({ onSwitchSubPage }) {
 
     // Sheet 2: Dealer Breakdown
     const dlrCols = mCount + 3;
-    const dlrMap = data.by_dealer?.[dealerMetric] || {};
+    const dlrMap = data.by_dealer?.[activeDealerMetricObj.key] || {};
     const dlrRows = [
       [{ v: `${activeDealerMetricObj.title} — By Dealer (R1–R8) ${year}`, bg: activeDealerMetricObj.color, color: "#FFFFFF", bold: true, size: 12 }, ...Array(dlrCols - 1).fill({ v: "", bg: activeDealerMetricObj.color })],
       [
@@ -310,8 +311,8 @@ export default function PerformanceComparisonPage({ onSwitchSubPage }) {
     );
   };
 
-  const activeDealerMetricObj = METRICS.find((m) => m.key === dealerMetric) || METRICS[0];
-  const dealerByReg = data?.by_dealer?.[dealerMetric] || {};
+  const activeDealerMetricObj = metrics.find((m) => m.key === dealerMetric) || metrics[0];
+  const dealerByReg = data?.by_dealer?.[activeDealerMetricObj.key] || {};
   const allRegionKeys = Object.keys(dealerByReg).sort();
   const visibleDealerRegions = allRegionKeys.filter((r) => regionFilter === "ALL" || r === regionFilter);
   const qDealer = dealerSearch.trim().toLowerCase();
@@ -338,7 +339,7 @@ export default function PerformanceComparisonPage({ onSwitchSubPage }) {
           <div className="sa-perf-eyebrow">— PERFORMANCE · COMPARISON ISSUE MONTHLY</div>
           <h2 className="sa-perf-title">Comparison Issue Monthly {year}</h2>
           <p className="sa-perf-sub">
-            Clean MoM view for Late (&gt;8:30 AM), Miss Report in 30 min (Delay 1H), Finish Before 5:00 PM, and Less Than 20 Visits.
+            Clean MoM view for Late (&gt;8:30 AM), Miss Report in 30 min (Delay 1H), Early Finish (before 5:00 PM ICT), and Less Than 20 Visits.
           </p>
         </div>
         <div className="sa-perf-controls">
@@ -362,7 +363,7 @@ export default function PerformanceComparisonPage({ onSwitchSubPage }) {
 
       {/* 4 Executive KPI Summary Cards */}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 12, marginBottom: 16 }}>
-        {METRICS.map((m) => {
+        {metrics.map((m) => {
           const tbl = data?.by_region?.[m.key];
           const curVal = tbl?.totals?.[latestM - 1] || 0;
           const totalVal = tbl?.grand_total || 0;
@@ -408,7 +409,7 @@ export default function PerformanceComparisonPage({ onSwitchSubPage }) {
       {/* SECTION 1: 2x2 Region Comparison Grid */}
       {(section === "region" || section === "all") && (
         <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 16 }}>
-          {METRICS.map(renderRegionCard)}
+          {metrics.map(renderRegionCard)}
         </div>
       )}
 
@@ -423,7 +424,7 @@ export default function PerformanceComparisonPage({ onSwitchSubPage }) {
               <p style={{ margin: "2px 0 0", fontSize: 12, color: "#64748b" }}>Filter by metric, region, or dealer code.</p>
             </div>
             <div className="tabs" style={{ margin: 0 }}>
-              {METRICS.map((m) => (
+              {metrics.map((m) => (
                 <button key={m.key} type="button" className={dealerMetric === m.key ? "active" : ""} onClick={() => setDealerMetric(m.key)}>
                   {m.short}
                 </button>
@@ -607,7 +608,7 @@ export default function PerformanceComparisonPage({ onSwitchSubPage }) {
         <div style={{ marginTop: section === "all" ? 20 : 0 }}>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 14 }}>
             {summaryRegions.map((reg) => {
-              const list = data.region_summary[reg] || [];
+              const list = (data.region_summary[reg] || []).filter(item => item.key !== "finish_before_5pm" || data?.early_finish_cutoff === "17:00");
               const maxVal = Math.max(1, ...list.flatMap((x) => visibleMonths.map((m) => x.months[m - 1] || 0)));
               const regTotal = list.reduce((s, x) => s + (x.total || 0), 0);
               return (

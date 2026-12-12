@@ -158,11 +158,18 @@ async def run_recovery(day_str: str, from_hm: str, to_hm: str, base_url: str, ou
             groups.append(group)
     if not groups:
         raise RuntimeError("Telegram group configuration is unavailable. Recovery can retry when D1 is ready.")
-    roster_by_uid: dict[int, dict[str, Any]] = {}
-    for r in (roster_resp.get("items") or roster_resp.get("roster") or []):
-        uid = int(r.get("uid") or r.get("telegram_id") or 0)
-        if uid:
-            roster_by_uid[uid] = {
+    horeca_groups = any(g.get("channel") == "horeca" for g in groups)
+    rosters = {"gt": roster_resp}
+    if horeca_groups:
+        rosters["horeca"] = http_json(f"{base_url}/api/v1/admin/roster?channel=horeca")
+    roster_by_channel: dict[str, dict[int, dict[str, Any]]] = {}
+    for channel, roster in rosters.items():
+        roster_by_channel[channel] = {}
+        for r in (roster.get("items") or roster.get("roster") or []):
+            uid = int(r.get("uid") or r.get("telegram_id") or 0)
+            if not uid or (channel == "horeca" and r.get("active") is False):
+                continue
+            roster_by_channel[channel][uid] = {
                 "uid": uid,
                 "employee": str(r.get("employee") or r.get("employee_id") or "").strip(),
                 "name": str(r.get("name") or r.get("real_name") or "").strip(),
@@ -181,7 +188,7 @@ async def run_recovery(day_str: str, from_hm: str, to_hm: str, base_url: str, ou
             dealer_coords[dlr] = (float(lat), float(lon))
 
     locator = CommuneLocator(Path("app/static/cambodia-communes.json"))
-    print(f"      Loaded {len(groups)} groups, {len(roster_by_uid)} roster UIDs, {len(locator.items)} communes.")
+    print(f"      Loaded {len(groups)} groups, {sum(map(len, roster_by_channel.values()))} roster UIDs, {len(locator.items)} communes.")
 
     print(f"[2/4] Connecting to Telegram via Telethon ({day_str} {from_hm}..{to_hm} ICT) ...")
     client = TelegramClient(StringSession(string_session), int(api_id), api_hash)
@@ -202,6 +209,7 @@ async def run_recovery(day_str: str, from_hm: str, to_hm: str, base_url: str, ou
     for g in groups:
         chat_id = int(g["chat_id"])
         code = str(g.get("code") or "").strip()
+        channel = "horeca" if g.get("channel") == "horeca" else "gt"
         entity = entity_by_id.get(chat_id)
         if entity is None:
             try:
@@ -260,10 +268,13 @@ async def run_recovery(day_str: str, from_hm: str, to_hm: str, base_url: str, ou
             else:
                 continue
 
-            p = dict(roster_by_uid.get(sender_id) or {})
+            p = dict(roster_by_channel.get(channel, {}).get(sender_id) or {})
             if not p:
                 reg, dlr = ("", "")
-                if "-" in code:
+                if channel == "horeca":
+                    reg = str(g.get("region") or "").strip().upper()
+                    dlr = str(g.get("dealer") or "").strip().upper()
+                elif "-" in code:
                     parts = code.split("-", 1)
                     reg, dlr = parts[0].strip().upper(), parts[1].strip().upper()
                 p = {
@@ -282,7 +293,10 @@ async def run_recovery(day_str: str, from_hm: str, to_hm: str, base_url: str, ou
                 "reply": msg.reply_to_msg_id if msg.reply_to_msg_id else None,
                 "album": str(msg.grouped_id) if msg.grouped_id else None,
                 "recovered_by": "telethon_backfill",
+                "sales_channel": channel,
             }
+            if channel == "horeca":
+                data["telegram_group_title"] = str(g.get("title") or getattr(entity, "title", ""))
             if kind == "pin" and coords is not None:
                 lat, lon = coords
                 data["lat"] = lat

@@ -1,7 +1,6 @@
 import TelegramConnections from './TelegramConnections.jsx';
 import { sessionFetch, restoreSession, logoutSession } from "./dashboardSession.js";
 import ActualPlan from "./ActualPlan.jsx";
-import { parsePlanWorkbookFile } from "./planExcelParser.js";
 import SearchableSelect from "./SearchableSelect.jsx";
 import PerformanceLocationPage from "./PerformanceLocationPage.jsx";
 import PerformanceMonthlyPage from "./PerformanceMonthlyPage.jsx";
@@ -147,6 +146,15 @@ const PERFORMANCE_SUBPAGES = [
   ["Performance Plan Coverage", "Plan Coverage & Visit", CheckCircle],
 ];
 
+const TEAM_SUBPAGES = {
+  "Live Map Check In": [["Map GT", MapPin], ["Map HORECA", MapPin]],
+  "Master Sale": [["Master Sale GT", Stack], ["Master Sale HORECA", Stack]],
+};
+const permissionPage = (page) =>
+  Object.entries(TEAM_SUBPAGES).find(([, pages]) => pages.some(([id]) => id === page))?.[0] ||
+  (PERFORMANCE_SUBPAGES.some(([id]) => id === page) ? "Performance" : page);
+const channelQuery = (channel) => channel === "horeca" ? "?channel=horeca" : "";
+
 function cambodiaMapPosition(latitude, longitude) {
   const lat = Number(latitude);
   const lon = Number(longitude);
@@ -235,6 +243,7 @@ function Sidebar({ page, setPage, apiHealth, session, onLogout }) {
   const isAdmin = allowedSet.has("Live Map Check In");
   const [cctvOpen, setCctvOpen] = useState(true);
   const [perfOpen, setPerfOpen] = useState(true);
+  const [openTeams, setOpenTeams] = useState({ "Live Map Check In": true, "Master Sale": true });
   const workspaceItems = nav.filter(([name]) => {
     if (name === "Setting") return false;
     if (name === "CCTV") return hasCctv;
@@ -266,6 +275,30 @@ function Sidebar({ page, setPage, apiHealth, session, onLogout }) {
       <nav className="nav" aria-label="Workspace navigation">
         <h2 className="sa-nav-group">WORKSPACE</h2>
         {workspaceItems.map(([name, Icon]) => {
+          if (TEAM_SUBPAGES[name]) {
+            const pages = TEAM_SUBPAGES[name];
+            const open = openTeams[name];
+            const active = permissionPage(page) === name;
+            return (
+              <div key={name} className="team-nav-group">
+                <button className={active ? "active" : ""} aria-expanded={open} onClick={() => {
+                  setOpenTeams(previous => ({ ...previous, [name]: !active || !open }));
+                  if (!active) setPage(pages[0][0]);
+                }}>
+                  {open ? <CaretDown size={14} weight="bold" /> : <CaretRight size={14} weight="bold" />}
+                  <Icon size={18} /><span>{name}</span>
+                </button>
+                {open && <div className="team-nav-children">
+                  {pages.map(([id, ChildIcon]) => (
+                    <button key={id} className={page === id ? "active" : ""} aria-current={page === id ? "page" : undefined} onClick={() => setPage(id)}>
+                      <ChildIcon size={15} /><span>{id}</span>
+                      {page === id && <i className="sa-nav-dot" aria-hidden="true" />}
+                    </button>
+                  ))}
+                </div>}
+              </div>
+            );
+          }
           if (name === "CCTV") {
             return (
               <div key="CCTV" style={{ display: "flex", flexDirection: "column", gap: 2 }}>
@@ -428,11 +461,12 @@ function Metric({ name, value, delta }) {
     </motion.div>
   );
 }
-function RegionDealerFilters({ region, setRegion, dealer, setDealer }) {
+function RegionDealerFilters({ region, setRegion, dealer, setDealer, options = dealerGroups }) {
+  const choices = options === dealerGroups ? dealers : Object.entries(options).flatMap(([r, codes]) => codes.map(code => ({ region: r, code })));
   const list =
     region === "All Regions"
-      ? dealers
-      : dealers.filter((d) => d.region === region);
+      ? choices
+      : choices.filter((d) => d.region === region);
   return (
     <>
       <label className="field">
@@ -446,7 +480,7 @@ function RegionDealerFilters({ region, setRegion, dealer, setDealer }) {
           }}
         >
           <option>All Regions</option>
-          {Object.keys(dealerGroups).map((r) => (
+          {Object.keys(options).map((r) => (
             <option key={r}>{r}</option>
           ))}
         </SearchableSelect>
@@ -455,7 +489,7 @@ function RegionDealerFilters({ region, setRegion, dealer, setDealer }) {
         <span>Dealer</span>
         <SearchableSelect placeholder="Search dealer…" value={dealer} onChange={(e) => setDealer(e.target.value)}>
           <option>All Dealers</option>
-          {Object.entries(dealerGroups).map(([r, codes]) => (
+          {Object.entries(options).map(([r, codes]) => (
             <optgroup label={r} key={r}>
               {codes
                 .filter((c) => list.some((x) => x.code === c))
@@ -469,7 +503,7 @@ function RegionDealerFilters({ region, setRegion, dealer, setDealer }) {
     </>
   );
 }
-function LiveMap({ target }) {
+function LiveMap({ target, channel }) {
   const [fullMap, setFullMap] = useState(false);
   useEffect(() => {
     const onMsg = (ev) => {
@@ -479,6 +513,7 @@ function LiveMap({ target }) {
     return () => window.removeEventListener("message", onMsg);
   }, []);
   const params = new URLSearchParams({embedded:"1"});
+  if (channel === "horeca") params.set("channel", channel);
   if (target?.employee_id) params.set("employee_id", String(target.employee_id));
   params.set("ui", "20261120-connections");
   if (target?.telegram_id) params.set("telegram_id", String(target.telegram_id));
@@ -491,7 +526,7 @@ function LiveMap({ target }) {
       style={fullMap ? { position: "fixed", inset: 0, zIndex: 9999, width: "100vw", height: "100vh", background: "#fff" } : undefined}
     >
       <iframe
-        title="Live check-in map"
+        title={channel === "horeca" ? "Live check-in map HORECA" : "Live check-in map GT"}
         src={`/static/dashboard.html?${params}`}
         loading="eager"
         allowFullScreen
@@ -576,13 +611,14 @@ function Performance({ onSwitchSubPage }) {
     });
   }, [report, region, dealer, search]);
 
+  const earlyFinishAvailable = report?.early_finish_cutoff === "17:00";
   const PERF_LINES = [
     { key: "less_20_visit", name: "Less 20 Visit", color: "#ea580c" },
     { key: "over_20_visit", name: "Over 20 Visit", color: "#15803d" },
     { key: "al_count", name: "Annual Leave", color: "#6366f1" },
     { key: "wrong_plan", name: "Wrong Plan", color: "#db2777" },
     { key: "miss_reports", name: "Miss Report", color: "#0284c7" },
-    { key: "early_finish", name: "Finish Before 4:30 PM", color: "#dc2626" },
+    { key: "early_finish", name: "Early Finish (before 5:00 PM ICT)", color: "#dc2626" },
     { key: "late_report", name: "Late Report (> 8:30 AM)", color: "#d97706" },
   ];
   const [visibleLines, setVisibleLines] = useState(() => new Set(PERF_LINES.map((s) => s.key)));
@@ -608,7 +644,7 @@ function Performance({ onSwitchSubPage }) {
         al_count: Number(pt.al_count || 0),
         wrong_plan: pt.wrong_plan == null ? null : Number(pt.wrong_plan),
         miss_reports: Number(pt.miss_reports || 0),
-        early_finish: pt.early_finish == null ? null : Number(pt.early_finish),
+        early_finish: !earlyFinishAvailable || pt.early_finish == null ? null : Number(pt.early_finish),
         late_report: pt.late_report == null ? null : Number(pt.late_report),
       };
     });
@@ -650,7 +686,7 @@ function Performance({ onSwitchSubPage }) {
       buckets.set(key, cur);
     }
     return [...buckets.values()];
-  }, [report, granularity]);
+  }, [report, granularity, earlyFinishAvailable]);
 
   const visitTierTotals = useMemo(() => trendSeries.reduce((acc, pt) => ({
     visits: acc.visits + Number(pt.checkins || 0),
@@ -747,11 +783,11 @@ function Performance({ onSwitchSubPage }) {
     const items = isReg ? summary : filteredDealers;
     if (!items.length) return;
     const headers = isReg
-      ? ["Region", "Roster", "Active SO", "Total Visits", "Late Report (> 8:30 AM)", "Finish Before 5:00 PM", "Less Than 20 Visits"]
-      : ["Region", "Dealer", "Roster", "Active SO", "Total Visits", "Late Report (> 8:30 AM)", "Finish Before 5:00 PM", "Less Than 20 Visits"];
+      ? ["Region", "Roster", "Active SO", "Total Visits", "Late Report (> 8:30 AM)", "Early Finish (before 5:00 PM ICT)", "Less Than 20 Visits"]
+      : ["Region", "Dealer", "Roster", "Active SO", "Total Visits", "Late Report (> 8:30 AM)", "Early Finish (before 5:00 PM ICT)", "Less Than 20 Visits"];
     const toRow = (x) => isReg
-      ? [x.region, x.roster_count, x.active_sale, x.checkins, x.late_after_830 || 0, x.finish_before_5pm || 0, x.less_than_20_visits || 0]
-      : [x.region, x.dealer, x.roster_count, x.active_sale, x.checkins, x.late_after_830 || 0, x.finish_before_5pm || 0, x.less_than_20_visits || 0];
+      ? [x.region, x.roster_count, x.active_sale, x.checkins, x.late_after_830 || 0, earlyFinishAvailable ? (x.finish_before_5pm || 0) : "", x.less_than_20_visits || 0]
+      : [x.region, x.dealer, x.roster_count, x.active_sale, x.checkins, x.late_after_830 || 0, earlyFinishAvailable ? (x.finish_before_5pm || 0) : "", x.less_than_20_visits || 0];
     const csv = [headers.join(","), ...items.map((x) => toRow(x).map((v) => `"${String(v ?? "").replaceAll('"', '""')}"`).join(","))].join("\n");
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" }));
@@ -817,7 +853,7 @@ function Performance({ onSwitchSubPage }) {
             <h2>Outlet Visit &amp; Visit Performance (20 Visits · {granularity})</h2>
             {trendSeries.length > 0 && (
               <p style={{ lineHeight: 1.6 }}>
-                Outlet Visit: <b>{visitTierTotals.visits.toLocaleString()}</b> · Less 20 Visit: <b>{visitTierTotals.less20.toLocaleString()}</b> · Over 20 Visit: <b>{visitTierTotals.over20.toLocaleString()}</b> · Annual Leave: <b>{visitTierTotals.al.toLocaleString()}</b> · Wrong Plan: <b>{trendSeries.some((pt) => pt.wrong_plan != null) ? visitTierTotals.wrongPlan.toLocaleString() : "—"}</b> · Miss Report: <b>{visitTierTotals.miss.toLocaleString()}</b> · Finish Before 4:30 PM: <b>{trendSeries.some((pt) => pt.early_finish != null) ? visitTierTotals.early.toLocaleString() : "—"}</b> · Late Report (&gt; 8:30 AM): <b>{trendSeries.some((pt) => pt.late_report != null) ? visitTierTotals.late.toLocaleString() : "—"}</b>
+                Outlet Visit: <b>{visitTierTotals.visits.toLocaleString()}</b> · Less 20 Visit: <b>{visitTierTotals.less20.toLocaleString()}</b> · Over 20 Visit: <b>{visitTierTotals.over20.toLocaleString()}</b> · Annual Leave: <b>{visitTierTotals.al.toLocaleString()}</b> · Wrong Plan: <b>{trendSeries.some((pt) => pt.wrong_plan != null) ? visitTierTotals.wrongPlan.toLocaleString() : "—"}</b> · Miss Report: <b>{visitTierTotals.miss.toLocaleString()}</b> · Early Finish (before 5:00 PM ICT): <b>{trendSeries.some((pt) => pt.early_finish != null) ? visitTierTotals.early.toLocaleString() : "—"}</b> · Late Report (&gt; 8:30 AM): <b>{trendSeries.some((pt) => pt.late_report != null) ? visitTierTotals.late.toLocaleString() : "—"}</b>
               </p>
             )}
           </div>
@@ -881,7 +917,7 @@ function Performance({ onSwitchSubPage }) {
           <div>
             <h2>Compliance Analytics · All Regions</h2>
             <p>
-              {summary.length} regions · Late after 8:30 AM: <b>{regionTotals.late830.toLocaleString()}</b> · Finish before 5:00 PM: <b>{regionTotals.before5.toLocaleString()}</b> · Less than 20 visits: <b>{regionTotals.less20.toLocaleString()}</b>
+              {summary.length} regions · Late after 8:30 AM: <b>{regionTotals.late830.toLocaleString()}</b> · Early Finish (before 5:00 PM ICT): <b>{earlyFinishAvailable ? regionTotals.before5.toLocaleString() : "—"}</b> · Less than 20 visits: <b>{regionTotals.less20.toLocaleString()}</b>
             </p>
           </div>
           <div className="sa-recent-tools">
@@ -901,9 +937,9 @@ function Performance({ onSwitchSubPage }) {
                 <Bar dataKey="late_after_830" name="Late Report (> 8:30 AM)" fill="#f59e0b" radius={[4, 4, 0, 0]}>
                   <LabelList dataKey="late_after_830" position="top" offset={5} style={{ fontSize: 10, fontWeight: 700, fill: "#b45309", paintOrder: "stroke", stroke: "#ffffff", strokeWidth: 3 }} formatter={(v) => (v > 0 ? v : "")} />
                 </Bar>
-                <Bar dataKey="finish_before_5pm" name="Finish Before 4:30 PM" fill="#ef4444" radius={[4, 4, 0, 0]}>
+                {earlyFinishAvailable && <Bar dataKey="finish_before_5pm" name="Early Finish (before 5:00 PM ICT)" fill="#ef4444" radius={[4, 4, 0, 0]}>
                   <LabelList dataKey="finish_before_5pm" position="top" offset={5} style={{ fontSize: 10, fontWeight: 700, fill: "#b91c1c", paintOrder: "stroke", stroke: "#ffffff", strokeWidth: 3 }} formatter={(v) => (v > 0 ? v : "")} />
-                </Bar>
+                </Bar>}
                 <Bar dataKey="less_than_20_visits" name="Less Than 20 Visits" fill="#8b5cf6" radius={[4, 4, 0, 0]}>
                   <LabelList dataKey="less_than_20_visits" position="top" offset={5} style={{ fontSize: 10, fontWeight: 700, fill: "#6d28d9", paintOrder: "stroke", stroke: "#ffffff", strokeWidth: 3 }} formatter={(v) => (v > 0 ? v : "")} />
                 </Bar>
@@ -921,7 +957,7 @@ function Performance({ onSwitchSubPage }) {
                 <th>Active SO</th>
                 <th>Total Visits</th>
                 <th>Late Report (&gt; 8:30 AM)</th>
-                <th>Finish Before 5:00 PM</th>
+                <th>Early Finish (before 5:00 PM ICT)</th>
                 <th>Less Than 20 Visits</th>
               </tr>
             </thead>
@@ -943,7 +979,7 @@ function Performance({ onSwitchSubPage }) {
                       </td>
                       <td>
                         <span style={{ display: "inline-block", minWidth: 34, textAlign: "center", padding: "2px 8px", borderRadius: 999, fontWeight: 700, fontSize: 12, background: (r.finish_before_5pm || 0) > 0 ? "#fee2e2" : "#f1f5f9", color: (r.finish_before_5pm || 0) > 0 ? "#991b1b" : "#64748b" }}>
-                          {Number(r.finish_before_5pm || 0).toLocaleString()}
+                          {earlyFinishAvailable ? Number(r.finish_before_5pm || 0).toLocaleString() : "—"}
                         </span>
                       </td>
                       <td>
@@ -976,7 +1012,7 @@ function Performance({ onSwitchSubPage }) {
           <div>
             <h2>Compliance Analytics · All Dealers</h2>
             <p>
-              {filteredDealers.length} dealers · Late after 8:30 AM: <b>{dealerTotals.late830.toLocaleString()}</b> · Finish before 5:00 PM: <b>{dealerTotals.before5.toLocaleString()}</b> · Less than 20 visits: <b>{dealerTotals.less20.toLocaleString()}</b>
+              {filteredDealers.length} dealers · Late after 8:30 AM: <b>{dealerTotals.late830.toLocaleString()}</b> · Early Finish (before 5:00 PM ICT): <b>{earlyFinishAvailable ? dealerTotals.before5.toLocaleString() : "—"}</b> · Less than 20 visits: <b>{dealerTotals.less20.toLocaleString()}</b>
             </p>
           </div>
           <div className="sa-recent-tools">
@@ -998,7 +1034,7 @@ function Performance({ onSwitchSubPage }) {
                 <th>Active SO</th>
                 <th>Total Visits</th>
                 <th>Late Report (&gt; 8:30 AM)</th>
-                <th>Finish Before 5:00 PM</th>
+                <th>Early Finish (before 5:00 PM ICT)</th>
                 <th>Less Than 20 Visits</th>
               </tr>
             </thead>
@@ -1021,7 +1057,7 @@ function Performance({ onSwitchSubPage }) {
                       </td>
                       <td>
                         <span style={{ display: "inline-block", minWidth: 34, textAlign: "center", padding: "2px 8px", borderRadius: 999, fontWeight: 700, fontSize: 12, background: (r.finish_before_5pm || 0) > 0 ? "#fee2e2" : "#f1f5f9", color: (r.finish_before_5pm || 0) > 0 ? "#991b1b" : "#64748b" }}>
-                          {Number(r.finish_before_5pm || 0).toLocaleString()}
+                          {earlyFinishAvailable ? Number(r.finish_before_5pm || 0).toLocaleString() : "—"}
                         </span>
                       </td>
                       <td>
@@ -1052,7 +1088,10 @@ function Performance({ onSwitchSubPage }) {
   );
 }
 
-function Master() {
+function Master({ channel, onOpenPlan }) {
+  const horeca = channel === "horeca";
+  const rosterApi = (path = "") => `/api/v1/admin/roster${path}${channelQuery(channel)}`;
+  const [rosterAvailable, setRosterAvailable] = useState(!horeca);
   const [data, setData] = useState([]),
     [region, setRegion] = useState("All Regions"),
     [dealer, setDealer] = useState("All Dealers"),
@@ -1069,7 +1108,7 @@ function Master() {
     try {
       const payload = new FormData(); payload.append("file", file);
       const result = await adminApi("/api/v1/admin/roster/upload", {method:"POST",body:payload});
-      const {items} = await adminApi("/api/v1/admin/roster");
+      const {items} = await adminApi(rosterApi());
       setData(items.map(x=>({id:x.employee_id,name:x.real_name,telegram:x.telegram_id||"",username:x.username,region:x.region,dealer:x.dealer,role:x.position,active:x.active,source:x.source,statusMaster:x.status_master||"New Join",telegramGroup:x.telegram_group||"",reportedRegion:x.reported_region||"",reportedDealer:x.reported_dealer||"",lastReportAt:x.last_report_at||""})));
       setFeedback(`Master Sale updated: ${result.rows} employees imported from ${result.filename}.`);
     } catch(e) {setError(e.message)}
@@ -1079,25 +1118,25 @@ function Master() {
     if (!window.confirm(`Delete ${user.name} (${user.id}) from Master Sale?\nThis disables their account and hides them from the master. Historical check-ins will be preserved.`)) return;
     setError(""); setFeedback("");
     try {
-      await adminApi(`/api/v1/admin/roster/${encodeURIComponent(user.id)}`, {method:"DELETE"});
+      await adminApi(rosterApi(`/${encodeURIComponent(user.id)}`), {method:"DELETE"});
       setData(rows=>rows.filter(x=>x.id!==user.id));
       setFeedback(`${user.name} removed from Master Sale; historical reports preserved.`);
     } catch(e) {setError(e.message)}
   }
   useEffect(() => {
     let active = true;
-    adminApi("/api/v1/admin/roster")
-      .then(({items})=>{if(active)setData(items.map(x=>({id:x.employee_id,name:x.real_name,telegram:x.telegram_id||"",username:x.username,region:x.region,dealer:x.dealer,role:x.position,active:x.active,source:x.source,statusMaster:x.status_master|| (x.source==="excel"?"In Master":"New Join"),telegramGroup:x.telegram_group||"",reportedRegion:x.reported_region||"",reportedDealer:x.reported_dealer||"",lastReportAt:x.last_report_at||""})))} )
+    adminApi(rosterApi())
+      .then(({items, channel: resultChannel})=>{if(horeca && resultChannel !== "horeca") throw new Error("HORECA roster data is temporarily unavailable."); if(active){setRosterAvailable(true);setData(items.map(x=>({id:x.employee_id,name:x.real_name,telegram:x.telegram_id||"",username:x.username,region:x.region,dealer:x.dealer,role:x.position,active:x.active,source:x.source,statusMaster:x.status_master|| (x.source==="excel"?"In Master":"New Join"),telegramGroup:x.telegram_group||"",reportedRegion:x.reported_region||"",reportedDealer:x.reported_dealer||"",lastReportAt:x.last_report_at||""})))}} )
       .catch(e=>{if(active)setError(e.message)})
       .finally(()=>{if(active)setLoading(false)});
     return ()=>{active=false};
-  }, []);
+  }, [channel]);
   async function useReportedGroup(user) {
     if (!user.reportedRegion || !user.reportedDealer) return;
     setError("");
     try {
       const payload={employee_id:user.id,telegram_id:user.telegram?Number(user.telegram):null,real_name:user.name,username:user.username||"",region:user.reportedRegion,dealer:user.reportedDealer,position:user.role,active:user.active};
-      const result=await adminApi(`/api/v1/admin/roster/${encodeURIComponent(user.id)}`,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
+      const result=await adminApi(rosterApi(`/${encodeURIComponent(user.id)}`),{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
       setData(rows=>rows.map(x=>x.id===user.id?{...x,region:result.region,dealer:result.dealer}:x));
     } catch(e) { setError(e.message); }
   }
@@ -1115,6 +1154,11 @@ function Master() {
       (a, b) =>
         a.region.localeCompare(b.region) || a.dealer.localeCompare(b.dealer),
     );
+  const channelOptions = useMemo(() => Object.fromEntries(
+    [...new Set(data.map(row => row.region).filter(Boolean))].sort().map(region => [
+      region, [...new Set(data.filter(row => row.region === region).map(row => row.dealer).filter(Boolean))].sort(),
+    ])
+  ), [data]);
   const activeSales=data.filter(u=>u.active&&["SO","SS"].includes(String(u.role||"").toUpperCase()));
   const newJoinCount=activeSales.filter(u=>u.statusMaster==="New Join").length;
   const masterCount=activeSales.filter(u=>u.statusMaster==="In Master").length;
@@ -1122,16 +1166,19 @@ function Master() {
     <>
       <div className="section-title">
         <div>
-          <h2>Sale Employee Master</h2>
+          <h2>{horeca ? "Master Sale HORECA" : "Master Sale GT"}</h2>
+          {horeca && <p>Import the HORECA plan to populate this roster. Add a Telegram ID to link a rep when the workbook does not include it.</p>}
           
         </div>
         <div className="master-actions">
+        {horeca ? <button className="secondary" type="button" onClick={onOpenPlan}><UploadSimple /> Open Plan Sale HORECA</button> :
         <label className="primary upload-button" aria-label="Upload Master Sale Excel">
           <UploadSimple /> {uploading ? "Uploading…" : "Upload Master Sale"}
           <input type="file" accept=".xlsx" disabled={uploading} onChange={uploadMaster} />
-        </label>
+        </label>}
         <button
           className="primary"
+          disabled={!rosterAvailable}
           onClick={() => {
             setError("");
             setFeedback("");
@@ -1141,8 +1188,8 @@ function Master() {
               id: "",
               name: "",
               telegram: "",
-              region: "R1",
-              dealer: "CA1",
+              region: horeca ? "" : "R1",
+              dealer: horeca ? "" : "CA1",
               role: "SO",
               active: true,
             });
@@ -1161,7 +1208,7 @@ function Master() {
         <Metric name="Total Sale Master" value={loading?"Loading…":masterCount.toLocaleString()} />
       </div>
       <div className="panel controls master-controls">
-        <RegionDealerFilters {...{ region, setRegion, dealer, setDealer }} />
+        <RegionDealerFilters {...{ region, setRegion, dealer, setDealer }} options={horeca ? channelOptions : undefined} />
         <label className="field grow">
           <span>Search Employee</span>
           <input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Employee ID, name, Telegram ID…" />
@@ -1240,7 +1287,7 @@ function Master() {
                     <PencilSimple />
                   </button>
                   <button className="secondary compact" onClick={async()=>{
-                    try { const response=await adminApi(`/api/v1/admin/roster/${encodeURIComponent(u.id)}`,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({employee_id:u.id,telegram_id:u.telegram?Number(u.telegram):null,real_name:u.name,username:u.username||"",region:u.region,dealer:u.dealer,position:u.role,active:!u.active})});
+                    try { const response=await adminApi(rosterApi(`/${encodeURIComponent(u.id)}`),{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({employee_id:u.id,telegram_id:u.telegram?Number(u.telegram):null,real_name:u.name,username:u.username||"",region:u.region,dealer:u.dealer,position:u.role,active:!u.active})});
                       setData(rows=>rows.map(x=>x.id===u.id?{...x,active:response.active}:x));
                     } catch(e){setError(e.message)}
                   }}>{u.active?"Disable":"Enable"}</button>
@@ -1248,7 +1295,7 @@ function Master() {
                 </td>
               </tr>
             ))}
-            {!loading && !error && filtered.length === 0 && <tr><td className="empty" colSpan={11}>No employees match the current filters.</td></tr>}
+            {!loading && !error && filtered.length === 0 && <tr><td className="empty" colSpan={11}>{horeca && !data.length ? "Upload the HORECA plan to add employees here." : "No employees match the current filters."}</td></tr>}
           </tbody>
         </table>
       </div>
@@ -1300,6 +1347,10 @@ function Master() {
                   </label>
                 ))}
                 <label className="field"><span>Status</span><select value={edit.active===false?"Disabled":"Active"} onChange={e=>setEdit({...edit,active:e.target.value==="Active"})}><option>Active</option><option>Disabled</option></select></label>
+                {horeca ? <>
+                  <label className="field"><span>Region</span><input value={edit.region} onChange={e => setEdit({ ...edit, region: e.target.value })} /></label>
+                  <label className="field"><span>Dealer</span><input value={edit.dealer} onChange={e => setEdit({ ...edit, dealer: e.target.value })} /></label>
+                </> : <>
                 <label className="field">
                   <span>Region</span>
                   <select
@@ -1330,6 +1381,7 @@ function Master() {
                     ))}
                   </select>
                 </label>
+                </>}
                 <label className="field">
                   <span>Position</span>
                   <select
@@ -1379,7 +1431,7 @@ function Master() {
                     };
                     try {
                       const response = await adminApi(
-                        isEdit ? `/api/v1/admin/roster/${encodeURIComponent(targetId)}` : "/api/v1/admin/roster",
+                        rosterApi(isEdit ? `/${encodeURIComponent(targetId)}` : ""),
                         {
                           method: isEdit ? "PATCH" : "POST",
                           headers: { "Content-Type": "application/json" },
@@ -1436,34 +1488,65 @@ function Master() {
   );
 }
 
-function Plan() {
+function Plan({ initialChannel = "gt" }) {
+  const [channel, setChannel] = useState(initialChannel);
   const [view, setView] = useState("workbook");
   const [plan, setPlan] = useState({ latest: {}, items: [], dates: [], columns: [] });
   const [error, setError] = useState("");
-  const refresh = () => adminApi("/api/v1/admin/plans").then(setPlan).catch((e) => setError(e.message));
-  useEffect(() => { refresh(); }, []);
+  const refresh = () => adminApi(`/api/v1/admin/plans${channelQuery(channel)}`).then(data => {
+    if (channel === "horeca" && data.channel !== channel) throw new Error("Plan Sale HORECA is temporarily unavailable.");
+    setPlan(data);
+  });
+  useEffect(() => {
+    let active = true;
+    setPlan({ latest: {}, items: [], dates: [], columns: [] });
+    setError("");
+    adminApi(`/api/v1/admin/plans${channelQuery(channel)}`).then(data => {
+      if (!active) return;
+      if (channel === "horeca" && data.channel !== channel) throw new Error("Plan Sale HORECA is temporarily unavailable.");
+      setPlan(data);
+    }).catch(e => { if (active) setError(e.message); });
+    return () => { active = false; };
+  }, [channel]);
   return (
     <div className="plan-page">
+      <div className="plan-view-tabs sales-channel-tabs" role="group" aria-label="Plan Sale team">
+        {[["gt", "Plan Sale GT"], ["horeca", "Plan Sale HORECA"]].map(([id, label]) => (
+          <button key={id} type="button" className={channel === id ? "selected" : ""} aria-pressed={channel === id} onClick={() => {
+            if (channel !== id) {
+              setPlan({ latest: {}, items: [], dates: [], columns: [] });
+              setChannel(id);
+            }
+          }}>{label}</button>
+        ))}
+      </div>
       <div className="plan-view-tabs" role="tablist" aria-label="Plan SO pages">
         <button role="tab" aria-selected={view === "workbook"} className={view === "workbook" ? "selected" : ""} onClick={() => setView("workbook")}>Plan workbook</button>
         <button role="tab" aria-selected={view === "actual"} className={view === "actual" ? "selected" : ""} onClick={() => setView("actual")}>Actual Plan · All employees</button>
         <button role="tab" aria-selected={view === "alerts"} className={view === "alerts" ? "selected" : ""} onClick={() => setView("alerts")}>Alert Settings (By Day &amp; SO)</button>
       </div>
       {view === "actual" ? (
-        <ActualPlan api={adminApi} RegionDealerFilters={RegionDealerFilters} Metric={Metric} />
+        <ActualPlan key={channel} api={adminApi} channel={channel} RegionDealerFilters={RegionDealerFilters} Metric={Metric} />
       ) : view === "alerts" ? (
-        <PlanAlertRulesPanel plan={plan} />
+        <PlanAlertRulesPanel key={channel} plan={plan} channel={channel} />
       ) : (
-        <PlanWorkbook plan={plan} setPlan={setPlan} parentError={error} setParentError={setError} refreshPlan={refresh} />
+        <PlanWorkbook key={channel} channel={channel} plan={plan} setPlan={setPlan} parentError={error} setParentError={setError} refreshPlan={refresh} />
       )}
     </div>
   );
 }
-function PlanWorkbook({ plan, setPlan, parentError, setParentError, refreshPlan }) {
+function PlanWorkbook({ channel, plan, setPlan, parentError, setParentError, refreshPlan }) {
   const error = parentError;
   const setError = setParentError;
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
+  const [dateMode, setDateMode] = useState("workbook");
+  const [cycleStart, setCycleStart] = useState("");
+  const [preview, setPreview] = useState(null);
+  const parser = useRef(null);
+  const channelLabel = channel === "horeca" ? "HORECA" : "GT";
+  const planApi = (path = "") => `/api/v1/admin/plans${path}${channelQuery(channel)}`;
+  useEffect(() => () => parser.current?.terminate(), []);
   const [editMode, setEditMode] = useState(false);
   const [pendingEdits, setPendingEdits] = useState({});
   const [planDate, setPlanDate] = useState("All dates");
@@ -1496,10 +1579,10 @@ function PlanWorkbook({ plan, setPlan, parentError, setParentError, refreshPlan 
     if (!pendingList.length) return;
     setBusy(true); setError(""); setNotice("");
     try {
-      const res = await adminApi("/api/v1/admin/plans/update-cells", {
+      const res = await adminApi(planApi("/update-cells"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ changes: pendingList }),
+        body: JSON.stringify({ changes: pendingList, revision: plan.latest?.revision }),
       });
       setPendingEdits({});
       setEditMode(false);
@@ -1511,41 +1594,60 @@ function PlanWorkbook({ plan, setPlan, parentError, setParentError, refreshPlan 
       setBusy(false);
     }
   }
-  async function upload(event) {
-    const file = event.target.files?.[0]; event.target.value = "";
+  function previewUpload(event) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
     if (!file) return;
+    setPreview(null); setBusy(true); setError(""); setNotice("");
+    const worker = new Worker(new URL("./planExcel.worker.js", import.meta.url), { type: "module" });
+    parser.current = worker;
+    const finish = (result) => {
+      worker.terminate();
+      parser.current = null;
+      setBusy(false);
+      if (result.error) setError(result.error);
+      else setPreview(result.plan);
+    };
+    worker.onmessage = ({ data }) => finish(data);
+    worker.onerror = () => finish({ error: "The workbook could not be read. Try reopening it in Excel and saving a fresh copy." });
+    worker.postMessage({ file, options: { channel, cycleStart: dateMode === "cycle" ? cycleStart : "", rosterOnly: dateMode === "roster" } });
+  }
+  async function saveUpload() {
+    if (!preview) return;
     setBusy(true); setError(""); setNotice("");
+    const { warnings, employee_count, ...payload } = preview;
     try {
-      let result;
-      try {
-        const parsed = await parsePlanWorkbookFile(file);
-        result = await adminApi("/api/v1/admin/plans/upload-json", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(parsed),
-        });
-      } catch (kvErr) {
-        if (String(kvErr?.message || "").includes("404") || String(kvErr?.message || "").includes("405") || String(kvErr?.message || "").includes("Not Found")) {
-          const form = new FormData(); form.append("file", file);
-          result = await adminApi("/api/v1/admin/plans/upload", { method: "POST", body: form });
-        } else {
-          throw kvErr;
-        }
+      const result = await adminApi(planApi("/upload-json"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!result.ok || !result.latest || (channel === "horeca" && result.channel !== channel)) {
+        throw new Error("The plan was not saved. Keep this preview and try again.");
       }
-      setPlan(await adminApi("/api/v1/admin/plans"));
-      setPlanDate("All dates");setPlanRegion("All Regions");setPlanDealer("All Dealers");setPlanSearch("");setPage(0);
-      setNotice(`Plan uploaded (${result.storage === "d1_compact_state" ? `Compact D1 · ${result.d1_rows_written || 0} rows written` : result.storage === "kv" ? "Cloudflare KV · 0 D1 rows written" : "Database"}): ${Number(result.latest?.commune_rows||0).toLocaleString()} commune rows and ${Number(result.rows).toLocaleString()} scheduled date cells.`);
-    } catch (e) { setError(e.message); }
-    finally { setBusy(false); }
+      setPlan({ ...payload, latest: result.latest, channel });
+      setPreview(null); setEditMode(false); setPendingEdits({});
+      setPlanDate("All dates"); setPlanRegion("All Regions"); setPlanDealer("All Dealers"); setPlanSearch(""); setPage(0);
+      const visits = Number(result.rows);
+      setNotice(`Saved ${channelLabel} plan for ${employee_count.toLocaleString()} ${employee_count === 1 ? "employee" : "employees"} with ${visits.toLocaleString()} scheduled ${visits === 1 ? "visit" : "visits"}.`);
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
   }
   async function removeOldPlan() {
-    if (!window.confirm("Remove all old Plan Sale data from the database and dashboard?\nThis clears the current plan workbook and scheduled plan targets. You can upload a new Excel plan anytime.")) return;
+    if (!window.confirm(`Clear the current ${channelLabel} workbook and its scheduled dates? Other plan cycles and the sales roster will be kept.`)) return;
     setBusy(true); setError(""); setNotice("");
     try {
-      const result = await adminApi("/api/v1/admin/plans", { method: "DELETE" });
+      const result = await adminApi(planApi(), {
+        method: "DELETE", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ revision: plan.latest?.revision }),
+      });
+      if (!result.cleared) throw new Error("The workbook was not cleared.");
       setPlan({ latest: {}, items: [], dates: [], columns: [] });
       setPlanDate("All dates"); setPlanRegion("All Regions"); setPlanDealer("All Dealers"); setPlanSearch(""); setPage(0);
-      setNotice(`Old Plan Sale data removed (${Number(result?.deleted_plan_rows || 0).toLocaleString()} plan rows cleared).`);
+      setNotice(`Cleared the current ${channelLabel} workbook.`);
     } catch (e) { setError(e.message); }
     finally { setBusy(false); }
   }
@@ -1570,19 +1672,16 @@ function PlanWorkbook({ plan, setPlan, parentError, setParentError, refreshPlan 
     {key:"#ws/ds",label:"#WS/DS",type:"data"},
     {key:"#horeca outlet",label:"#HORECA OUTLET",type:"data"},
   ];
-  const scheduleDateList = planDate === "All dates"
-    ? dateOptions.filter((d) => {
-        // Show all active schedule dates (up to the last scheduled date + 2 days so trailing empty hidden cols don't clutter)
-        return true;
-      })
-    : [planDate];
+  const workbookColumns = Array.isArray(plan.columns) ? plan.columns.filter(column => column?.key && column.type !== "schedule") : [];
+  const dataColumns = workbookColumns.length ? workbookColumns : corePlanColumns;
+  const scheduleDateList = planDate === "All dates" ? dateOptions : [planDate];
   const scheduleColumns = scheduleDateList.map((day) => {
     const dt = new Date(`${day}T00:00:00Z`);
     const dayNum = Number.isNaN(dt.getTime()) ? day.slice(-2) : String(dt.getUTCDate());
     const wk = Number.isNaN(dt.getTime()) ? "" : ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][dt.getUTCDay()];
     return { key: day, label: dayNum, weekday: wk, isSunday: wk === "Sun", fullDate: day, type: "schedule" };
   });
-  const columns=[...corePlanColumns, ...scheduleColumns];
+  const columns=[...dataColumns, ...scheduleColumns];
   const getValue=(row,key)=>row.values?.[key]??"";
   const isScheduledMark=mark=>!(["","0","no","off","-","al"].includes(String(mark??"").trim().toLowerCase()));
   const regionOptions=[...new Set(itemRows.map(x=>getValue(x,"region")).filter(Boolean))].sort();
@@ -1591,7 +1690,7 @@ function PlanWorkbook({ plan, setPlan, parentError, setParentError, refreshPlan 
   const visibleRows=itemRows.filter(x=>(planRegion==="All Regions"||getValue(x,"region")===planRegion)
     &&(planDealer==="All Dealers"||getValue(x,"dealer")===planDealer)
     &&(planDate==="All dates"||isScheduledMark(x.schedule?.[planDate]))
-    &&(!normalizedSearch||corePlanColumns.map(column=>getValue(x,column.key)).join(" ").toLowerCase().includes(normalizedSearch)));
+    &&(!normalizedSearch||dataColumns.map(column=>getValue(x,column.key)).join(" ").toLowerCase().includes(normalizedSearch)));
   const pageCount=Math.max(1,Math.ceil(visibleRows.length/pageSize));
   const currentPage=Math.min(page,pageCount-1);
   const pageRows=visibleRows.slice(currentPage*pageSize,(currentPage+1)*pageSize);
@@ -1615,22 +1714,28 @@ function PlanWorkbook({ plan, setPlan, parentError, setParentError, refreshPlan 
   ];
   const frozenMeta = {};
   let frozenLeft = 0;
-  FROZEN_PLAN_COLS.forEach((fc, idx) => {
-    frozenMeta[fc.key] = { left: frozenLeft, width: fc.width, isLast: idx === FROZEN_PLAN_COLS.length - 1 };
+  const fixedColumns = [];
+  for (const [index, column] of FROZEN_PLAN_COLS.entries()) {
+    if (dataColumns[index]?.key !== column.key) break;
+    fixedColumns.push(column);
+  }
+  fixedColumns.forEach((fc, idx) => {
+    frozenMeta[fc.key] = { left: frozenLeft, width: fc.width, isLast: idx === fixedColumns.length - 1 };
     frozenLeft += fc.width;
   });
   return (
     <>
       <div className="section-title">
         <div>
-          <h2>Current Sale Plan</h2>
+          <h2>Latest Sale Plan · {channelLabel}</h2>
+          {plan.latest?.filename && <p>{plan.latest.filename}{plan.latest.min_date ? ` · ${plan.latest.min_date} to ${plan.latest.max_date}` : " · Roster only"}</p>}
           
         </div>
         <div className="master-actions">
           <button
             type="button"
             className={editMode ? "primary" : "secondary"}
-            disabled={busy || itemRows.length === 0}
+            disabled={busy || itemRows.length === 0 || !dateOptions.length}
             onClick={() => {
               if (editMode) { setEditMode(false); setPendingEdits({}); }
               else { setEditMode(true); setNotice("Edit Mode ON — click any schedule date cell to cycle RWS / ALL / HOR / R / Blank, then click Save Edits."); }
@@ -1648,14 +1753,43 @@ function PlanWorkbook({ plan, setPlan, parentError, setParentError, refreshPlan 
             className="secondary master-delete"
             disabled={busy || (itemRows.length === 0 && !plan.latest?.filename && !plan.latest?.batch)}
             onClick={removeOldPlan}
-            title="Remove all old Plan Sale data from database and dashboard"
+            title="Clear this workbook and its covered dates"
           >
-            <Trash /> Remove Old Plan
+            <Trash /> Clear current workbook
           </button>
-          <label className="primary upload-button"><UploadSimple /> {busy ? "Uploading and validating…" : "Upload Excel Plan"}<input type="file" accept=".xlsx" disabled={busy} onChange={upload} /></label>
         </div>
       </div>
-      {error && <p className="api-error" role="alert">{error}</p>}{notice && <p className="api-success">{notice}</p>}
+      {error && <p className="api-error" role="alert">{error}</p>}{notice && <p className="api-success" role="status">{notice}</p>}
+      <div className="panel plan-upload-panel">
+        <div className="plan-upload-fields">
+          <label className="field"><span>Import dates</span>
+            <select value={dateMode} disabled={busy || Boolean(preview)} onChange={e => setDateMode(e.target.value)}>
+              <option value="workbook">Use workbook dates</option>
+              <option value="cycle">Set a two-week cycle</option>
+              {channel === "horeca" && <option value="roster">HORECA roster only</option>}
+            </select>
+          </label>
+          {dateMode === "cycle" && <label className="field"><span>Cycle start date (ICT)</span>
+            <input type="date" value={cycleStart} disabled={busy || Boolean(preview)} onChange={e => setCycleStart(e.target.value)} />
+          </label>}
+          <label className="primary upload-button"><UploadSimple /> {busy && !preview ? "Reading workbook…" : "Choose Excel workbook"}
+            <input type="file" accept=".xlsx,.xls,.xlsm" disabled={busy || Boolean(preview) || (dateMode === "cycle" && !cycleStart)} onChange={previewUpload} />
+          </label>
+        </div>
+        {dateMode === "cycle" && <p>The cycle runs for 14 days. Upload the next workbook ahead of time to keep each date on its own schedule.</p>}
+        {preview && <div className="plan-upload-preview" role="status">
+          <div>
+            <strong>{preview.filename}</strong>
+            <p>{preview.dates.length ? `${preview.dates[0]} to ${preview.dates.at(-1)} · ` : "Roster only · "}{preview.employee_count.toLocaleString()} employees · {preview.items.length.toLocaleString()} rows · {preview.latest.rows.toLocaleString()} scheduled visits</p>
+            {preview.dates.length > 0 && <p>Saving replaces the {channelLabel} schedule for the dates in this preview.</p>}
+            {preview.warnings.map(warning => <p key={warning}>{warning}</p>)}
+          </div>
+          <div className="plan-upload-fields">
+            <button type="button" className="secondary" disabled={busy} onClick={() => setPreview(null)}>Cancel</button>
+            <button type="button" className="primary" disabled={busy} onClick={saveUpload}><UploadSimple /> {busy ? "Saving…" : `Save ${channelLabel} plan`}</button>
+          </div>
+        </div>}
+      </div>
 
       <div className="panel plan-filter-tools">
         <label className="field"><span>Scheduled visit date</span><SearchableSelect placeholder="Search date…" value={planDate} onChange={e=>{setPlanDate(e.target.value);setPage(0)}}><option>All dates</option>{dateOptions.map(day=><option key={day} value={day}>{day}</option>)}</SearchableSelect></label>
@@ -1664,7 +1798,7 @@ function PlanWorkbook({ plan, setPlan, parentError, setParentError, refreshPlan 
         <label className="field plan-search"><span>Find a plan row</span><input value={planSearch} onChange={e=>{setPlanSearch(e.target.value);setPage(0)}} placeholder="Employee ID, name, district, commune…"/></label>
       </div>
       <div className="panel table-wrap plan-table-wrap" style={{ marginTop: 16 }}>
-        <div className="panel-head plan-table-head"><div><h2>Plan communes</h2></div></div>
+        <div className="panel-head plan-table-head"><div><h2>{channel === "horeca" ? "Plan outlets and communes" : "Plan communes"}</h2></div></div>
         <div style={{ overflowX: "auto", overflowY: "auto", maxHeight: "72vh", width: "100%", position: "relative" }}>
         <table className="data-table plan-wide-table" style={{ borderCollapse: "separate", borderSpacing: 0 }}>
           <thead>
@@ -2887,7 +3021,8 @@ function ALPage() {
 export default function App() {
   const [session, setSession] = useState(null);
   const [authLoading, setAuthLoading] = useState(true);
-  const [page, setPage] = useState("Live Map Check In");
+  const [page, setPage] = useState("Map GT");
+  const [initialPlanChannel, setInitialPlanChannel] = useState("gt");
   const [mapTarget, setMapTarget] = useState(null);
   const [apiHealth, setApiHealth] = useState("checking");
 
@@ -2926,9 +3061,7 @@ export default function App() {
           setSession(fresh);
           if (fresh.status === "approved" && Array.isArray(fresh.allowed_pages) && fresh.allowed_pages.length) {
             setPage((cur) => {
-              const allowed =
-                fresh.allowed_pages.includes(cur) ||
-                ((cur === "Performance Commune" || cur === "Performance Monthly" || cur === "Performance Comparison" || cur === "Performance Plan Coverage") && fresh.allowed_pages.includes("Performance"));
+              const allowed = fresh.allowed_pages.includes(permissionPage(cur));
               return allowed ? cur : fresh.allowed_pages[0];
             });
           }
@@ -2938,9 +3071,7 @@ export default function App() {
     return () => clearInterval(timer);
   }, [session?.authenticated, session?.status]);
 
-  const isPageAllowed = (p) =>
-    allowedPages.includes(p) ||
-    ((p === "Performance Commune" || p === "Performance Monthly" || p === "Performance Comparison" || p === "Performance Plan Coverage") && allowedPages.includes("Performance"));
+  const isPageAllowed = (candidate) => allowedPages.includes(permissionPage(candidate));
 
   // Enforce per-user allowed_pages
   useEffect(() => {
@@ -3088,10 +3219,13 @@ export default function App() {
     );
   }
 
-  const effectivePage = isPageAllowed(page) ? page : allowedPages[0];
+  const visiblePage = isPageAllowed(page) ? page : allowedPages[0];
+  const effectivePage = TEAM_SUBPAGES[visiblePage]?.[0]?.[0] || visiblePage;
+  const pageGroup = permissionPage(effectivePage);
+  const mapPage = pageGroup === "Live Map Check In";
   const content =
-    effectivePage === "Live Map Check In" ? (
-      <LiveMap target={mapTarget} />
+    mapPage ? (
+      <LiveMap target={effectivePage === "Map GT" ? mapTarget : null} channel={effectivePage === "Map HORECA" ? "horeca" : "gt"} />
     ) : effectivePage === "CCTV Overview" ? (
       <CctvOverviewPage onOpenMap={() => setPage("CCTV Map")} />
     ) : effectivePage === "CCTV Map" ? (
@@ -3106,10 +3240,10 @@ export default function App() {
       <PerformanceComparisonPage onSwitchSubPage={setPage} />
     ) : effectivePage === "Performance Plan Coverage" ? (
       <PerformancePlanCoveragePage onSwitchSubPage={setPage} />
-    ) : effectivePage === "Master Sale" ? (
-      <Master />
+    ) : pageGroup === "Master Sale" ? (
+      <Master channel={effectivePage === "Master Sale HORECA" ? "horeca" : "gt"} onOpenPlan={() => { setInitialPlanChannel("horeca"); setPage("Plan Sale"); }} />
     ) : effectivePage === "Plan Sale" ? (
-      <Plan />
+      <Plan initialChannel={initialPlanChannel} />
     ) : effectivePage === "AL" ? (
       <ALPage />
     ) : effectivePage === "Report GP" ? (
@@ -3127,14 +3261,14 @@ export default function App() {
           page={effectivePage}
           apiHealth={apiHealth}
           isAdmin={hasSoAccess}
-          onOpenAlert={item => { setMapTarget({ ...item, nonce: Date.now() }); setPage("Live Map Check In"); }}
+          onOpenAlert={item => { setMapTarget({ ...item, nonce: Date.now() }); setPage("Map GT"); }}
         />
         <div className="content">
           
           <AnimatePresence mode="wait">
             <motion.div
-              className={`workspace-page page-${effectivePage.toLowerCase().replaceAll(' ', '-')}`}
-              key={`${effectivePage}:${effectivePage === "Live Map Check In" ? mapTarget?.nonce || 0 : 0}`}
+              className={`workspace-page page-${pageGroup.toLowerCase().replaceAll(' ', '-')}`}
+              key={`${effectivePage}:${effectivePage === "Map GT" ? mapTarget?.nonce || 0 : 0}`}
               initial={{ opacity: 0, y: 7 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -5 }}

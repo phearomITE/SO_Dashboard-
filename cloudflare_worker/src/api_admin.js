@@ -15,6 +15,8 @@ import {
   getCentralTopicId,
   getKhmerHolidaysPause,
   getQuestionSettings,
+  EARLY_FINISH_CUTOFF,
+  isEarlyFinish,
   getState,
   getStatesByPrefix,
   getWorkingDays,
@@ -35,7 +37,9 @@ import {
 import { DEALER_REGIONS, isCambodiaCoord, isReporter, normalizePosition } from "./rules.js";
 import { clearSnapshotCache, loadDealers } from "./api_dashboard.js";
 import { getD1StorageReport, purgeOldD1Logs } from "./cron.js";
-import { tgCall } from "./telegram.js";
+import { clearHorecaRosterCache, clearTelegramPlanCache, tgCall } from "./telegram.js";
+import { eventSalesChannel, GT, HORECA, horecaGroupInfo, HORECA_GROUP_PREFIX, loadHorecaRoster, prepareHorecaGroupFromEvent, renameHorecaRosterItem, requestSalesChannel, storeHorecaRosterEdit } from "./sales_channel.js";
+import { buildPlanDayRows, isPlanDate, isScheduledPlanMark, planKeys, readPlanDays, readPlanTargetsForDate, savePlanCellEdits, savePlanUpload, validatePlanUpload } from "./plan_store.js";
 
 const POSITIONS = new Set(["SO", "SS", "SA", "SL", "ASM", "HOS"]);
 
@@ -75,7 +79,7 @@ async function loadRefMaps(db, regFilter = null, dlrFilter = null) {
   const excludedChats = new Set(EXCLUDED_CHAT_IDS);
   for (const g of gRes.results || []) {
     groupById.set(Number(g.id), g);
-    if (isTestGroup(g.title, g.code)) excludedChats.add(Number(g.id));
+    if (isTestGroup(g.title, g.code) || horecaGroupInfo(g.title, g.code)) excludedChats.add(Number(g.id));
     else if (g.active && g.code) groupByCode.set(String(g.code).toUpperCase(), g);
   }
   const ctrlByCode = new Map();
@@ -202,7 +206,8 @@ async function handlePerformance(request, env) {
   const dlrFilter = url.searchParams.get("dealer")?.trim().toUpperCase() || null;
   const summaryOnly = url.searchParams.get("summary") === "1";
 
-  const perfCacheKey = `perf_v3:${start}:${end}:${regFilter || ""}:${dlrFilter || ""}:${summaryOnly ? "s" : "f"}:${today}`;
+  const nowIctHm = formatIctTimestamp().slice(11, 16);
+  const perfCacheKey = `perf_v4:${start}:${end}:${regFilter || ""}:${dlrFilter || ""}:${summaryOnly ? "s" : "f"}:${today}:${nowIctHm >= EARLY_FINISH_CUTOFF ? "closed" : "open"}`;
   const perfTtlSec = isReadSaverActive() ? 600 : end >= today ? 180 : 1800;
   const memHit = PERF_CACHE.get(perfCacheKey);
   if (memHit && Date.now() - memHit.ts < perfTtlSec * 1000) {
@@ -242,7 +247,7 @@ async function handlePerformance(request, env) {
               json_extract(data, '$.route.distance_km') AS km,
               COALESCE(json_extract(data, '$.plan_check.status'), json_extract(data, '$.plan_check')) AS plan_status,
               json_extract(data, '$.wrong_plan_reason') AS wp_reason
-       FROM so_events_v1 WHERE kind = 'pin' AND at >= ? AND at < ?`
+       FROM so_events_v1 WHERE kind = 'pin' AND at >= ? AND at < ? AND COALESCE(json_extract(data, '$.sales_channel'), 'gt') = 'gt'`
     : `SELECT chat, uid, at,
               json_extract(data, '$.lat') AS lat,
               json_extract(data, '$.lon') AS lon,
@@ -258,7 +263,7 @@ async function handlePerformance(request, env) {
               json_extract(data, '$.route.distance_km') AS km,
               COALESCE(json_extract(data, '$.plan_check.status'), json_extract(data, '$.plan_check')) AS plan_status,
               json_extract(data, '$.wrong_plan_reason') AS wp_reason
-       FROM so_events_v1 WHERE kind = 'pin' AND at >= ? AND at < ?`;
+       FROM so_events_v1 WHERE kind = 'pin' AND at >= ? AND at < ? AND COALESCE(json_extract(data, '$.sales_channel'), 'gt') = 'gt'`;
 
   const [ref, pinsRes, missRes, leavesRes, planDayStates] = await Promise.all([
     loadRefMaps(db, regFilter, dlrFilter),
@@ -274,7 +279,7 @@ async function handlePerformance(request, env) {
       .bind(startTs, endTs)
       .all(),
     db.prepare("SELECT uid, employee, start, end FROM so_leave_v1 WHERE start < ? AND end > ?").bind(endTs, startTs).all(),
-    getStatesByPrefix(db, "cf_plan_by_day:").catch(() => ({})),
+    readPlanDays(db, planKeys(GT), start, end).catch(() => ({})),
   ]);
 
   const { groupById, groupByCode, excludedChats, ctrlByCode, rosterList, rosterByEmp, rosterByUid } = ref;
@@ -568,7 +573,6 @@ async function handlePerformance(request, env) {
       if (cn) planSetByEmpDay.get(pk).add(cn);
     }
   }
-  const nowIctHm = formatIctTimestamp().slice(11, 16);
   for (const st of personDayStats.values()) {
     const rUp = st.region;
     const rdKey = st.rdKey;
@@ -579,8 +583,7 @@ async function handlePerformance(request, env) {
       dlrLate830[rdKey] = (dlrLate830[rdKey] || 0) + 1;
       dayLateReport[st.day] = (dayLateReport[st.day] || 0) + 1;
     }
-    const canCheckEarly = !(st.day === today && nowIctHm < "16:30");
-    if (canCheckEarly && st.lastTime && st.lastTime < "16:30:00") {
+    if (isEarlyFinish(st.lastTime, st.day, today, nowIctHm)) {
       regFinishBefore5[rUp] = (regFinishBefore5[rUp] || 0) + 1;
       dlrFinishBefore5[rdKey] = (dlrFinishBefore5[rdKey] || 0) + 1;
       dayEarlyFinish[st.day] = (dayEarlyFinish[st.day] || 0) + 1;
@@ -794,6 +797,7 @@ async function handlePerformance(request, env) {
     },
     active_roster: rosterList.length,
     al_estimate: totalAlDays || Math.max(0, rosterList.length - activeSaleAll.size),
+    early_finish_cutoff: EARLY_FINISH_CUTOFF,
     timeline,
     checkin_series: summaryOnly ? [] : mapSeries(checkinCube, false),
     miss_series: summaryOnly ? [] : mapSeries(missCube, false),
@@ -844,6 +848,7 @@ async function handlePerformanceMonthly(request, env) {
                 MIN(substr(at, 12, 5)) AS start_hm, MAX(substr(at, 12, 5)) AS finish_hm
          FROM so_events_v1
          WHERE kind = 'pin' AND at >= ? AND at < ? AND chat != -1004303041907
+           AND COALESCE(json_extract(data, '$.sales_channel'), 'gt') = 'gt'
          GROUP BY substr(at, 1, 10), chat, uid`
       )
       .bind(startTs, endTs)
@@ -907,8 +912,9 @@ async function handlePerformanceMonthly(request, env) {
   }
 
   const rows = [];
-  const totals = { less_20_visit: 0, over_20_visit: 0, total_visit: 0, late_visit_830: 0, early_visit_430: 0 };
+  const totals = { less_20_visit: 0, over_20_visit: 0, total_visit: 0, late_visit_830: 0, early_finish: 0 };
 
+  const nowHm = formatIctTimestamp().slice(11, 16);
   const sortedRoster = [...rosterList]
     .filter((r) => (!regFilter || r.region === regFilter) && (!dlrFilter || r.dealer === dlrFilter))
     .sort((a, b) => a.region.localeCompare(b.region) || a.dealer.localeCompare(b.dealer) || a.name.localeCompare(b.name));
@@ -916,7 +922,7 @@ async function handlePerformanceMonthly(request, env) {
   for (const r of sortedRoster) {
     const uid = Number(r.uid || 0);
     const empKey = String(r.employee || "").trim().toLowerCase();
-    let less20 = 0, over20 = 0, totalV = 0, late830 = 0, early430 = 0;
+    let less20 = 0, over20 = 0, totalV = 0, late830 = 0, earlyFinish = 0;
     const dayMap = {};
     for (let d = 1; d <= daysInMonth; d++) {
       const rec = uid ? byUidDay.get(`${uid}:${d}`) : null;
@@ -926,8 +932,9 @@ async function handlePerformanceMonthly(request, env) {
         else over20++;
         if (rec.s && rec.s > "08:30") late830++;
         const dayIsoStr = `${monthStr}-${pad2(d)}`;
-        if (rec.f && rec.f < "16:30" && !(dayIsoStr === today && formatIctTimestamp().slice(11, 16) < "16:30")) early430++;
-        dayMap[d] = { v: rec.v, s: rec.s, f: rec.f };
+        const early = isEarlyFinish(rec.f, dayIsoStr, today, nowHm);
+        if (early) earlyFinish++;
+        dayMap[d] = { v: rec.v, s: rec.s, f: rec.f, early_finish: early };
       } else if ((uid && alByUid.has(`${uid}:${d}`)) || (empKey && alByEmp.has(`${empKey}:${d}`))) {
         dayMap[d] = { v: 0, s: "", f: "", al: true };
       }
@@ -936,7 +943,7 @@ async function handlePerformanceMonthly(request, env) {
     totals.over_20_visit += over20;
     totals.total_visit += totalV;
     totals.late_visit_830 += late830;
-    totals.early_visit_430 += early430;
+    totals.early_finish += earlyFinish;
     rows.push({
       region: r.region,
       dealer: r.dealer,
@@ -947,7 +954,7 @@ async function handlePerformanceMonthly(request, env) {
       over_20_visit: over20,
       total_visit: totalV,
       late_visit_830: late830,
-      early_visit_430: early430,
+      early_finish: earlyFinish,
       days: dayMap,
     });
   }
@@ -955,6 +962,7 @@ async function handlePerformanceMonthly(request, env) {
   return jsonResp({
     month: monthStr,
     month_label: monthLabel,
+    early_finish_cutoff: EARLY_FINISH_CUTOFF,
     days_in_month: daysInMonth,
     days,
     totals,
@@ -996,6 +1004,7 @@ async function handlePerformanceComparison(request, env) {
                 COUNT(*) AS visits, MIN(substr(at, 12, 5)) AS start_hm, MAX(substr(at, 12, 5)) AS finish_hm
          FROM so_events_v1
          WHERE kind = 'pin' AND at >= ? AND at < ? AND chat != -1004303041907
+           AND COALESCE(json_extract(data, '$.sales_channel'), 'gt') = 'gt'
          GROUP BY substr(at, 1, 10), chat, uid`
       )
       .bind(startTs, endTs)
@@ -1094,7 +1103,7 @@ async function handlePerformanceComparison(request, env) {
       ensureReg("late_830", rec.reg)[idx] += 1;
       ensureDlr("late_830", rec.reg, rec.dlr)[idx] += 1;
     }
-    if (rec.f && rec.f < "16:30" && !(dayStr === today && nowIctHmComp < "16:30")) {
+    if (isEarlyFinish(rec.f, dayStr, today, nowIctHmComp)) {
       ensureReg("finish_before_5pm", rec.reg)[idx] += 1;
       ensureDlr("finish_before_5pm", rec.reg, rec.dlr)[idx] += 1;
     }
@@ -1194,6 +1203,7 @@ async function handlePerformanceComparison(request, env) {
   return jsonResp({
     year,
     active_months: activeMonths,
+    early_finish_cutoff: EARLY_FINISH_CUTOFF,
     latest_month: latestMonth,
     prev_month: prevMonth,
     by_region: {
@@ -1252,6 +1262,7 @@ async function handlePerformancePlanCoverage(request, env) {
                 MAX(NULLIF(trim(COALESCE(json_extract(data, '$.wrong_plan_reason'), '')), '')) AS remark
          FROM so_events_v1
          WHERE kind = 'pin' AND at >= ? AND at < ? AND chat != -1004303041907
+           AND COALESCE(json_extract(data, '$.sales_channel'), 'gt') = 'gt'
          GROUP BY substr(at, 1, 10), chat, uid`
       )
       .bind(startTs, endTs)
@@ -1828,326 +1839,132 @@ async function handleFirstCheckAlerts(env) {
   });
 }
 
-// --- 6. PLANS & ACTUAL PLAN (Compact D1 state + in-memory response cache) ---
-let PLAN_RESPONSE_CACHE = { ts: 0, json: null };
-
-function invalidatePlanCache() {
-  PLAN_RESPONSE_CACHE = { ts: 0, json: null };
-}
-
-async function handleGetPlans(env) {
-  if (PLAN_RESPONSE_CACHE.json && Date.now() - PLAN_RESPONSE_CACHE.ts < 5 * 60 * 1000) {
-    return new Response(PLAN_RESPONSE_CACHE.json, {
-      status: 200,
-      headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Plan-Cache": "HIT-MEM" },
-    });
-  }
-  if (env.SO_CACHE) {
-    try {
-      const [kvLatestRaw, kvCleared] = await Promise.all([
-        env.SO_CACHE.get("plan_kv:latest"),
-        env.SO_CACHE.get("plan_kv:cleared"),
-      ]);
-      if (kvLatestRaw) {
-        const meta = parseJson(kvLatestRaw, {});
-        const kvGridRaw = await env.SO_CACHE.get("plan_kv:grid");
-        const grid = parseJson(kvGridRaw, {});
-        const body = JSON.stringify({
-          latest: meta.latest || {},
-          items: Array.isArray(grid.items) ? grid.items : [],
-          dates: Array.isArray(meta.dates) ? meta.dates : [],
-          columns: Array.isArray(meta.columns) ? meta.columns : [],
-          storage: "kv",
-        });
-        PLAN_RESPONSE_CACHE = { ts: Date.now(), json: body };
-        return new Response(body, { status: 200, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" } });
-      }
-      if (kvCleared === "1") {
-        return jsonResp({ latest: {}, items: [], dates: [], columns: [], storage: "kv" });
-      }
-    } catch {
-      // Fall through to D1
-    }
-  }
-  const db = env.DB;
-  const [latest, targetsState, meta] = await Promise.all([
-    getState(db, "plan_latest", {}),
-    getState(db, "cf_plan_targets", {}),
-    getState(db, "cf_plan_grid_meta", {}),
+// --- 6. PLANS & ACTUAL PLAN ---
+async function loadPlanWorkbook(db, keys) {
+  const [latest, targets, gridMeta, states] = await Promise.all([
+    getState(db, keys.latest, {}),
+    getState(db, keys.targets, {}),
+    getState(db, keys.gridMeta, {}),
+    getStatesByPrefix(db, keys.grid),
   ]);
-  const chunks = Number(meta.chunks || 0);
-  const items = [];
-  if (chunks > 0) {
-    const gridStates = await getStatesByPrefix(db, "cf_plan_grid:");
-    for (let i = 0; i < chunks; i++) {
-      const rows = gridStates[`cf_plan_grid:${i}`]?.rows || [];
-      items.push(...rows);
-    }
-  }
-  const body = JSON.stringify({
-    latest,
-    items,
-    dates: targetsState.dates || [],
-    columns: targetsState.columns || [],
-    storage: "d1",
-  });
-  PLAN_RESPONSE_CACHE = { ts: Date.now(), json: body };
-  return new Response(body, { status: 200, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" } });
+  const chunks = Array.from({ length: Number(gridMeta.chunks || 0) }, (_, i) => states[keys.grid + i]?.rows || []);
+  return { latest, targets, chunks };
 }
 
-async function handleUploadPlanJson(request, env, actor) {
-  const db = env.DB;
-  if (!db) return errResp("D1 database binding is not configured.", 500);
-  const body = await request.json().catch(() => null);
-  if (!body || !Array.isArray(body.items) || !body.items.length || !Array.isArray(body.dates) || !body.dates.length) {
-    return errResp("Invalid plan payload (items and dates arrays required).", 422);
-  }
-  const byDay = body.by_day && typeof body.by_day === "object" ? body.by_day : {};
-  const newDays = Object.keys(byDay).sort();
-
-  const latest = {
-    ...(body.latest || {}),
-    filename: String(body.filename || body.latest?.filename || "Uploaded_Plan.xlsx"),
-    uploaded_at: formatIctIso(),
-    commune_rows: body.items.length,
-    rows: Number(body.latest?.rows || newDays.reduce((s, d) => s + (byDay[d]?.length || 0), 0)),
-    min_date: body.dates[0],
-    max_date: body.dates[body.dates.length - 1],
-  };
-
-  // Store compact chunked plan in D1 so_states_v1 (~45 D1 rows total vs 10,000+ in so_plans_v1; 0 KV puts needed!)
-  const CHUNK_SIZE = 250;
-  const gridChunks = [];
-  for (let i = 0; i < body.items.length; i += CHUNK_SIZE) {
-    gridChunks.push(body.items.slice(i, i + CHUNK_SIZE));
-  }
-
-  const upsertSql = "INSERT INTO so_states_v1 (key, data) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET data = excluded.data";
-  const stmts = [
-    db.prepare("DELETE FROM so_states_v1 WHERE key LIKE 'cf_plan_grid:%' OR key LIKE 'cf_plan_by_day:%'"),
-    db.prepare(upsertSql).bind("plan_latest", JSON.stringify(latest)),
-    db.prepare(upsertSql).bind(
-      "cf_plan_targets",
-      JSON.stringify({
-        batch: latest.batch || "state",
-        filename: latest.filename,
-        dates: body.dates,
-        columns: Array.isArray(body.columns) ? body.columns : [],
-        targets: Array.isArray(body.targets) ? body.targets : [],
-        days: newDays,
-      })
-    ),
-    db.prepare(upsertSql).bind("cf_plan_grid_meta", JSON.stringify({ chunks: gridChunks.length, rows: body.items.length })),
-  ];
-  for (let i = 0; i < gridChunks.length; i++) {
-    stmts.push(db.prepare(upsertSql).bind(`cf_plan_grid:${i}`, JSON.stringify({ rows: gridChunks[i] })));
-  }
-  for (const day of newDays) {
-    stmts.push(db.prepare(upsertSql).bind(`cf_plan_by_day:${day}`, JSON.stringify(byDay[day] || [])));
-  }
-
-  // Execute in batches of 40 statements to stay well within D1 limits
-  for (let i = 0; i < stmts.length; i += 40) {
-    await db.batch(stmts.slice(i, i + 40));
-  }
-
-  // Best-effort clear any stale KV plan keys & snapshot cache (never fail if KV daily put limit is reached)
-  if (env.SO_CACHE) {
-    await env.SO_CACHE.delete("plan_kv:cleared").catch(() => {});
-    await env.SO_CACHE.delete("plan_kv:latest").catch(() => {});
-    await env.SO_CACHE.delete("plan_kv:grid").catch(() => {});
-  }
-  invalidatePlanCache();
-  await clearSnapshotCache(env).catch(() => {});
-
-  // Best-effort audit log
-  try {
-    await writeAudit(db, actor, "upload", "plan", String(latest.batch || "state"), null, {
-      filename: latest.filename,
-      rows: latest.rows,
-      commune_rows: latest.commune_rows,
-      storage: "d1_compact_state",
-      d1_state_rows: gridChunks.length + newDays.length + 3,
-    });
-  } catch {
-    // Non-fatal
-  }
-
-  return jsonResp({
-    ok: true,
-    storage: "d1_compact_state",
-    d1_rows_written: gridChunks.length + newDays.length + 3,
-    rows: latest.rows,
-    latest,
-  });
-}
-
-async function handleDeletePlans(env, actor) {
-  let deletedKvKeys = 0;
-  if (env.SO_CACHE) {
-    try {
-      const prevRaw = await env.SO_CACHE.get("plan_kv:latest");
-      const prev = parseJson(prevRaw, {});
-      for (const d of Array.isArray(prev.days) ? prev.days : []) {
-        await env.SO_CACHE.delete(`plan_kv:by_day:${d}`).catch(() => {});
-        deletedKvKeys += 1;
-      }
-      await env.SO_CACHE.delete("plan_kv:latest").catch(() => {});
-      await env.SO_CACHE.delete("plan_kv:grid").catch(() => {});
-      deletedKvKeys += 2;
-      await env.SO_CACHE.put("plan_kv:cleared", "1");
-    } catch {
-      // Non-fatal
-    }
-  }
-
-  const db = env.DB;
-  let deletedPlanRows = 0;
-  let deletedStateRows = 0;
-  try {
-    const results = await db.batch([
-      db.prepare("DELETE FROM so_plans_v1"),
-      db.prepare(
-        "DELETE FROM so_states_v1 WHERE key IN ('plan_latest', 'plan_dates', 'cf_plan_targets', 'cf_plan_grid_meta') OR key LIKE 'cf_plan_grid:%' OR key LIKE 'cf_plan_by_day:%'"
-      ),
+async function handleGetPlans(env, channel) {
+  const keys = planKeys(channel);
+  const { latest, targets, chunks } = await loadPlanWorkbook(env.DB, keys);
+  if (!latest.revision && !latest.filename && channel === GT && env.SO_CACHE) {
+    const [meta, grid] = await Promise.all([
+      env.SO_CACHE.get("plan_kv:latest").then(raw => parseJson(raw, {})).catch(() => ({})),
+      env.SO_CACHE.get("plan_kv:grid").then(raw => parseJson(raw, {})).catch(() => ({})),
     ]);
-    deletedPlanRows = Number(results[0]?.meta?.changes || 0);
-    deletedStateRows = Number(results[1]?.meta?.changes || 0);
-  } catch (err) {
-    console.warn("D1 plan delete skipped/deferred:", err?.message);
+    if (meta.latest) return jsonResp({ channel, latest: meta.latest, items: grid.items || [], dates: meta.dates || [], columns: meta.columns || [], storage: "kv" });
   }
-
-  invalidatePlanCache();
-  await clearSnapshotCache(env);
-  try {
-    await writeAudit(db, actor, "clear", "plan", "all", null, {
-      deleted_plan_rows: deletedPlanRows,
-      deleted_state_rows: deletedStateRows,
-      deleted_kv_keys: deletedKvKeys,
-    });
-  } catch {
-    // Non-fatal
-  }
-  return jsonResp({
-    ok: true,
-    cleared: true,
-    deleted_plan_rows: deletedPlanRows,
-    deleted_state_rows: deletedStateRows,
-    deleted_kv_keys: deletedKvKeys,
-  });
+  return jsonResp({ channel, latest, items: chunks.flat(), dates: targets.dates || [], columns: targets.columns || [], storage: "d1" });
 }
 
-async function handleUpdatePlanCells(request, env, actor) {
-  const db = env.DB;
-  if (!db) return errResp("D1 database binding is not configured.", 500);
+async function invalidatePlanViews(env, channel, dates) {
+  clearTelegramPlanCache(channel, dates);
+  PERF_CACHE.clear();
+  await clearSnapshotCache(env, channel, dates);
+  if (channel === GT && env.SO_CACHE) {
+    await Promise.all(["plan_kv:cleared", "plan_kv:latest", "plan_kv:grid"].map(key => env.SO_CACHE.delete(key).catch(() => {})));
+  }
+}
+
+async function handleUploadPlanJson(request, env, actor, channel) {
   const body = await request.json().catch(() => null);
-  const changes = Array.isArray(body?.changes) ? body.changes : [];
-  if (!changes.length) return errResp("No plan cell changes provided.", 422);
-
-  const [latest, targetsState, meta, gridStates] = await Promise.all([
-    getState(db, "plan_latest", {}),
-    getState(db, "cf_plan_targets", {}),
-    getState(db, "cf_plan_grid_meta", {}),
-    getStatesByPrefix(db, "cf_plan_grid:"),
-  ]);
-  const chunks = Number(meta.chunks || 0);
-  if (chunks <= 0) return errResp("No active plan found to edit.", 404);
-
-  const chunkLists = [];
-  for (let i = 0; i < chunks; i++) {
-    chunkLists.push(Array.isArray(gridStates[`cf_plan_grid:${i}`]?.rows) ? gridStates[`cf_plan_grid:${i}`].rows : []);
-  }
-
-  const isMark = (v) => !["", "0", "no", "off", "-", "al"].includes(String(v ?? "").trim().toLowerCase());
-  const touchedChunks = new Set();
-  const touchedDays = new Set();
-  let updatedCount = 0;
-
-  for (const ch of changes) {
-    const day = String(ch.day || "").trim();
-    if (!day) continue;
-    const val = String(ch.value ?? "").trim();
-    const targetRow = Number(ch.source_row || 0);
-    const targetSheet = String(ch.source_sheet || "");
-    const targetEmp = String(ch.employee_id || "").trim();
-    const targetComm = String(ch.commune || "").trim();
-
-    for (let ci = 0; ci < chunkLists.length; ci++) {
-      const list = chunkLists[ci];
-      for (const item of list) {
-        const matchRow = targetRow > 0 && Number(item.source_row) === targetRow && (!targetSheet || item.source_sheet === targetSheet);
-        const matchKey = !matchRow && targetEmp && targetComm && String(item.values?.["employee id"] || "").trim() === targetEmp && String(item.values?.commune || "").trim() === targetComm;
-        if (matchRow || matchKey) {
-          if (!item.schedule || typeof item.schedule !== "object") item.schedule = {};
-          if (isMark(val)) item.schedule[day] = val;
-          else delete item.schedule[day];
-          touchedChunks.add(ci);
-          touchedDays.add(day);
-          updatedCount += 1;
-          break;
-        }
-      }
-    }
-  }
-
-  if (!updatedCount) return errResp("No matching plan rows found.", 404);
-
-  // Rebuild by_day only for touched days + recount total scheduled rows
-  const allItems = chunkLists.flat();
-  let totalScheduled = 0;
-  for (const item of allItems) {
-    for (const m of Object.values(item.schedule || {})) {
-      if (isMark(m)) totalScheduled += 1;
-    }
-  }
-
-  const upsertSql = "INSERT INTO so_states_v1 (key, data) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET data = excluded.data";
-  const stmts = [];
-  for (const ci of touchedChunks) {
-    stmts.push(db.prepare(upsertSql).bind(`cf_plan_grid:${ci}`, JSON.stringify({ rows: chunkLists[ci] })));
-  }
-  const daySet = new Set(Array.isArray(targetsState.days) ? targetsState.days : []);
-  for (const day of touchedDays) {
-    const dayRows = [];
-    for (const item of allItems) {
-      if (isMark(item.schedule?.[day])) {
-        const v = item.values || {};
-        dayRows.push({
-          employee: String(v["employee id"] || "").trim(),
-          region: String(v.region || "").trim().toUpperCase(),
-          dealer: String(v.dealer || "").trim().toUpperCase(),
-          district: String(v.district || "").trim(),
-          commune: String(v.commune || "").trim(),
-          commune_code: String(v["com.code"] || "").trim(),
-        });
-      }
-    }
-    if (dayRows.length) daySet.add(day);
-    stmts.push(db.prepare(upsertSql).bind(`cf_plan_by_day:${day}`, JSON.stringify(dayRows)));
-  }
-
-  const newLatest = { ...latest, rows: totalScheduled, updated_at: formatIctIso() };
-  stmts.push(db.prepare(upsertSql).bind("plan_latest", JSON.stringify(newLatest)));
-  stmts.push(db.prepare(upsertSql).bind("cf_plan_targets", JSON.stringify({ ...targetsState, days: [...daySet].sort() })));
-
-  for (let i = 0; i < stmts.length; i += 40) {
-    await db.batch(stmts.slice(i, i + 40));
-  }
-
-  invalidatePlanCache();
-  await clearSnapshotCache(env).catch(() => {});
+  let validated, result;
   try {
-    await writeAudit(db, actor, "edit", "plan", String(newLatest.batch || "state"), null, {
-      updated_cells: updatedCount,
-      days: [...touchedDays],
-    });
-  } catch {}
-
-  return jsonResp({ ok: true, updated_cells: updatedCount, rows: totalScheduled, latest: newLatest });
+    validated = validatePlanUpload(body, channel);
+    result = await savePlanUpload(env.DB, channel, body, validated);
+  } catch (error) {
+    if (error instanceof RangeError) return errResp(error.message, 422);
+    throw error;
+  }
+  await Promise.all([
+    invalidatePlanViews(env, channel, validated.dates),
+    writeAudit(env.DB, actor, "upload", "plan", `${channel}:${result.latest.batch}`, null, {
+      filename: result.latest.filename, rows: result.rows, roster_rows: result.roster_rows,
+    }).catch(() => {}),
+  ]);
+  return jsonResp({ ok: true, channel, storage: "d1_compact_state", ...result });
 }
 
-async function handleGetPlanAlertRules(env) {
-  const saved = await getState(env.DB, "plan_alert_overrides_v1", {});
+async function handleDeletePlans(request, env, actor, channel) {
+  const keys = planKeys(channel);
+  const requestBody = await request.json().catch(() => ({}));
+  const { latest, targets } = await loadPlanWorkbook(env.DB, keys);
+  if (requestBody.revision != null && requestBody.revision !== latest.revision) {
+    return errResp("This plan changed. Reload it and try again.", 409);
+  }
+  const dates = (targets.dates || []).filter(isPlanDate);
+  const entries = [[keys.targets, { dated_cycles: true }], [keys.gridMeta, {}]];
+  const { results: owners } = await env.DB.prepare("SELECT key, data FROM so_states_v1 WHERE key IN (SELECT value FROM json_each(?))")
+    .bind(JSON.stringify(dates.map(day => keys.cycleDay + day))).all();
+  const ownerByDate = new Map((owners || []).map(row => [row.key, parseJson(row.data, null)]));
+  for (const day of dates) {
+    const owner = ownerByDate.get(keys.cycleDay + day);
+    if (!owner || owner === latest.batch) entries.push([keys.byDay + day, []], [keys.cycleDay + day, null]);
+  }
+  const cleared = await savePlanCellEdits(env.DB, keys, latest.revision, entries, {});
+  if (!cleared) return errResp("This plan changed. Reload it and try again.", 409);
+  await Promise.all([
+    invalidatePlanViews(env, channel, dates),
+    writeAudit(env.DB, actor, "clear", "plan", `${channel}:${latest.batch || ""}`, { filename: latest.filename }, null).catch(() => {}),
+  ]);
+  return jsonResp({ ok: true, channel, cleared: true, cleared_dates: dates.length });
+}
+
+async function handleUpdatePlanCells(request, env, actor, channel) {
+  const body = await request.json().catch(() => null);
+  if (!Array.isArray(body?.changes) || !body.changes.length) return errResp("No plan cell changes provided.", 422);
+  const keys = planKeys(channel);
+  const { latest, targets, chunks } = await loadPlanWorkbook(env.DB, keys);
+  if (!chunks.length) return errResp("No plan workbook found to edit.", 404);
+  if (String(body.revision || "") !== String(latest.revision || "")) {
+    return errResp("This plan changed. Reload it and try again.", 409);
+  }
+
+  const rowIndex = new Map();
+  for (const [index, rows] of chunks.entries()) {
+    for (const item of rows) rowIndex.set(`${item.source_sheet}\u0000${item.source_row}`, { item, index });
+  }
+  const touchedChunks = new Set();
+  const touchedDates = new Set();
+  const dates = new Set(targets.dates || []);
+  let updatedCells = 0;
+  for (const change of body.changes) {
+    const row = rowIndex.get(`${change.source_sheet || ""}\u0000${Number(change.source_row)}`);
+    if (!row || !dates.has(change.day)) continue;
+    row.item.schedule ||= {};
+    if (isScheduledPlanMark(change.value)) row.item.schedule[change.day] = String(change.value).trim();
+    else delete row.item.schedule[change.day];
+    touchedChunks.add(row.index);
+    touchedDates.add(change.day);
+    updatedCells++;
+  }
+  if (!updatedCells) return errResp("No matching workbook rows or dates found.", 404);
+
+  const allItems = chunks.flat();
+  const byDay = buildPlanDayRows(allItems, [...touchedDates]);
+  const rowCount = allItems.reduce((count, row) => count + Object.values(row.schedule || {}).filter(isScheduledPlanMark).length, 0);
+  const entries = [
+    ...[...touchedChunks].map(index => [keys.grid + index, { rows: chunks[index] }]),
+    ...Object.entries(byDay).map(([day, rows]) => [keys.byDay + day, rows]),
+  ];
+  const newLatest = await savePlanCellEdits(env.DB, keys, latest.revision, entries, { ...latest, rows: rowCount });
+  if (!newLatest) return errResp("This plan changed. Reload it and try again.", 409);
+  await Promise.all([
+    invalidatePlanViews(env, channel, [...touchedDates]),
+    writeAudit(env.DB, actor, "edit", "plan", `${channel}:${newLatest.batch}`, null, { updated_cells: updatedCells }).catch(() => {}),
+  ]);
+  return jsonResp({ ok: true, channel, updated_cells: updatedCells, rows: rowCount, latest: newLatest });
+}
+
+async function handleGetPlanAlertRules(env, channel) {
+  const saved = await getState(env.DB, channel === HORECA ? "horeca:plan_alert_overrides_v1" : "plan_alert_overrides_v1", {});
   return jsonResp({
     disabled_days: Array.isArray(saved.disabled_days) ? saved.disabled_days : [],
     disabled_employees: Array.isArray(saved.disabled_employees) ? saved.disabled_employees : [],
@@ -2157,7 +1974,7 @@ async function handleGetPlanAlertRules(env) {
   });
 }
 
-async function handleSavePlanAlertRules(request, env, actor) {
+async function handleSavePlanAlertRules(request, env, actor, channel) {
   const body = await request.json().catch(() => null);
   if (!body || typeof body !== "object") return errResp("Invalid alert rules payload.", 422);
   const payload = {
@@ -2172,7 +1989,7 @@ async function handleSavePlanAlertRules(request, env, actor) {
       if (v) payload.disabled_emp_days[String(k).trim()] = true;
     }
   }
-  await putState(env.DB, "plan_alert_overrides_v1", payload);
+  await putState(env.DB, channel === HORECA ? "horeca:plan_alert_overrides_v1" : "plan_alert_overrides_v1", payload);
   try {
     await writeAudit(env.DB, actor, "update", "plan_alert_rules", "global", null, {
       disabled_days: payload.disabled_days.length,
@@ -2183,7 +2000,7 @@ async function handleSavePlanAlertRules(request, env, actor) {
   return jsonResp({ ok: true, ...payload });
 }
 
-async function handleActualPlan(request, env) {
+async function handleActualPlan(request, env, channel) {
   const db = env.DB;
   const url = new URL(request.url);
   const today = formatIctDate();
@@ -2193,77 +2010,42 @@ async function handleActualPlan(request, env) {
   const dlrFilter = url.searchParams.get("dealer")?.trim().toLowerCase() || "";
   const q = (url.searchParams.get("q") || "").trim().toLowerCase();
 
-  // Check KV plan first (0 D1 reads for plans!)
-  let kvPlanMeta = null;
-  let kvCleared = false;
-  if (env.SO_CACHE) {
-    try {
-      const [kvLatestRaw, clearedFlag] = await Promise.all([
-        env.SO_CACHE.get("plan_kv:latest"),
-        env.SO_CACHE.get("plan_kv:cleared"),
-      ]);
-      if (kvLatestRaw) kvPlanMeta = parseJson(kvLatestRaw, null);
-      else if (clearedFlag === "1") kvCleared = true;
-    } catch {
-      // Fall back to D1
-    }
+  if (!isPlanDate(start) || !isPlanDate(end) || end < start || daysBetweenIso(start, end) > 366) {
+    return errResp("Select a valid date range of up to one year.", 422);
   }
-
-  let targetsState = {};
-  let planRows = [];
-
-  if (kvPlanMeta) {
-    targetsState = {
-      filename: kvPlanMeta.latest?.filename || null,
-      targets: Array.isArray(kvPlanMeta.targets) ? kvPlanMeta.targets : [],
-    };
-    const days = [];
-    let cur = start;
-    let guard = 0;
-    while (cur <= end && guard < 62) {
-      days.push(cur);
-      cur = addDaysIso(cur, 1);
-      guard += 1;
-    }
-    const daySet = new Set(Array.isArray(kvPlanMeta.days) ? kvPlanMeta.days : []);
-    const activeDays = days.filter((d) => daySet.has(d));
-    const dayPayloads = await Promise.all(
-      activeDays.map((d) => env.SO_CACHE.get(`plan_kv:by_day:${d}`).catch(() => null))
-    );
-    for (let i = 0; i < activeDays.length; i++) {
-      const dayIso = activeDays[i];
-      const arr = parseJson(dayPayloads[i], []);
-      for (const row of arr) {
-        planRows.push({ employee: row.employee, day: dayIso, data: row });
-      }
-    }
-  } else if (!kvCleared) {
-    targetsState = await getState(db, "cf_plan_targets", {});
-    const dayStates = await getStatesByPrefix(db, "cf_plan_by_day:");
-    const compactDays = Object.keys(dayStates);
-    if (compactDays.length > 0) {
-      for (const k of compactDays) {
-        const dayIso = k.slice("cf_plan_by_day:".length);
-        if (dayIso >= start && dayIso <= end && Array.isArray(dayStates[k])) {
-          for (const row of dayStates[k]) {
-            planRows.push({ employee: row.employee, day: dayIso, data: row });
-          }
-        }
-      }
-    } else {
-      const activeBatch = targetsState?.batch || null;
-      const plansStmt = activeBatch
-        ? db.prepare("SELECT employee, day, data FROM so_plans_v1 INDEXED BY idx_plans_batch_day WHERE batch = ? AND day >= ? AND day <= ?").bind(activeBatch, start, end)
-        : db.prepare("SELECT employee, day, data FROM so_plans_v1 WHERE day >= ? AND day <= ?").bind(start, end);
-      const plansRes = await plansStmt.all();
-      planRows = plansRes.results || [];
-    }
-  }
-
-  const [rosterRes, pinsRes] = await Promise.all([
-    db.prepare("SELECT employee, uid, name, region, dealer, position FROM so_roster_v1 WHERE active = 1 ORDER BY region, dealer, name").all(),
+  const keys = planKeys(channel);
+  const [datedTargets, dayStates, rosterRes, pinsRes, groupStates] = await Promise.all([
+    readPlanTargetsForDate(db, keys, end),
+    readPlanDays(db, keys, start, end),
+    channel === HORECA
+      ? loadHorecaRoster(db).then(rows => ({ results: rows.filter(row => row.active !== false).map(row => ({
+          employee: row.employee_id, uid: row.telegram_id, name: row.real_name, region: row.region, dealer: row.dealer, position: row.position,
+        })) }))
+      : db.prepare("SELECT employee, uid, name, region, dealer, position FROM so_roster_v1 WHERE active = 1 ORDER BY region, dealer, name").all(),
     db.prepare("SELECT chat, uid, at, data FROM so_events_v1 WHERE kind = 'pin' AND at >= ? AND at < ?").bind(`${start} 00:00:00`, `${addDaysIso(end, 1)} 00:00:00`).all(),
+    db.prepare("SELECT id, title, code FROM so_groups_v1").all(),
   ]);
+  const groupById = new Map((groupStates.results || []).map(group => [Number(group.id), group]));
+  let targetsState = datedTargets;
+  let planRows = Object.entries(dayStates).flatMap(([key, rows]) =>
+    Array.isArray(rows) ? rows.map(row => ({ employee: row.employee, day: key.slice(keys.byDay.length), data: row })) : []);
+  if (channel === GT && !Object.keys(dayStates).length) {
+    const state = await getState(db, keys.targets, {});
+    if (!state.dated_cycles) {
+      const legacy = env.SO_CACHE ? parseJson(await env.SO_CACHE.get("plan_kv:latest").catch(() => null), null) : null;
+      if (legacy) {
+        targetsState = { filename: legacy.latest?.filename || "", targets: legacy.targets || [] };
+        const dates = (legacy.days || legacy.dates || []).filter(day => day >= start && day <= end);
+        const payloads = await Promise.all(dates.map(day => env.SO_CACHE.get(`plan_kv:by_day:${day}`).catch(() => null)));
+        planRows = payloads.flatMap((payload, index) => parseJson(payload, []).map(row => ({ employee: row.employee, day: dates[index], data: row })));
+      } else {
+        const plans = state.batch
+          ? db.prepare("SELECT employee, day, data FROM so_plans_v1 WHERE batch = ? AND day >= ? AND day <= ?").bind(state.batch, start, end)
+          : db.prepare("SELECT employee, day, data FROM so_plans_v1 WHERE day >= ? AND day <= ?").bind(start, end);
+        planRows = (await plans.all()).results || [];
+      }
+    }
+  }
 
   const byEmp = new Map();
   const byUid = new Map();
@@ -2296,12 +2078,21 @@ async function handleActualPlan(request, env) {
   }
 
   const planByEmpDay = new Map();
+  const normName = (value) => String(value || "").trim().toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+  const normCode = (value) => {
+    const code = String(value || "").trim().replace(/\.0$/, "");
+    return /^\d+$/.test(code) ? code.padStart(6, "0") : normName(code);
+  };
   for (const p of planRows) {
     const pd = typeof p.data === "string" ? parseJson(p.data, {}) : (p.data || {});
     const k = `${p.employee}:${p.day}`;
-    if (!planByEmpDay.has(k)) planByEmpDay.set(k, new Set());
-    const comm = String(pd.commune_code || pd.commune || "").trim().toLowerCase();
-    if (comm) planByEmpDay.get(k).add(comm);
+    const commune = normName(pd.commune), communeCode = normCode(pd.commune_code);
+    const outlet = normName(pd.outlet), outletCode = normName(pd.outlet_code);
+    const locKey = channel === HORECA && (outletCode || outlet)
+      ? `outlet:${outletCode || outlet}` : communeCode || commune;
+    if (!locKey) continue;
+    if (!planByEmpDay.has(k)) planByEmpDay.set(k, new Map());
+    planByEmpDay.get(k).set(locKey, { commune, communeCode, outlet, outletCode });
   }
   for (const [k, s] of planByEmpDay.entries()) {
     const emp = k.split(":")[0];
@@ -2314,22 +2105,36 @@ async function handleActualPlan(request, env) {
   for (const ev of pinsRes.results || []) {
     if (EXCLUDED_CHAT_IDS.has(Number(ev.chat))) continue;
     const d = parseJson(ev.data, {});
-    if (!isCambodiaCoord(d.lat, d.lon)) continue;
-    const emp = byUid.get(Number(ev.uid)) || String(d.person?.employee || "").trim();
+    if (eventSalesChannel(d, groupById.get(Number(ev.chat))) !== channel || !isCambodiaCoord(d.lat, d.lon)) continue;
+    const eventEmployee = String(d.person?.employee || "").trim();
+    const emp = byUid.get(Number(ev.uid)) || eventEmployee;
     const item = byEmp.get(emp);
     if (!item) continue;
     item.total_checkins++;
     const dayIso = String(ev.at).slice(0, 10);
-    const comm = String(d.geo?.commune_code || d.geo?.commune || "").trim().toLowerCase();
-    if (comm) {
+    const commune = normName(d.geo?.commune), communeCode = normCode(d.geo?.commune_code);
+    const outlet = channel === HORECA ? normName(d.outlet_name) : "";
+    const location = outlet || communeCode || commune;
+    if (location) {
       if (!visitedComm.has(emp)) visitedComm.set(emp, new Set());
-      visitedComm.get(emp).add(`${dayIso}:${comm}`);
+      visitedComm.get(emp).add(`${dayIso}:${location}`);
       const planned = planByEmpDay.get(`${emp}:${dayIso}`);
       if (planned) {
-        if (planned.has(comm)) {
+        const comparable = [...planned].filter(([, visit]) =>
+          (outlet && (visit.outlet || visit.outletCode)) || ((commune || communeCode) && (visit.commune || visit.communeCode)));
+        const matches = comparable.filter(([, visit]) =>
+          outlet && (visit.outlet || visit.outletCode)
+            ? outlet === visit.outlet || outlet === visit.outletCode
+            : Boolean((communeCode && visit.communeCode === communeCode) || (commune && visit.commune === commune)));
+        if (matches.length) {
           item.correct++;
           if (!completedComm.has(emp)) completedComm.set(emp, new Set());
-          completedComm.get(emp).add(`${dayIso}:${comm}`);
+          for (const [key] of matches) {
+            if (key.startsWith("outlet:") && !outlet) continue;
+            completedComm.get(emp).add(`${dayIso}:${key}`);
+          }
+        } else if (!comparable.length) {
+          item.unassessed++;
         } else {
           item.incorrect++;
         }
@@ -2363,6 +2168,7 @@ async function handleActualPlan(request, env) {
   const totalOutlets = items.reduce((a, x) => a + (x.total_outlets || 0), 0);
   const targetedCheckins = items.reduce((a, x) => a + (x.total_outlets ? x.total_checkins : 0), 0);
   return jsonResp({
+    channel,
     start,
     end,
     outlet_workbook: targetsState.filename || null,
@@ -2404,6 +2210,84 @@ async function buildSettingsPayload(db) {
   };
 }
 
+async function handleHorecaRoster(request, env, path, actor) {
+  const db = env.DB;
+  const root = "/api/v1/admin/roster";
+  const method = request.method;
+  const roster = await loadHorecaRoster(db);
+  if (method === "GET" && path === root) {
+    const groupStates = await getStatesByPrefix(db, HORECA_GROUP_PREFIX);
+    const groups = new Map(Object.values(groupStates).filter(g => g.id).map(g => [Number(g.id), g]));
+    const ids = [...groups.keys()];
+    const reports = [];
+    const cutoff = `${addDaysIso(formatIctDate(), -31)} 00:00:00`;
+    for (let start = 0; start < ids.length; start += 90) {
+      const batch = ids.slice(start, start + 90);
+      const { results } = await db.prepare(
+        `SELECT chat, uid, json_extract(data, '$.person.employee') AS employee, MAX(at) AS last_at
+         FROM so_events_v1 WHERE chat IN (${batch.map(() => "?").join(",")}) AND kind='pin' AND at >= ?
+         GROUP BY chat, uid`
+      ).bind(...batch, cutoff).all();
+      reports.push(...results);
+    }
+    const byUid = new Map(), byEmp = new Map();
+    for (const report of reports.sort((a, b) => String(a.last_at).localeCompare(String(b.last_at)))) {
+      byUid.set(Number(report.uid), report);
+      if (report.employee) byEmp.set(report.employee, report);
+    }
+    const items = roster.map(item => {
+      const report = byEmp.get(item.employee_id) || byUid.get(Number(item.telegram_id));
+      const group = groups.get(Number(report?.chat));
+      return {
+        ...item, telegram_group: group?.title || "", reported_region: group?.region || "",
+        reported_dealer: group?.dealer || "", last_report_at: report?.last_at || "",
+      };
+    }).sort((a, b) => String(a.region || "").localeCompare(b.region || "") || String(a.dealer || "").localeCompare(b.dealer || "") ||
+      String(a.real_name || "").localeCompare(b.real_name || ""));
+    return jsonResp({ channel: HORECA, items });
+  }
+
+  if (!["POST", "PATCH", "DELETE"].includes(method) || (method === "POST" && path !== root)) {
+    return errResp("Upload a Plan Sale HORECA workbook to populate this master.", 405);
+  }
+  const employee = path === root ? "" : decodeURIComponent(path.slice(root.length + 1)).trim();
+  const current = roster.find(row => row.employee_id === employee);
+  if (method !== "POST" && !current) return errResp("HORECA employee not found.", 404);
+  if (method === "DELETE") {
+    await storeHorecaRosterEdit(db, current, { deleted: true, active: false });
+    clearHorecaRosterCache();
+    await clearSnapshotCache(env, HORECA);
+    return jsonResp({ channel: HORECA, employee_id: employee, deleted: true, history_retained: true });
+  }
+
+  const body = await request.json().catch(() => null);
+  const id = String(body?.employee_id || employee).trim();
+  const name = String(body?.real_name || "").trim();
+  if (!id || !name) return errResp("Employee ID and name are required.", 422);
+  const duplicate = roster.find(row => row.employee_id === id && row.employee_id !== employee);
+  if (duplicate) return errResp("That employee ID already exists in Master Sale HORECA.", 409);
+  const uid = body.telegram_id ? Number(body.telegram_id) : null;
+  if (uid !== null && (!Number.isSafeInteger(uid) || uid <= 0)) return errResp("Telegram ID must be a positive integer.", 422);
+  if (uid && roster.some(row => row.employee_id !== employee && Number(row.telegram_id) === uid)) {
+    return errResp("That Telegram ID is already linked to another HORECA employee.", 409);
+  }
+  const fields = {
+    employee_id: id, real_name: name, telegram_id: uid,
+    username: String(body.username || "").trim().replace(/^@/, ""),
+    region: String(body.region || "").trim().toUpperCase(), dealer: String(body.dealer || "").trim().toUpperCase(),
+    position: normalizePosition(body.position || "SO"), active: body.active !== false, deleted: false,
+    source: current?.source || "dashboard", status_master: current?.status_master || "New Join",
+  };
+  if (current && id !== employee) await renameHorecaRosterItem(db, current, fields);
+  else await storeHorecaRosterEdit(db, current || { employee_id: id }, fields);
+  clearHorecaRosterCache();
+  await Promise.all([
+    clearSnapshotCache(env, HORECA),
+    writeAudit(db, actor, current ? "update" : "create", "roster_horeca", id, current || null, fields).catch(() => {}),
+  ]);
+  return jsonResp({ channel: HORECA, ...fields }, current ? 200 : 201);
+}
+
 // --- MAIN ADMIN ROUTER ---
 export async function handleAdminRoutes(request, env, path) {
   const db = env.DB;
@@ -2411,7 +2295,12 @@ export async function handleAdminRoutes(request, env, path) {
   const actor = adminName(env);
   const adminUid = Number(String(env.GLOBAL_ADMIN_IDS || "5400514256").split(",")[0] || 0);
 
+  const channel = requestSalesChannel(request);
+
   // Roster
+  if (channel === HORECA && (path === "/api/v1/admin/roster" || path.startsWith("/api/v1/admin/roster/"))) {
+    return handleHorecaRoster(request, env, path, actor);
+  }
   if (path === "/api/v1/admin/roster" && method === "GET") return handleGetRoster(env);
   if (path === "/api/v1/admin/roster/sync-master" && method === "POST") {
     const body = await request.json().catch(() => ({}));
@@ -2623,14 +2512,14 @@ export async function handleAdminRoutes(request, env, path) {
   }
 
   // Plans
-  if (path === "/api/v1/admin/plans" && method === "GET") return handleGetPlans(env);
-  if (path === "/api/v1/admin/plans" && method === "DELETE") return handleDeletePlans(env, actor);
-  if (path === "/api/v1/admin/plans/clear" && method === "POST") return handleDeletePlans(env, actor);
-  if (path === "/api/v1/admin/plans/upload-json" && method === "POST") return handleUploadPlanJson(request, env, actor);
-  if (path === "/api/v1/admin/plans/update-cells" && method === "POST") return handleUpdatePlanCells(request, env, actor);
-  if (path === "/api/v1/admin/plans/alert-rules" && method === "GET") return handleGetPlanAlertRules(env);
-  if (path === "/api/v1/admin/plans/alert-rules" && method === "PUT") return handleSavePlanAlertRules(request, env, actor);
-  if (path === "/api/v1/admin/plans/actual" && method === "GET") return handleActualPlan(request, env);
+  if (path === "/api/v1/admin/plans" && method === "GET") return handleGetPlans(env, channel);
+  if (path === "/api/v1/admin/plans" && method === "DELETE") return handleDeletePlans(request, env, actor, channel);
+  if (path === "/api/v1/admin/plans/clear" && method === "POST") return handleDeletePlans(request, env, actor, channel);
+  if (path === "/api/v1/admin/plans/upload-json" && method === "POST") return handleUploadPlanJson(request, env, actor, channel);
+  if (path === "/api/v1/admin/plans/update-cells" && method === "POST") return handleUpdatePlanCells(request, env, actor, channel);
+  if (path === "/api/v1/admin/plans/alert-rules" && method === "GET") return handleGetPlanAlertRules(env, channel);
+  if (path === "/api/v1/admin/plans/alert-rules" && method === "PUT") return handleSavePlanAlertRules(request, env, actor, channel);
+  if (path === "/api/v1/admin/plans/actual" && method === "GET") return handleActualPlan(request, env, channel);
 
   // AL
   if (path === "/api/v1/admin/al" && method === "GET") return handleGetAl(request, env);
@@ -2791,7 +2680,8 @@ export async function handleAdminRoutes(request, env, path) {
     const end = url.searchParams.get("end") || start;
     const states = await getStatesByPrefix(db, "reason_review:");
     const rows = Object.values(states)
-      .filter((x) => x && String(x.date || "") >= start && String(x.date || "") <= end)
+      .filter((x) => x && String(x.date || "") >= start && String(x.date || "") <= end &&
+        eventSalesChannel(x, { title: x.group }) === channel)
       .sort((a, b) => String(b.recorded_at || "").localeCompare(String(a.recorded_at || "")));
     return jsonResp({
       date: start,
@@ -2928,16 +2818,25 @@ export async function handleAdminRoutes(request, env, path) {
 
   // Telegram Connections
   if (path === "/api/v1/admin/telegram" && method === "GET") {
-    const [gRes, rCnt, pCnt, cChat] = await Promise.all([
+    const [gRes, rCnt, pCnt, cChat, horecaGroups] = await Promise.all([
       db.prepare("SELECT id AS chat_id, title, code, topic AS topic_id, active FROM so_groups_v1 ORDER BY code, id").all(),
       db.prepare("SELECT COUNT(*) AS c FROM so_roster_v1 WHERE active = 1").first(),
       db.prepare("SELECT COUNT(*) AS c FROM so_events_v1 WHERE kind = 'pin'").first(),
       getCentralChatId(db, env),
+      getStatesByPrefix(db, HORECA_GROUP_PREFIX),
     ]);
     const topics = {};
     for (const k of TOPIC_CATEGORIES) topics[k] = await getCentralTopicId(db, env, k);
     return jsonResp({
-      groups: (gRes.results || []).map((g) => ({ ...g, active: Boolean(g.active) })),
+      groups: [
+        ...(gRes.results || []).filter(g => !horecaGroups[HORECA_GROUP_PREFIX + g.chat_id]).map(g => ({
+          ...g, active: Boolean(g.active), channel: horecaGroupInfo(g.title, g.code) ? HORECA : GT,
+        })),
+        ...Object.values(horecaGroups).filter(g => g.id).map(g => ({
+          chat_id: g.id, title: g.title, code: [g.region, ...(g.dealers || [])].filter(Boolean).join("-"),
+          region: g.region, dealer: g.dealer, topic_id: g.topic || null, active: g.active !== false, channel: HORECA,
+        })),
+      ],
       central_chat_id: cChat,
       topics,
       roster_count: Number(rCnt?.c || 0),
@@ -2948,6 +2847,11 @@ export async function handleAdminRoutes(request, env, path) {
   if (path === "/api/v1/admin/telegram/groups" && method === "PUT") {
     const body = await request.json().catch(() => ({}));
     const chat = await tgCall(env, "getChat", { chat_id: Number(body.chat_id) }).catch(() => ({ title: body.code }));
+    const horeca = horecaGroupInfo(chat.result?.title || chat.title, body.code);
+    if (horeca && Number(body.chat_id)) {
+      await putState(db, HORECA_GROUP_PREFIX + body.chat_id, { ...horeca, id: Number(body.chat_id), topic: body.topic_id || null, active: true });
+      return jsonResp({ saved: true, channel: HORECA, chat_id: Number(body.chat_id), code: String(body.code || "").toUpperCase() });
+    }
     await db
       .prepare("INSERT INTO so_groups_v1 (id, title, code, topic, test_uids, active) VALUES (?, ?, ?, ?, '[]', 1) ON CONFLICT(id) DO UPDATE SET title=excluded.title, code=excluded.code, topic=excluded.topic, active=1")
       .bind(Number(body.chat_id), chat.title || body.code, String(body.code).toUpperCase(), body.topic_id || null)
@@ -3009,6 +2913,7 @@ export async function handleAdminRoutes(request, env, path) {
     if (!events.length) return jsonResp({ ok: true, inserted: 0, total: 0 });
     if (events.length > 200) return errResp("Max 200 events per batch.", 400);
     const stmts = [];
+    const groups = new Map();
     for (const ev of events) {
       const chat = Number(ev.chat || 0);
       const mid = Number(ev.mid || 0);
@@ -3017,6 +2922,8 @@ export async function handleAdminRoutes(request, env, path) {
       const kind = String(ev.kind || "").trim();
       if (!chat || !mid || !uid || !at || !kind) continue;
       const dataStr = typeof ev.data === "string" ? ev.data : JSON.stringify(ev.data || {});
+      const group = prepareHorecaGroupFromEvent(db, chat, typeof ev.data === "string" ? parseJson(ev.data, {}) : ev.data);
+      if (group) groups.set(chat, group);
       stmts.push(
         db
           .prepare("INSERT OR IGNORE INTO so_events_v1 (chat, mid, uid, at, kind, data) VALUES (?, ?, ?, ?, ?, ?)")
@@ -3024,9 +2931,9 @@ export async function handleAdminRoutes(request, env, path) {
       );
     }
     if (!stmts.length) return jsonResp({ ok: true, inserted: 0, total: events.length });
-    const results = await db.batch(stmts);
+    const results = await db.batch([...stmts, ...groups.values()]);
     let inserted = 0;
-    for (const r of results) {
+    for (const r of results.slice(0, stmts.length)) {
       inserted += Number(r?.meta?.changes || 0);
     }
     return jsonResp({ ok: true, inserted, total: stmts.length });

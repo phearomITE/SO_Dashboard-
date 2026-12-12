@@ -44,6 +44,7 @@ import {
   windowsForDay,
 } from "./rules.js";
 import { forwardCentralMessages, sendCentralAlert, sendMessageRetry } from "./telegram.js";
+import { GT, HORECA, horecaGroupInfo, HORECA_GROUP_PREFIX, loadHorecaRoster, prepareHorecaGroupFromEvent } from "./sales_channel.js";
 
 const QUESTIONS = [
   "បងមិចយូរទម្លាក់Report ម៉េស?មានបញ្ហាអ្វី?សូមផ្ដល់ចម្លើយផង🙏",
@@ -104,7 +105,7 @@ export async function runMissReportTick(env) {
 
   let totalDelivered = 0;
   if (dueWindows.length) {
-    const [groupsRes, rosterRes, ctrlRes, checkedStates, overrideStates, exclStates, leaveStates] = await Promise.all([
+    const [groupsRes, rosterRes, ctrlRes, checkedStates, overrideStates, exclStates, leaveStates, horecaGroupStates, horecaRoster] = await Promise.all([
       db.prepare("SELECT * FROM so_groups_v1 WHERE active = 1").all(),
       db.prepare("SELECT * FROM so_roster_v1 WHERE active = 1").all(),
       db.prepare("SELECT * FROM so_controllers_v1").all(),
@@ -112,10 +113,26 @@ export async function runMissReportTick(env) {
       getStatesByPrefix(db, "roster_override:"),
       getStatesByPrefix(db, "excluded:"),
       getStatesByPrefix(db, "leave:"),
+      getStatesByPrefix(db, HORECA_GROUP_PREFIX),
+      loadHorecaRoster(db),
     ]);
 
-    const groups = (groupsRes.results || []).filter((g) => !EXCLUDED_CHAT_IDS.has(Number(g.id)) && !isTestGroup(g.title, g.code));
+    const gtGroups = (groupsRes.results || []).filter((g) =>
+      !EXCLUDED_CHAT_IDS.has(Number(g.id)) && !isTestGroup(g.title, g.code) &&
+      !horecaGroupInfo(g.title, g.code) && !horecaGroupStates[HORECA_GROUP_PREFIX + g.id]);
     const roster = (rosterRes.results || []).filter((r) => isReporter(r.position) && Number(r.uid) > 0);
+    const horecaGroups = Object.values(horecaGroupStates).filter(g => g.id && g.active !== false && g.region && g.dealers?.length);
+    const horecaRosterByChat = new Map();
+    for (const row of horecaRoster) {
+      if (row.active === false || !row.telegram_id || !isReporter(row.position)) continue;
+      const groups = horecaGroups.filter(g => g.region === row.region && g.dealers.includes(row.dealer));
+      if (groups.length !== 1) continue;
+      const id = Number(groups[0].id);
+      const assigned = horecaRosterByChat.get(id) || [];
+      assigned.push({ ...row, uid: row.telegram_id, name: row.real_name, employee: row.employee_id });
+      horecaRosterByChat.set(id, assigned);
+    }
+    const groups = [...gtGroups, ...horecaGroups.filter(g => horecaRosterByChat.has(Number(g.id))).map(g => ({ ...g, channel: HORECA }))];
     const ctrlsByCode = new Map();
     for (const c of ctrlRes.results || []) {
       const code = String(c.code || "").toUpperCase();
@@ -202,15 +219,16 @@ export async function runMissReportTick(env) {
         const seenUids = new Set();
         const seenNames = new Set();
         const groupMissing = [];
-        for (const r of roster) {
+        const isHoreca = g.channel === HORECA;
+        for (const r of isHoreca ? horecaRosterByChat.get(gid) : roster) {
           const uid = Number(r.uid);
           if (seenUids.has(uid)) continue;
-          const ov = overrideStates[`roster_override:${uid}`] || {};
+          const ov = isHoreca ? {} : overrideStates[`roster_override:${uid}`] || {};
           const effReg = (ov.active && ov.region ? ov.region : r.region || "").toUpperCase();
           const effDlr = (ov.active && ov.dealer ? ov.dealer : r.dealer || "").toUpperCase();
           if (Array.isArray(testUids) && testUids.length > 0) {
             if (!testUids.includes(uid)) continue;
-          } else if (`${effReg}-${effDlr}` !== gCode) {
+          } else if (!isHoreca && `${effReg}-${effDlr}` !== gCode) {
             continue;
           }
           if (exclStates[`excluded:${gid}:${uid}`]?.yes) continue;
@@ -235,6 +253,7 @@ export async function runMissReportTick(env) {
             region: effReg,
             dealer: effDlr,
             position: normalizePosition(r.position),
+            sales_channel: isHoreca ? HORECA : GT,
           };
           const prevCount = countByChatUid.get(`${gid}:${uid}`) || 0;
           const nextCount = existing ? prevCount : prevCount + 1;
@@ -894,39 +913,6 @@ async function syncPendingMasterRoster(env) {
   }
 }
 
-const OLD_PLAN_CLEAR_VERSION = "2026-12-03";
-
-async function clearOldPlanSaleData(env) {
-  if (!env.DB) return;
-  try {
-    const done = env.SO_CACHE ? await env.SO_CACHE.get("old_plan_sale_cleared_v1").catch(() => null) : null;
-    if (done === OLD_PLAN_CLEAR_VERSION) return;
-    const db = env.DB;
-    const hasCompact = await db.prepare("SELECT key FROM so_states_v1 WHERE key LIKE 'cf_plan_by_day:%' LIMIT 1").first().catch(() => null);
-    try {
-      if (hasCompact) {
-        await db.prepare("DELETE FROM so_plans_v1").run();
-      } else {
-        await db.batch([
-          db.prepare("DELETE FROM so_plans_v1"),
-          db.prepare(
-            "DELETE FROM so_states_v1 WHERE key IN ('plan_latest', 'plan_dates', 'cf_plan_targets', 'cf_plan_grid_meta') OR key LIKE 'cf_plan_grid:%'"
-          ),
-        ]);
-      }
-    } catch (d1Err) {
-      console.warn("clearOldPlanSaleData D1 delete deferred:", d1Err?.message);
-    }
-    if (env.SO_CACHE) {
-      const todayIso = formatIctDate();
-      await env.SO_CACHE.delete(`snap:${todayIso}:${todayIso}:${todayIso}`).catch(() => {});
-      await env.SO_CACHE.put("old_plan_sale_cleared_v1", OLD_PLAN_CLEAR_VERSION).catch(() => {});
-    }
-  } catch (err) {
-    console.warn("clearOldPlanSaleData deferred:", err?.message);
-  }
-}
-
 async function ensureChatUidAtIndex(env) {
   if (!env.SO_CACHE || !env.DB) return;
   try {
@@ -982,6 +968,12 @@ export async function replayKvQueuedEvents(env, { maxKeys = 200 } = {}) {
               typeof ev.data === "string" ? ev.data : JSON.stringify(ev.data || {})
             )
         );
+        const groups = new Map();
+        for (const { ev } of valid) {
+          const statement = prepareHorecaGroupFromEvent(env.DB, ev.chat, typeof ev.data === "string" ? parseJson(ev.data, {}) : ev.data);
+          if (statement) groups.set(ev.chat, statement);
+        }
+        stmts.push(...groups.values());
         await env.DB.batch(stmts);
         const deletions = await Promise.allSettled(valid.map(({ key }) => env.SO_CACHE.delete(key)));
         removed += deletions.filter((result) => result.status === "fulfilled").length;
@@ -1055,7 +1047,6 @@ export async function handleScheduled(event, env, ctx) {
       await replayKvQueuedEvents(env, { maxKeys: 200 }).catch((err) => {
         console.warn("KV replay deferred:", err?.message);
       });
-      await clearOldPlanSaleData(env);
       await syncPendingMasterRoster(env);
       await runHermesQuotaGuard(env);
       await enforceHolidayPauseGuard(env);

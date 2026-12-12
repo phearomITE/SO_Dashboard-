@@ -3,6 +3,12 @@
 // Excluded chats: test_so (-1004303041907) and Group_SO_Controll (-1003887339884)
 export const EXCLUDED_CHAT_IDS = new Set([-1004303041907, -1003887339884]);
 export const AUTO_AL_HOUR = 16; // 16:00 PM ICT
+export const EARLY_FINISH_CUTOFF = "17:00";
+
+export function isEarlyFinish(lastCheckIn, day, today, nowHm) {
+  return Boolean(lastCheckIn && lastCheckIn.slice(0, 5) < EARLY_FINISH_CUTOFF &&
+    (day < today || (day === today && nowHm >= EARLY_FINISH_CUTOFF)));
+}
 export const WEEKDAY_KEYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 export const DEFAULT_WORKING_DAYS = {
   mon: true,

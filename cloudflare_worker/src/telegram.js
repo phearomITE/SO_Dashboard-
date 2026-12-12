@@ -38,12 +38,15 @@ import {
   normalizedEmployeeId,
   normalizedPersonName,
   normalizePosition,
+  parseFormFields,
   qualifiesForBanner,
   qualifiesForParasol,
   REMOVED_TELEGRAM_IDS,
 } from "./rules.js";
 
 import { getD1StorageReport, purgeOldD1Logs } from "./cron.js";
+import { GT, HORECA, horecaGroupInfo, HORECA_GROUP_PREFIX, loadHorecaRoster, resolveHorecaRosterItem } from "./sales_channel.js";
+import { planKeys, readPlanTargetsForDate } from "./plan_store.js";
 
 const REASON_THANK_YOU = [
   "សូមអរគុណច្រើនចំពោះការឆ្លើយតបបង🙏♥️",
@@ -168,6 +171,42 @@ const GROUP_CACHE = new Map(); // chatId -> { ts, group }
 const QUALIFIED_ALBUMS = new Map(); // media_group_id -> ts (Banner/Parasol albums whose extra photos should be kept)
 const RECENT_PARASOL_USERS = new Map(); // `${chatId}:${uid}` -> ts (pins within 30 min trigger Parasol pairing)
 const CACHE_TTL_MS = 5 * 60 * 1000;
+const HORECA_GROUP_CACHE = new Map();
+let horecaRosterCache = null;
+
+export function clearHorecaRosterCache() {
+  horecaRosterCache = null;
+}
+
+async function getHorecaRosterCached(db) {
+  if (!horecaRosterCache || Date.now() - horecaRosterCache.ts >= CACHE_TTL_MS) {
+    horecaRosterCache = { ts: Date.now(), rows: await loadHorecaRoster(db) };
+  }
+  return horecaRosterCache.rows;
+}
+
+async function saveHorecaGroup(db, chatId, details) {
+  if (HORECA_GROUP_CACHE.get(chatId) === details.title) return;
+  const key = HORECA_GROUP_PREFIX + chatId;
+  const previous = await getState(db, key, {});
+  if (previous.title !== details.title) {
+    await putState(db, key, { ...previous, ...details, id: chatId, active: true });
+  }
+  if (HORECA_GROUP_CACHE.size > 200) HORECA_GROUP_CACHE.clear();
+  HORECA_GROUP_CACHE.set(chatId, details.title);
+}
+
+async function resolveHorecaPerson(db, uid, user, group) {
+  const info = { uid, name: user.name, username: user.username, region: group.region || "" };
+  const roster = await getHorecaRosterCached(db);
+  const match = resolveHorecaRosterItem(roster, info);
+  return {
+    ...info, employee: match?.employee_id || "",
+    name: match?.real_name || info.name, username: match?.username || info.username,
+    region: match?.region || info.region, dealer: match?.dealer || group.dealer || "",
+    position: match?.position || "SO",
+  };
+}
 
 async function getGroupCached(db, chatId) {
   const hit = GROUP_CACHE.get(chatId);
@@ -361,6 +400,10 @@ async function computePinRoute(env, chatId, uid, lat, lon, atTs, dealerKey) {
 }
 
 const PLAN_DAY_CACHE = new Map(); // dayIso -> { ts, rows, filename }
+export function clearTelegramPlanCache(channel, dates) {
+  for (const day of dates) PLAN_DAY_CACHE.delete(`${channel}:${day}`);
+  if (channel === HORECA) clearHorecaRosterCache();
+}
 
 function normalizeGeoName(raw) {
   let s = String(raw || "").toLowerCase();
@@ -398,13 +441,20 @@ function formatTime12hFromTs(ts) {
   return `${String(h).padStart(2, "0")}:${min} ${ampm}`;
 }
 
-async function getPlanRowsForDay(env, dayIso) {
-  const hit = PLAN_DAY_CACHE.get(dayIso);
+async function getPlanRowsForDay(env, dayIso, channel) {
+  const cacheKey = `${channel}:${dayIso}`;
+  const hit = PLAN_DAY_CACHE.get(cacheKey);
   if (hit && Date.now() - hit.ts < 5 * 60 * 1000) return hit;
   let rows = [];
   let filename = "";
+  const keys = planKeys(channel);
   try {
-    if (env.SO_CACHE) {
+    const day = await getState(env.DB, keys.byDay + dayIso, null).catch(() => null);
+    if (Array.isArray(day)) {
+      rows = day;
+      const target = await readPlanTargetsForDate(env.DB, keys, dayIso);
+      filename = target.filename || "";
+    } else if (channel === GT && env.SO_CACHE) {
       const kvLatestRaw = await env.SO_CACHE.get("plan_kv:latest").catch(() => null);
       if (kvLatestRaw) {
         const meta = parseJson(kvLatestRaw, {});
@@ -414,34 +464,30 @@ async function getPlanRowsForDay(env, dayIso) {
         if (Array.isArray(arr)) rows = arr;
       }
     }
-    if (!rows.length && env.DB) {
-      const [dayState, latestState] = await Promise.all([
-        getState(env.DB, `cf_plan_by_day:${dayIso}`, null),
-        getState(env.DB, "plan_latest", {}),
-      ]);
-      filename = latestState?.filename || filename;
-      if (Array.isArray(dayState)) rows = dayState;
-    }
   } catch {
     // Non-fatal
   }
   if (PLAN_DAY_CACHE.size > 16) PLAN_DAY_CACHE.clear();
   const entry = { ts: Date.now(), rows, filename };
-  PLAN_DAY_CACHE.set(dayIso, entry);
+  PLAN_DAY_CACHE.set(cacheKey, entry);
   return entry;
 }
 
-async function evaluatePinPlan(env, dayIso, person, geo) {
+async function evaluatePinPlan(env, dayIso, person, geo, channel, outletName) {
   const emp = String(person?.employee || "").trim();
-  if (!emp || !geo?.commune) return { status: "", issue: "", planned: [], filename: "" };
-  const { rows, filename } = await getPlanRowsForDay(env, dayIso);
+  if (!emp || (!geo?.commune && !geo?.commune_code && !outletName)) return { status: "", issue: "", planned: [], filename: "" };
+  const { rows, filename } = await getPlanRowsForDay(env, dayIso, channel);
   const planned = rows.filter((r) => String(r.employee || "").trim() === emp);
   if (!planned.length) return { status: "No plan", issue: "", planned: [], filename };
 
   const actualNorm = normalizeGeoName(geo.commune);
   const normCode = (v) => { const s = String(v || "").replace(/\.0$/, "").trim(); return s && /^\d+$/.test(s) ? s.padStart(6, "0") : s; };
   const actualCode = normCode(geo.commune_code);
-  const matched = planned.some((p) => {
+  const outlet = String(outletName || "").trim().toLowerCase();
+  const comparable = planned.filter(p => ((geo?.commune || geo?.commune_code) && (p.commune || p.commune_code)) || (outlet && (p.outlet || p.outlet_code)));
+  if (!comparable.length) return { status: "No plan", issue: "", planned, filename };
+  const matched = comparable.some((p) => {
+    if (outlet && [p.outlet, p.outlet_code].some(value => String(value || "").trim().toLowerCase() === outlet)) return true;
     const pCode = normCode(p.commune_code);
     if (actualCode && pCode && actualCode === pCode) return true;
     const pNorm = normalizeGeoName(p.commune);
@@ -454,7 +500,7 @@ async function evaluatePinPlan(env, dayIso, person, geo) {
   });
   return {
     status: matched ? "Correct" : "Incorrect",
-    issue: matched ? "" : "Actual commune not in today's plan",
+    issue: matched ? "" : "Check-in location is outside today's plan",
     planned,
     filename,
   };
@@ -484,7 +530,7 @@ async function sendPinOperationalAlerts(env, chatId, msg, uid, atTs, person, gro
   if (planEval?.status === "Incorrect") {
     const [qSettings, alertRules] = await Promise.all([
       getQuestionSettings(db),
-      getState(db, "plan_alert_overrides_v1", {}),
+      getState(db, data.sales_channel === HORECA ? "horeca:plan_alert_overrides_v1" : "plan_alert_overrides_v1", {}),
     ]);
     const empId = String(person?.employee || "").trim();
     const isDayMuted = Array.isArray(alertRules?.disabled_days) && alertRules.disabled_days.includes(dayIso);
@@ -497,7 +543,8 @@ async function sendPinOperationalAlerts(env, chatId, msg, uid, atTs, person, gro
         const wrongPlanTopic = await getCentralTopicId(db, env, "wrong_plan");
         const planList = [];
         for (const p of planEval.planned || []) {
-          const item = p.district ? `${p.commune} (${p.district})` : p.commune;
+          const location = p.commune || p.outlet;
+          const item = p.district && location ? `${location} (${p.district})` : location;
           if (item && !planList.includes(item)) planList.push(item);
         }
         const label = String(planEval.filename || "Current Plan").replace(/\.xlsx?$/i, "").trim();
@@ -657,6 +704,7 @@ async function tryCaptureWrittenReason(env, msg, uid, text, atTs, person, group)
     region: person.region || "",
     dealer: person.dealer || "",
     group: group?.title || group?.code || "",
+    sales_channel: horecaGroupInfo(group?.title, group?.code) ? HORECA : GT,
     message: cleanText,
     summary: cleanText,
     summary_km: cleanText,
@@ -679,7 +727,7 @@ async function tryCaptureWrittenReason(env, msg, uid, text, atTs, person, group)
   return true;
 }
 
-async function handleMorningTalk(env, msg, uid, text, atTs, group) {
+async function handleMorningTalk(env, msg, uid, text, atTs, group, channel = GT) {
   const db = env.DB;
   const chatId = Number(msg.chat.id);
   const dayIso = morningTalkDate(text, atTs.slice(0, 10));
@@ -703,7 +751,12 @@ async function handleMorningTalk(env, msg, uid, text, atTs, group) {
   // Auto-record AL entries from Morning Talk
   const entries = morningTalkFullDayLeaveEntries(text);
   if (!entries.length) return;
-  const { results: rosterRows } = await db.prepare("SELECT * FROM so_roster_v1 WHERE active = 1").all();
+  const rosterRows = channel === HORECA
+    ? (await getHorecaRosterCached(db)).filter(row => row.active !== false).map(row => ({
+        employee: row.employee_id, uid: row.telegram_id, name: row.real_name,
+        region: row.region, dealer: row.dealer, position: row.position,
+      }))
+    : (await db.prepare("SELECT * FROM so_roster_v1 WHERE active = 1").all()).results;
   const byEmp = new Map();
   const byName = new Map();
   for (const r of rosterRows || []) {
@@ -847,7 +900,11 @@ async function handleCommand(env, msg, text, atTs) {
 
   if (cmd === "al" || cmd === "al_morning" || cmd === "al_afternoon") {
     const targetUid = parts[0] && /^\d{5,}$/.test(parts[0]) ? Number(parts[0]) : uid;
-    const p = await resolvePerson(db, targetUid, { name: msg.from?.first_name || "" });
+    const horeca = horecaGroupInfo(msg.chat.title);
+    const ownName = [msg.from?.first_name, msg.from?.last_name].filter(Boolean).join(" ");
+    const p = horeca
+      ? await resolveHorecaPerson(db, targetUid, { name: targetUid === uid ? ownName : "", username: targetUid === uid ? msg.from?.username : "" }, horeca)
+      : await resolvePerson(db, targetUid, { name: msg.from?.first_name || "" });
     const dayIso = parts.find((x) => /^\d{4}-\d{2}-\d{2}$/.test(x)) || formatIctDate();
     const dayMatch = parts.find((x) => /^\d+days?$/i.test(x));
     const numDays = dayMatch ? Math.min(30, Math.max(1, parseInt(dayMatch, 10))) : 1;
@@ -927,6 +984,11 @@ async function handleCommand(env, msg, text, atTs) {
   }
   if (cmd === "setup_group" && parts[0]) {
     const code = parts[0].toUpperCase();
+    const horeca = horecaGroupInfo(msg.chat.title, code);
+    if (horeca) {
+      await saveHorecaGroup(db, chatId, horeca);
+      return reply(`✅ HORECA group registered (Chat ${chatId}).`);
+    }
     await db
       .prepare(
         "INSERT INTO so_groups_v1 (id, title, code, topic, test_uids, active) VALUES (?, ?, ?, ?, '[]', 1) ON CONFLICT(id) DO UPDATE SET title=excluded.title, code=excluded.code, topic=excluded.topic, active=1"
@@ -1191,28 +1253,36 @@ export async function handleTelegramWebhook(request, env, ctx) {
     return new Response(JSON.stringify({ ok: true }), { headers: { "Content-Type": "application/json" } });
   }
 
+  let horeca = horecaGroupInfo(msg.chat.title);
   // Let Telegram retry a collectible update if neither storage path accepted it.
   const persisted = await (async () => {
       try {
-        const group = await getGroupCached(db, chatId);
+        const registered = horeca ? null : await getGroupCached(db, chatId);
+        horeca ||= horecaGroupInfo(registered?.title, registered?.code);
+        const channel = horeca ? HORECA : GT;
+        const group = horeca || registered;
         if (group && isTestGroup(group.title, group.code)) return;
+        if (horeca) {
+          await saveHorecaGroup(db, chatId, horeca).catch(err => console.warn("HORECA group registration deferred:", err?.message));
+          if (msg.new_chat_members?.length) return;
+        }
 
         const fullName = [msg.from.first_name, msg.from.last_name].filter(Boolean).join(" ").trim();
-        let person = { uid, employee: "", name: fullName, username: msg.from.username || "", region: "", dealer: "", position: "SO" };
+        let person = { uid, employee: "", name: fullName, username: msg.from.username || "", region: horeca?.region || "", dealer: horeca?.dealer || "", position: "SO" };
         try {
-          person = await resolvePerson(db, uid, { name: fullName, username: msg.from.username || "" });
+          person = horeca ? await resolveHorecaPerson(db, uid, person, horeca) : await resolvePerson(db, uid, person);
         } catch (pErr) {
           console.warn("resolvePerson D1 fallback (quota/transient):", pErr?.message);
         }
 
         // Keep group title fresh
-        if (group && msg.chat.title && group.title !== msg.chat.title) {
+        if (registered && !horeca && msg.chat.title && group.title !== msg.chat.title) {
           await db.prepare("UPDATE so_groups_v1 SET title = ? WHERE id = ?").bind(msg.chat.title, chatId).run().catch(() => {});
           GROUP_CACHE.set(chatId, { ts: Date.now(), group: { ...group, title: msg.chat.title } });
         }
 
         if (isMorningTalk(text)) {
-          await handleMorningTalk(env, msg, uid, text, atTs, group);
+          await handleMorningTalk(env, msg, uid, text, atTs, group, channel);
           return;
         }
 
@@ -1238,6 +1308,8 @@ export async function handleTelegramWebhook(request, env, ctx) {
         const data = {
           text,
           person,
+          sales_channel: channel,
+          ...(horeca ? { telegram_group_title: msg.chat.title || horeca.title } : {}),
           reply: msg.reply_to_message?.message_id || null,
           album: albumId,
         };
@@ -1258,7 +1330,9 @@ export async function handleTelegramWebhook(request, env, ctx) {
           pinRoute = route;
           data.geo = geo;
           if (route?.distance_km) data.route = route;
-          pinPlanEval = await evaluatePinPlan(env, atTs.slice(0, 10), person, geo).catch(() => ({}));
+          const outlet = text ? parseFormFields(text)["outlet name"] : "";
+          if (outlet) data.outlet_name = outlet;
+          pinPlanEval = await evaluatePinPlan(env, atTs.slice(0, 10), person, geo, channel, outlet).catch(() => ({}));
           if (pinPlanEval?.status) data.plan_check = pinPlanEval.status;
           if (pinPlanEval?.issue) data.plan_issue = pinPlanEval.issue;
         } else if (hasPhoto) {
@@ -1322,7 +1396,9 @@ export async function handleTelegramWebhook(request, env, ctx) {
           if (fallbackKind && msg.message_id && uid) {
             const fbData = {
               text: fallbackText,
-              person: { uid, employee: "", name: [msg.from?.first_name, msg.from?.last_name].filter(Boolean).join(" ").trim(), username: msg.from?.username || "", region: "", dealer: "", position: "SO" },
+              person: { uid, employee: "", name: [msg.from?.first_name, msg.from?.last_name].filter(Boolean).join(" ").trim(), username: msg.from?.username || "", region: horeca?.region || "", dealer: horeca?.dealer || "", position: "SO" },
+              sales_channel: horeca ? HORECA : GT,
+              ...(horeca ? { telegram_group_title: msg.chat.title || horeca.title } : {}),
               reply: msg.reply_to_message?.message_id || null,
               album: msg.media_group_id || null,
               queued_reason: "outer_catch_fallback",

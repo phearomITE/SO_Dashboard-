@@ -1,0 +1,130 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { DatabaseSync } from "node:sqlite";
+import test from "node:test";
+import { handleAdminRoutes } from "../cloudflare_worker/src/api_admin.js";
+import { handleDashboardRoutes, handleDashboardSnapshot } from "../cloudflare_worker/src/api_dashboard.js";
+import { isEarlyFinish, putState } from "../cloudflare_worker/src/db.js";
+import { parsePlanWorkbookBuffer } from "../admin_frontend/src/planExcelParser.js";
+
+const require = createRequire(new URL("../admin_frontend/package.json", import.meta.url));
+const XLSX = require("xlsx");
+const base = "https://dashboard.test";
+
+function makeDb() {
+  const raw = new DatabaseSync(":memory:");
+  raw.exec(readFileSync(new URL("../cloudflare_worker/schema.sql", import.meta.url), "utf-8"));
+  const prepare = (sql, args = []) => {
+    const statement = raw.prepare(sql);
+    return {
+      bind: (...values) => prepare(sql, values),
+      first: async () => statement.get(...args) || null,
+      all: async () => ({ results: statement.all(...args) }),
+      run: async () => ({ meta: statement.run(...args) }),
+    };
+  };
+  const batch = async (statements) => {
+    raw.exec("BEGIN");
+    try {
+      const results = [];
+      for (const stmt of statements) results.push(await stmt.run());
+      raw.exec("COMMIT");
+      return results;
+    } catch (error) {
+      raw.exec("ROLLBACK");
+      throw error;
+    }
+  };
+  return { raw, db: { prepare, batch } };
+}
+
+function workbook(rows, file, options) {
+  const book = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet(rows), "Schedule");
+  return parsePlanWorkbookBuffer(XLSX.write(book, { type: "buffer", bookType: "xlsx" }), file, options);
+}
+
+function admin(env, route, { method = "GET", body, channel = "gt" } = {}) {
+  const path = `/api/v1/admin/${route}`;
+  const url = new URL(path, base);
+  if (channel === "horeca") url.searchParams.set("channel", channel);
+  return handleAdminRoutes(new Request(url, { method, body: body ? JSON.stringify(body) : undefined }), env, path);
+}
+
+test("Early Finish is strict at 5 PM and starts after 5 PM on the current day", () => {
+  assert.equal(isEarlyFinish("16:59:59", "2026-11-03", "2026-11-04", "08:00"), true);
+  assert.equal(isEarlyFinish("17:00:00", "2026-11-03", "2026-11-04", "08:00"), false);
+  assert.equal(isEarlyFinish("16:59", "2026-11-04", "2026-11-04", "16:59"), false);
+  assert.equal(isEarlyFinish("16:59", "2026-11-04", "2026-11-04", "17:00"), true);
+});
+
+test("workbooks can move fields and include extra columns or visits on separate date rows", () => {
+  const parsed = workbook([
+    ["December plan"],
+    ["Store Segment", "Visit Date", "Account Name", "EmployeeID", "Salesperson Name", "Distributor Code", "TG ID"],
+    ["Hotel", "01/12/2026", "Hotel One", "0001", "Demo Person", "KDL1", 412345],
+    ["Cafe", "16/12/2026", "Cafe Two", "0001", "Demo Person", "KDL1", 412345],
+  ], "HORECA.xlsx", { channel: "horeca", cycleStart: "2026-12-01" });
+  assert.equal(parsed.items.length, 1);
+  assert.equal(parsed.items[0].values["employee id"], "0001");
+  assert.equal(parsed.items[0].values.outlet, "Hotel One");
+  assert.equal(parsed.items[0].values["extra:store segment"], "Hotel");
+  assert.deepEqual(parsed.items[0].schedule, { "2026-12-01": "Visit" });
+  assert.equal(parsed.dates.at(-1), "2026-12-14");
+});
+
+test("dated plan rollovers preserve other dates and HORECA plan imports stay out of GT", async () => {
+  const { raw, db } = makeDb();
+  const env = { DB: db };
+  const gt = workbook([
+    ["Dealer", "Employee Code", "District", "Commune Code", "Salesperson", "2026-11-03", "2026-11-04"],
+    ["KDL1", "0001", "District", "1234", "GT Employee", "RWS", ""],
+  ], "GT Nov.xlsx", { channel: "gt" });
+  const horeca = workbook([
+    ["Outlet Name", "Week 1 Tue", "Staff ID", "Employee Name", "Telegram ID", "Region", "Dealer"],
+    ["Outlet One", "HOR", "0001", "Horeca Employee", 942111, "R2", "KDL1"],
+  ], "HORECA early.xlsx", { channel: "horeca", cycleStart: "2026-11-02" });
+  const later = workbook([
+    ["Outlet Name", "Week 1 Tue", "Employee ID", "Sales Name", "Region", "Dealer"],
+    ["Outlet Two", "HOR", "0001", "Horeca Employee", "R2", "KDL1"],
+  ], "HORECA late.xlsx", { channel: "horeca", cycleStart: "2026-11-16" });
+  assert.equal((await admin(env, "plans/upload-json", { method: "POST", body: gt })).status, 200);
+  const upload = await admin(env, "plans/upload-json", { method: "POST", body: horeca, channel: "horeca" });
+  assert.equal(upload.status, 200);
+  const first = await upload.json();
+  assert.equal((await admin(env, "plans/upload-json", { method: "POST", body: later, channel: "horeca" })).status, 200);
+  const stale = await admin(env, "plans/update-cells", { method: "POST", channel: "horeca",
+    body: { revision: first.latest.revision, changes: [{ source_sheet: "Schedule", source_row: 2, day: "2026-11-03", value: "" }] } });
+  assert.equal(stale.status, 409);
+  const roster = await (await admin(env, "roster", { channel: "horeca" })).json();
+  assert.equal(roster.items[0].telegram_id, 942111);
+  assert.equal((await (await admin(env, "roster")).json()).items.length, 0);
+  assert.equal((await (await admin(env, "plans")).json()).latest.filename, "GT Nov.xlsx");
+
+  await putState(db, "horeca_group:-1001222", { id: -1001222, title: "KA/R2-KDL1 Execution Excellent", region: "R2", dealer: "KDL1", dealers: ["KDL1"], active: true });
+  const insert = raw.prepare("INSERT INTO so_events_v1 (chat, mid, uid, at, kind, data) VALUES (?, ?, ?, ?, 'pin', ?)");
+  insert.run(-1001222, 1, 942111, "2026-11-03 16:45:00", JSON.stringify({
+    lat: 11.55, lon: 104.92, sales_channel: "horeca", outlet_name: "Outlet One", person: { employee: "0001", position: "SO" },
+  }));
+  insert.run(-1001333, 2, 942111, "2026-11-03 17:00:00", JSON.stringify({
+    lat: 11.54, lon: 104.91, person: { employee: "0001", name: "GT Employee", position: "SO" },
+  }));
+  const endpoint = "/api/v1/dashboard/snapshot?start=2026-11-03&end=2026-11-03";
+  const horecaMap = await (await handleDashboardSnapshot(new Request(base + endpoint + "&channel=horeca"), env)).json();
+  const gtMap = await (await handleDashboardSnapshot(new Request(base + endpoint), env)).json();
+  assert.equal(horecaMap.channel, "horeca");
+  assert.deepEqual(horecaMap.checkins.map(x => x.real_name), ["Horeca Employee"]);
+  assert.deepEqual(horecaMap.plan_communes.map(x => x.planned_outlet), ["Outlet One"]);
+  assert.deepEqual(gtMap.checkins.map(x => x.real_name), ["GT Employee"]);
+  assert.deepEqual(gtMap.plan_communes.map(x => x.planned_commune_code), ["1234"]);
+  const actualPath = "/api/v1/admin/plans/actual";
+  const actual = await (await handleAdminRoutes(new Request(base + actualPath + "?channel=horeca&start=2026-11-03&end=2026-11-03"), env, actualPath)).json();
+  assert.equal(actual.items[0].scheduled, 1);
+  assert.equal(actual.items[0].correct, 1);
+  assert.equal(actual.items[0].completed, 1);
+  const route = await (await handleDashboardRoutes(new Request(base + "/api/v1/dashboard/routes?day=2026-11-03&telegram_id=942111&channel=horeca"), env)).json();
+  assert.equal(route.channel, "horeca");
+  assert.ok(route.routes.every(x => x.pin_id === horecaMap.checkins[0].pin_id));
+  raw.close();
+});

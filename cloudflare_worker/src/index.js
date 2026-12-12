@@ -14,6 +14,7 @@ import { handleAdminRoutes } from "./api_admin.js";
 import { handleGpRoutes } from "./api_gp.js";
 import { flushD1Usage, instrumentD1, isReadSaverActive, syncQuotaGuardCache } from "./db.js";
 import { buildOpenApiSpec, renderSwaggerHtml } from "./openapi.js";
+import { dashboardSnapshotPrefix, HORECA, requestSalesChannel } from "./sales_channel.js";
 
 function withSecurityHeaders(resp) {
   const headers = new Headers(resp.headers);
@@ -754,6 +755,7 @@ async function serveWithKvQuotaFallback(request, env, ctx, path, url, handler) {
   const { exactKey } = buildQuotaFallbackKeys(path, url);
   const kv = env.SO_CACHE;
   const isGet = request.method.toUpperCase() === "GET";
+  const channel = requestSalesChannel(request);
 
   const tryServeKv = async (reason) => {
     if (kv && isGet) {
@@ -763,10 +765,11 @@ async function serveWithKvQuotaFallback(request, env, ctx, path, url, handler) {
         const today = new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
         const start = url.searchParams.get("start") || today;
         const end = url.searchParams.get("end") || start;
-        cached = await kv.get(`snap:${start}:${end}:${today}`).catch(() => null);
+        const prefix = `${dashboardSnapshotPrefix(channel)}${start}:${end}:`;
+        cached = await kv.get(prefix + today).catch(() => null);
         sourceTag = "kv-snap";
         if (!cached) {
-          const snapList = await kv.list({ prefix: `snap:${start}:${end}:`, limit: 1 }).catch(() => null);
+          const snapList = await kv.list({ prefix, limit: 1 }).catch(() => null);
           const snapKey = snapList?.keys?.[0]?.name;
           if (snapKey) {
             cached = await kv.get(snapKey).catch(() => null);
@@ -774,7 +777,7 @@ async function serveWithKvQuotaFallback(request, env, ctx, path, url, handler) {
           }
         }
       }
-      if (!cached && path === "/api/v1/admin/roster") {
+      if (!cached && channel !== HORECA && path === "/api/v1/admin/roster") {
         const kvRoster = await kv.get("asset:/static/master-so-roster.json").catch(() => null);
         if (kvRoster) {
           try {
@@ -804,7 +807,8 @@ async function serveWithKvQuotaFallback(request, env, ctx, path, url, handler) {
         );
       }
     }
-    if (path === "/api/v1/dashboard/snapshot" || path === "/api/v1/admin/performance") {
+    if (path === "/api/v1/dashboard/snapshot" || path === "/api/v1/admin/performance" ||
+        path === "/api/v1/admin/plans" || (channel === HORECA && path === "/api/v1/admin/roster")) {
       return withSecurityHeaders(new Response(JSON.stringify({
         detail: "D1 is temporarily unavailable and there is no saved data for these dates and filters.",
       }), {
@@ -871,6 +875,9 @@ async function handleAdminWriteWithKvFallback(request, env, path) {
   const bypassQueue =
     !env?.SO_CACHE ||
     ct.includes("multipart/form-data") ||
+    path === "/api/v1/admin/plans" ||
+    path.startsWith("/api/v1/admin/plans/") ||
+    (requestSalesChannel(request) === HORECA && path.startsWith("/api/v1/admin/roster")) ||
     path === "/api/v1/admin/history-recovery/backfill" ||
     path === "/api/v1/admin/history-recovery/replay-kv";
   if (bypassQueue) {

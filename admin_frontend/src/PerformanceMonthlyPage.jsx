@@ -90,9 +90,10 @@ export default function PerformanceMonthlyPage({ onSwitchSubPage }) {
     over_20_visit: acc.over_20_visit + (r.over_20_visit || 0),
     total_visit: acc.total_visit + (r.total_visit || 0),
     late_visit_830: acc.late_visit_830 + (r.late_visit_830 || 0),
-    early_visit_430: acc.early_visit_430 + (r.early_visit_430 || 0),
-  }), { less_20_visit: 0, over_20_visit: 0, total_visit: 0, late_visit_830: 0, early_visit_430: 0 }), [filteredRows]);
+    early_finish: acc.early_finish + (r.early_finish || 0),
+  }), { less_20_visit: 0, over_20_visit: 0, total_visit: 0, late_visit_830: 0, early_finish: 0 }), [filteredRows]);
 
+  const earlyFinishAvailable = data?.early_finish_cutoff === "17:00";
   const days = data?.days || [];
   const monthLabel = data?.month_label || month;
 
@@ -119,7 +120,7 @@ export default function PerformanceMonthlyPage({ onSwitchSubPage }) {
       { v: "Over 20 Visit", bg: "#E2E8D8", bold: true, align: "center" },
       { v: "Total Visit", bg: "#E2E8D8", bold: true, align: "center" },
       { v: "Late Visit (8:30am)", bg: "#E2E8D8", color: "#B91C1C", bold: true, align: "center" },
-      { v: "Early Visit (4:30pm)", bg: "#E2E8D8", color: "#B91C1C", bold: true, align: "center" },
+      { v: "Early Finish (before 5:00 PM ICT)", bg: "#E2E8D8", color: "#B91C1C", bold: true, align: "center" },
     ];
     const row3 = [
       { v: `Total (${filteredRows.length} SO)`, bg: "#F1F5F9", color: "#475569", bold: true, align: "right" },
@@ -128,7 +129,7 @@ export default function PerformanceMonthlyPage({ onSwitchSubPage }) {
       { v: totals.over_20_visit, bg: "#F0FDF4", color: "#15803D", bold: true, align: "center", numFmt: "int" },
       { v: totals.total_visit, bg: "#F8FAFC", color: "#0F172A", bold: true, align: "center", numFmt: "int" },
       { v: totals.late_visit_830, bg: "#FFFBEB", color: "#B45309", bold: true, align: "center", numFmt: "int" },
-      { v: totals.early_visit_430, bg: "#FEF2F2", color: "#B91C1C", bold: true, align: "center", numFmt: "int" },
+      { v: earlyFinishAvailable ? totals.early_finish : "", bg: "#FEF2F2", color: "#B91C1C", bold: true, align: "center", numFmt: "int" },
     ];
     days.forEach((d, idx) => {
       const cStart = 11 + idx * 3;
@@ -157,7 +158,7 @@ export default function PerformanceMonthlyPage({ onSwitchSubPage }) {
         { v: r.over_20_visit, bg, color: r.over_20_visit > 0 ? "#15803D" : "#94A3B8", bold: true, align: "center", numFmt: "int" },
         { v: r.total_visit, bg, color: "#0F172A", bold: true, align: "center", numFmt: "int" },
         { v: r.late_visit_830, bg, color: r.late_visit_830 > 0 ? "#B45309" : "#94A3B8", bold: true, align: "center", numFmt: "int" },
-        { v: r.early_visit_430, bg, color: r.early_visit_430 > 0 ? "#B91C1C" : "#94A3B8", bold: true, align: "center", numFmt: "int" },
+        { v: earlyFinishAvailable ? r.early_finish : "", bg, color: r.early_finish > 0 ? "#B91C1C" : "#94A3B8", bold: true, align: "center", numFmt: "int" },
       ];
       days.forEach((d) => {
         const c = r.days?.[d.day] || r.days?.[String(d.day)];
@@ -166,7 +167,7 @@ export default function PerformanceMonthlyPage({ onSwitchSubPage }) {
         const f = c?.f || "";
         const isAl = Boolean(c?.al && v === 0);
         const isLate = v > 0 && s > "08:30";
-        const isEarly = v > 0 && f < "16:30";
+        const isEarly = c?.early_finish === true;
         const vBg = isAl ? "#EFF6FF" : v >= 20 ? "#DCFCE7" : v > 0 ? "#FEE2E2" : d.is_sun ? "#FAFAFA" : bg;
         const vCol = isAl ? "#1D4ED8" : v >= 20 ? "#166534" : v > 0 ? "#B91C1C" : "#94A3B8";
         row.push(
@@ -223,7 +224,7 @@ export default function PerformanceMonthlyPage({ onSwitchSubPage }) {
         <div>
           <div className="sa-perf-eyebrow">— PERFORMANCE · MONTHLY VISIT MATRIX</div>
           <h2 className="sa-perf-title">Monthly Visit Matrix ({monthLabel})</h2>
-          <p className="sa-perf-sub">Daily SO Visit, Start, and Finish tracker with Less/Over 20 Visit, Late (8:30 AM), and Early (4:30 PM) summary.</p>
+          <p className="sa-perf-sub">Daily SO Visit, Start, and Finish tracker with Less/Over 20 Visit, Late (8:30 AM), and Early Finish (before 5:00 PM ICT) summary.</p>
         </div>
         <div className="sa-perf-controls">
           <label className="sa-date-pill">
@@ -348,7 +349,7 @@ export default function PerformanceMonthlyPage({ onSwitchSubPage }) {
                 <th style={{ background: "#e2e8d8", padding: "6px 6px", textAlign: "center", fontWeight: 700, minWidth: 74, borderRight: "1px solid #cbd5e1", borderBottom: "1px solid #cbd5e1" }}>Over 20 Visit</th>
                 <th style={{ background: "#e2e8d8", padding: "6px 6px", textAlign: "center", fontWeight: 700, minWidth: 74, borderRight: "1px solid #cbd5e1", borderBottom: "1px solid #cbd5e1" }}>Total Visit</th>
                 <th style={{ background: "#e2e8d8", padding: "6px 6px", textAlign: "center", fontWeight: 700, minWidth: 82, color: "#b91c1c", borderRight: "1px solid #cbd5e1", borderBottom: "1px solid #cbd5e1" }}>Late Visit (8:30am)</th>
-                <th style={{ background: "#e2e8d8", padding: "6px 6px", textAlign: "center", fontWeight: 700, minWidth: 82, color: "#b91c1c", borderRight: "2px solid #64748b", borderBottom: "1px solid #cbd5e1" }}>Early Visit (4:30pm)</th>
+                <th style={{ background: "#e2e8d8", padding: "6px 6px", textAlign: "center", fontWeight: 700, minWidth: 82, color: "#b91c1c", borderRight: "2px solid #64748b", borderBottom: "1px solid #cbd5e1" }}>Early Finish (before 5:00 PM ICT)</th>
                 {days.map((d) => (
                   <th
                     key={`num-${d.day}`}
@@ -377,7 +378,7 @@ export default function PerformanceMonthlyPage({ onSwitchSubPage }) {
                 <th style={{ background: "#f0fdf4", color: "#15803d", fontWeight: 800, textAlign: "center", padding: "5px 4px", borderRight: "1px solid #cbd5e1", borderBottom: "2px solid #94a3b8" }}>{totals.over_20_visit.toLocaleString()}</th>
                 <th style={{ background: "#f8fafc", color: "#0f172a", fontWeight: 800, textAlign: "center", padding: "5px 4px", borderRight: "1px solid #cbd5e1", borderBottom: "2px solid #94a3b8" }}>{totals.total_visit.toLocaleString()}</th>
                 <th style={{ background: "#fffbeb", color: "#b45309", fontWeight: 800, textAlign: "center", padding: "5px 4px", borderRight: "1px solid #cbd5e1", borderBottom: "2px solid #94a3b8" }}>{totals.late_visit_830.toLocaleString()}</th>
-                <th style={{ background: "#fef2f2", color: "#b91c1c", fontWeight: 800, textAlign: "center", padding: "5px 4px", borderRight: "2px solid #64748b", borderBottom: "2px solid #94a3b8" }}>{totals.early_visit_430.toLocaleString()}</th>
+                <th style={{ background: "#fef2f2", color: "#b91c1c", fontWeight: 800, textAlign: "center", padding: "5px 4px", borderRight: "2px solid #64748b", borderBottom: "2px solid #94a3b8" }}>{earlyFinishAvailable ? totals.early_finish.toLocaleString() : "—"}</th>
                 {days.map((d) => (
                   <React.Fragment key={`sub-${d.day}`}>
                     <th style={{ background: "#fef3c7", color: "#92400e", fontWeight: 700, textAlign: "center", padding: "5px 4px", minWidth: 38, borderRight: "1px solid #e2e8f0", borderBottom: "2px solid #94a3b8" }}>Visit</th>
@@ -405,7 +406,7 @@ export default function PerformanceMonthlyPage({ onSwitchSubPage }) {
                       <td style={{ textAlign: "center", padding: "5px 4px", fontWeight: 700, color: r.over_20_visit > 0 ? "#15803d" : "#94a3b8", borderRight: "1px solid #e2e8f0", borderBottom: "1px solid #e2e8f0" }}>{r.over_20_visit}</td>
                       <td style={{ textAlign: "center", padding: "5px 4px", fontWeight: 800, color: "#0f172a", borderRight: "1px solid #e2e8f0", borderBottom: "1px solid #e2e8f0" }}>{r.total_visit}</td>
                       <td style={{ textAlign: "center", padding: "5px 4px", fontWeight: 700, color: r.late_visit_830 > 0 ? "#b45309" : "#94a3b8", borderRight: "1px solid #e2e8f0", borderBottom: "1px solid #e2e8f0" }}>{r.late_visit_830}</td>
-                      <td style={{ textAlign: "center", padding: "5px 4px", fontWeight: 700, color: r.early_visit_430 > 0 ? "#b91c1c" : "#94a3b8", borderRight: "2px solid #64748b", borderBottom: "1px solid #e2e8f0" }}>{r.early_visit_430}</td>
+                      <td style={{ textAlign: "center", padding: "5px 4px", fontWeight: 700, color: r.early_finish > 0 ? "#b91c1c" : "#94a3b8", borderRight: "2px solid #64748b", borderBottom: "1px solid #e2e8f0" }}>{earlyFinishAvailable ? r.early_finish : "—"}</td>
 
                       {days.map((d) => {
                         const c = r.days?.[d.day] || r.days?.[String(d.day)];
@@ -414,7 +415,7 @@ export default function PerformanceMonthlyPage({ onSwitchSubPage }) {
                         const f = c?.f || "";
                         const isAl = Boolean(c?.al && v === 0);
                         const isLate = v > 0 && s > "08:30";
-                        const isEarly = v > 0 && f < "16:30";
+                        const isEarly = c?.early_finish === true;
                         const vBg = isAl ? "#eff6ff" : v >= 20 ? "#dcfce7" : v > 0 ? "#fee2e2" : d.is_sun ? "#fafafa" : "transparent";
                         const vColor = isAl ? "#1d4ed8" : v >= 20 ? "#166534" : v > 0 ? "#b91c1c" : "#cbd5e1";
                         return (
