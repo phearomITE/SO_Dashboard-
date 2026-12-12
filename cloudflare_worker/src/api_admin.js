@@ -202,7 +202,7 @@ async function handlePerformance(request, env) {
   const dlrFilter = url.searchParams.get("dealer")?.trim().toUpperCase() || null;
   const summaryOnly = url.searchParams.get("summary") === "1";
 
-  const perfCacheKey = `perf:${start}:${end}:${regFilter || ""}:${dlrFilter || ""}:${summaryOnly ? "s" : "f"}:${today}`;
+  const perfCacheKey = `perf_v2:${start}:${end}:${regFilter || ""}:${dlrFilter || ""}:${summaryOnly ? "s" : "f"}:${today}`;
   const perfTtlSec = isReadSaverActive() ? 600 : end >= today ? 180 : 1800;
   const memHit = PERF_CACHE.get(perfCacheKey);
   if (memHit && Date.now() - memHit.ts < perfTtlSec * 1000) {
@@ -239,7 +239,9 @@ async function handlePerformance(request, env) {
               json_extract(data, '$.geo.district') AS dist,
               json_extract(data, '$.geo.commune') AS comm,
               json_extract(data, '$.geo.commune_code') AS ccode,
-              json_extract(data, '$.route.distance_km') AS km
+              json_extract(data, '$.route.distance_km') AS km,
+              json_extract(data, '$.plan_check.status') AS plan_status,
+              json_extract(data, '$.wrong_plan_reason') AS wp_reason
        FROM so_events_v1 WHERE kind = 'pin' AND at >= ? AND at < ?`
     : `SELECT chat, uid, at,
               json_extract(data, '$.lat') AS lat,
@@ -254,10 +256,11 @@ async function handlePerformance(request, env) {
               json_extract(data, '$.geo.commune') AS comm,
               json_extract(data, '$.geo.commune_code') AS ccode,
               json_extract(data, '$.route.distance_km') AS km,
+              json_extract(data, '$.plan_check.status') AS plan_status,
               json_extract(data, '$.wrong_plan_reason') AS wp_reason
        FROM so_events_v1 WHERE kind = 'pin' AND at >= ? AND at < ?`;
 
-  const [ref, pinsRes, missRes, leavesRes] = await Promise.all([
+  const [ref, pinsRes, missRes, leavesRes, planDayStates] = await Promise.all([
     loadRefMaps(db, regFilter, dlrFilter),
     db.prepare(pinSelectSql).bind(startTs, endTs).all(),
     db
@@ -271,6 +274,7 @@ async function handlePerformance(request, env) {
       .bind(startTs, endTs)
       .all(),
     db.prepare("SELECT uid, employee, start, end FROM so_leave_v1 WHERE start < ? AND end > ?").bind(endTs, startTs).all(),
+    getStatesByPrefix(db, "cf_plan_by_day:").catch(() => ({})),
   ]);
 
   const { groupById, groupByCode, excludedChats, ctrlByCode, rosterList, rosterByEmp, rosterByUid } = ref;
@@ -359,15 +363,35 @@ async function handlePerformance(request, env) {
     const rdKey = `${rUp}|${dUp}`;
     const cKey = `${dayIso}|${rUp}|${dUp}`;
 
+    const _normGeo = (v) => String(v || "").toLowerCase().trim().replace(/[\s\-_]+/g, "");
+    const _normCode = (v) => String(v || "").replace(/\.0$/, "").trim();
     const pdKey = `${dayIso}|${pkey}`;
     let pdRec = personDayStats.get(pdKey);
     if (!pdRec) {
-      pdRec = { day: dayIso, pkey, region: rUp, dealer: dUp, rdKey, firstTime: timeHms, lastTime: timeHms, visits: 0 };
+      pdRec = {
+        day: dayIso,
+        pkey,
+        empId: rObj?.employee || String(ev.emp || "").trim(),
+        region: rUp,
+        dealer: dUp,
+        rdKey,
+        firstTime: timeHms,
+        lastTime: timeHms,
+        visits: 0,
+        wrongFlag: false,
+        commCodes: new Set(),
+        commNames: new Set(),
+      };
       personDayStats.set(pdKey, pdRec);
     }
     if (timeHms && (!pdRec.firstTime || timeHms < pdRec.firstTime)) pdRec.firstTime = timeHms;
     if (timeHms && (!pdRec.lastTime || timeHms > pdRec.lastTime)) pdRec.lastTime = timeHms;
     pdRec.visits += 1;
+    if (commCode) pdRec.commCodes.add(_normCode(commCode));
+    if (commName) pdRec.commNames.add(_normGeo(commName));
+    if (String(ev.plan_status || "").toLowerCase().includes("wrong") || String(ev.wp_reason || "").trim()) {
+      pdRec.wrongFlag = true;
+    }
 
     if (!summaryOnly) {
       if (dist) {
@@ -523,7 +547,27 @@ async function handlePerformance(request, env) {
   const dayLess15 = {},
     dayOver15 = {},
     dayLess20 = {},
-    dayOver20 = {};
+    dayOver20 = {},
+    dayLateReport = {},
+    dayEarlyFinish = {},
+    dayWrongPlan = {};
+  const _nGeo = (v) => String(v || "").toLowerCase().trim().replace(/[\s\-_]+/g, "");
+  const _nCode = (v) => String(v || "").replace(/\.0$/, "").trim();
+  const planSetByEmpDay = new Map();
+  for (const [k, arr] of Object.entries(planDayStates || {})) {
+    const dayIso = k.slice("cf_plan_by_day:".length);
+    if (dayIso < start || dayIso > end || !Array.isArray(arr)) continue;
+    for (const row of arr) {
+      const emp = String(row.employee || "").trim();
+      if (!emp) continue;
+      const pk = `${emp}:${dayIso}`;
+      if (!planSetByEmpDay.has(pk)) planSetByEmpDay.set(pk, new Set());
+      const cc = _nCode(row.commune_code);
+      const cn = _nGeo(row.commune);
+      if (cc) planSetByEmpDay.get(pk).add(cc);
+      if (cn) planSetByEmpDay.get(pk).add(cn);
+    }
+  }
   const nowIctHm = formatIctTimestamp().slice(11, 16);
   for (const st of personDayStats.values()) {
     const rUp = st.region;
@@ -533,11 +577,24 @@ async function handlePerformance(request, env) {
     if (st.firstTime && st.firstTime > "08:30:59") {
       regLate830[rUp] = (regLate830[rUp] || 0) + 1;
       dlrLate830[rdKey] = (dlrLate830[rdKey] || 0) + 1;
+      dayLateReport[st.day] = (dayLateReport[st.day] || 0) + 1;
     }
     const canCheckEarly = !(st.day === today && nowIctHm < "16:30");
     if (canCheckEarly && st.lastTime && st.lastTime < "16:30:00") {
       regFinishBefore5[rUp] = (regFinishBefore5[rUp] || 0) + 1;
       dlrFinishBefore5[rdKey] = (dlrFinishBefore5[rdKey] || 0) + 1;
+      dayEarlyFinish[st.day] = (dayEarlyFinish[st.day] || 0) + 1;
+    }
+    let isWrongPlan = st.wrongFlag;
+    if (!isWrongPlan && st.empId) {
+      const pSet = planSetByEmpDay.get(`${st.empId}:${st.day}`);
+      if (pSet && pSet.size > 0 && (st.commCodes.size > 0 || st.commNames.size > 0)) {
+        const hit = [...st.commCodes].some((c) => pSet.has(c)) || [...st.commNames].some((n) => pSet.has(n));
+        if (!hit) isWrongPlan = true;
+      }
+    }
+    if (isWrongPlan) {
+      dayWrongPlan[st.day] = (dayWrongPlan[st.day] || 0) + 1;
     }
     if (st.visits < 20) {
       regLess20[rUp] = (regLess20[rUp] || 0) + 1;
@@ -645,6 +702,9 @@ async function handlePerformance(request, env) {
       over_15_visit: dayOver15[dIso] || 0,
       less_20_visit: dayLess20[dIso] || 0,
       over_20_visit: dayOver20[dIso] || 0,
+      wrong_plan: dayWrongPlan[dIso] || 0,
+      early_finish: dayEarlyFinish[dIso] || 0,
+      late_report: dayLateReport[dIso] || 0,
     });
   }
 
@@ -674,26 +734,23 @@ async function handlePerformance(request, env) {
       }))
       .sort((a, b) => b.visits - a.visits || a.province.localeCompare(b.province) || a.district.localeCompare(b.district));
 
-    // Load planned communes for dates in range (compact D1 state: 1 row/day)
+    // Reuse already loaded cf_plan_by_day state rows
     const planByEmpDay = new Map();
-    try {
-      const dayStates = await getStatesByPrefix(db, "cf_plan_by_day:");
-      for (const [k, arr] of Object.entries(dayStates || {})) {
-        const dayIso = k.slice("cf_plan_by_day:".length);
-        if (dayIso < start || dayIso > end || !Array.isArray(arr)) continue;
-        for (const row of arr) {
-          const emp = String(row.employee || "").trim();
-          if (!emp) continue;
-          const pk = `${emp}:${dayIso}`;
-          if (!planByEmpDay.has(pk)) planByEmpDay.set(pk, []);
-          planByEmpDay.get(pk).push({
-            commune: String(row.commune || "").trim(),
-            commune_code: String(row.commune_code || "").replace(/\.0$/, "").trim(),
-            district: String(row.district || "").trim(),
-          });
-        }
+    for (const [k, arr] of Object.entries(planDayStates || {})) {
+      const dayIso = k.slice("cf_plan_by_day:".length);
+      if (dayIso < start || dayIso > end || !Array.isArray(arr)) continue;
+      for (const row of arr) {
+        const emp = String(row.employee || "").trim();
+        if (!emp) continue;
+        const pk = `${emp}:${dayIso}`;
+        if (!planByEmpDay.has(pk)) planByEmpDay.set(pk, []);
+        planByEmpDay.get(pk).push({
+          commune: String(row.commune || "").trim(),
+          commune_code: String(row.commune_code || "").replace(/\.0$/, "").trim(),
+          district: String(row.district || "").trim(),
+        });
       }
-    } catch {}
+    }
 
     commune_visits = [...commVisitMap.values()]
       .map((x) => {
@@ -2422,6 +2479,7 @@ export async function handleAdminRoutes(request, env, path) {
     await putState(db, "roster_dashboard_deleted_ids", { employee_ids: removedIds.sort(), updated_at: formatIctIso() });
     await putState(db, "roster_master_employee_ids", { employee_ids: empIds, updated_at: formatIctIso() });
     await writeAudit(db, actor, "sync_master", "roster", "master_so_roster", null, { upserted, deactivated: deactivateStmts.length });
+    await clearSnapshotCache(env).catch(() => {});
     return jsonResp({ ok: true, upserted, deactivated: deactivateStmts.length });
   }
   if (path === "/api/v1/admin/roster" && method === "POST") {
@@ -2459,6 +2517,7 @@ export async function handleAdminRoutes(request, env, path) {
         .run();
     }
     await writeAudit(db, actor, exists ? "reactivate" : "create", "roster", emp, exists || null, body);
+    await clearSnapshotCache(env).catch(() => {});
     return jsonResp({ employee_id: emp, telegram_id: uidVal, real_name: body.real_name.trim(), username: uname, region: reg, dealer: dlr, position: pos, active: body.active !== false, source: exists?.source || "dashboard", status_master: exists?.source === "excel" ? "In Master" : "New Join" }, 201);
   }
   if (path.startsWith("/api/v1/admin/roster/") && method === "PATCH") {
@@ -2515,6 +2574,7 @@ export async function handleAdminRoutes(request, env, path) {
       await putState(db, `roster_override:${uid}`, { telegram_id: uid, employee_id: nextEmp, region: reg, dealer: dlr, changed_by: "dashboard_admin", changed_at: formatIctIso(), active: true });
     }
     await writeAudit(db, actor, "update", "roster", nextEmp, existing, body);
+    await clearSnapshotCache(env).catch(() => {});
     return jsonResp({ employee_id: nextEmp, telegram_id: uidVal, real_name: realName, username: uname, region: reg, dealer: dlr, position: pos, active: body.active !== false, source: existing.source || "dashboard" });
   }
   if (path.startsWith("/api/v1/admin/roster/") && method === "DELETE") {
@@ -2527,6 +2587,7 @@ export async function handleAdminRoutes(request, env, path) {
     set.add(emp);
     await putState(db, "roster_dashboard_deleted_ids", { employee_ids: [...set].sort() });
     await writeAudit(db, actor, "delete", "roster_master", emp, existing, { active: false, hidden: true });
+    await clearSnapshotCache(env).catch(() => {});
     return jsonResp({ employee_id: emp, deleted: true, history_retained: true });
   }
 

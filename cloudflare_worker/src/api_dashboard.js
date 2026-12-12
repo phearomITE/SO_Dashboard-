@@ -59,7 +59,11 @@ export async function clearSnapshotCache(env) {
   SNAPSHOT_CACHE.clear();
   if (env?.SO_CACHE) {
     const todayIso = formatIctDate();
-    await env.SO_CACHE.delete(`snap:${todayIso}:${todayIso}:${todayIso}`).catch(() => {});
+    await Promise.all([
+      env.SO_CACHE.delete(`snap:${todayIso}:${todayIso}:${todayIso}`).catch(() => {}),
+      env.SO_CACHE.delete("api_fb:/api/v1/dashboard/snapshot").catch(() => {}),
+      env.SO_CACHE.delete(`api_fb:/api/v1/dashboard/snapshot?end=${todayIso}&start=${todayIso}`).catch(() => {}),
+    ]);
   }
 }
 

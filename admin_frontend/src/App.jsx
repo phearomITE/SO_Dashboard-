@@ -574,13 +574,41 @@ function Performance({ onSwitchSubPage }) {
     });
   }, [report, region, dealer, search]);
 
+  const PERF_LINES = [
+    { key: "less_20_visit", name: "Less 20 Visit", color: "#ea580c" },
+    { key: "over_20_visit", name: "Over 20 Visit", color: "#15803d" },
+    { key: "al_count", name: "Annual Leave", color: "#6366f1" },
+    { key: "wrong_plan", name: "Wrong Plan", color: "#db2777" },
+    { key: "miss_reports", name: "Miss Report", color: "#0284c7" },
+    { key: "early_finish", name: "Finish Before 4:30 PM", color: "#dc2626" },
+    { key: "late_report", name: "Late Report (> 8:30 AM)", color: "#d97706" },
+  ];
+  const [visibleLines, setVisibleLines] = useState(() => new Set(PERF_LINES.map((s) => s.key)));
+  const togglePerfLine = (key) => {
+    setVisibleLines((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
   const trendSeries = useMemo(() => {
     const raw = (report?.timeline || []).map((pt) => {
       const over20 = Number(pt.over_20_visit || 0);
       const less20 = pt.less_20_visit != null
         ? Number(pt.less_20_visit)
         : Math.max(0, Number(pt.active_sale || 0) - over20);
-      return { ...pt, less_20_visit: less20, over_20_visit: over20 };
+      return {
+        ...pt,
+        less_20_visit: less20,
+        over_20_visit: over20,
+        al_count: Number(pt.al_count || 0),
+        wrong_plan: Number(pt.wrong_plan || 0),
+        miss_reports: Number(pt.miss_reports || 0),
+        early_finish: Number(pt.early_finish || 0),
+        late_report: Number(pt.late_report || 0),
+      };
     });
     if (granularity === "Daily") return raw;
     const buckets = new Map();
@@ -605,12 +633,18 @@ function Performance({ onSwitchSubPage }) {
         al_count: 0,
         less_20_visit: 0,
         over_20_visit: 0,
+        wrong_plan: 0,
+        early_finish: 0,
+        late_report: 0,
       };
       cur.checkins += Number(pt.checkins || 0);
       cur.miss_reports += Number(pt.miss_reports || 0);
       cur.al_count += Number(pt.al_count || 0);
       cur.less_20_visit += Number(pt.less_20_visit || 0);
       cur.over_20_visit += Number(pt.over_20_visit || 0);
+      cur.wrong_plan += Number(pt.wrong_plan || 0);
+      cur.early_finish += Number(pt.early_finish || 0);
+      cur.late_report += Number(pt.late_report || 0);
       buckets.set(key, cur);
     }
     return [...buckets.values()];
@@ -620,7 +654,12 @@ function Performance({ onSwitchSubPage }) {
     visits: acc.visits + Number(pt.checkins || 0),
     less20: acc.less20 + Number(pt.less_20_visit || 0),
     over20: acc.over20 + Number(pt.over_20_visit || 0),
-  }), { visits: 0, less20: 0, over20: 0 }), [trendSeries]);
+    al: acc.al + Number(pt.al_count || 0),
+    wrongPlan: acc.wrongPlan + Number(pt.wrong_plan || 0),
+    miss: acc.miss + Number(pt.miss_reports || 0),
+    early: acc.early + Number(pt.early_finish || 0),
+    late: acc.late + Number(pt.late_report || 0),
+  }), { visits: 0, less20: 0, over20: 0, al: 0, wrongPlan: 0, miss: 0, early: 0, late: 0 }), [trendSeries]);
 
   const makeBarBottomPillLabel = (textColor = "#dc2626") => (props) => {
     const { x, y, width, height, value } = props;
@@ -641,28 +680,30 @@ function Performance({ onSwitchSubPage }) {
     );
   };
 
-  const makeNonOverlapLineLabel = (seriesKey, otherKeys, color) => (props) => {
+  const makeNonOverlapLineLabel = (seriesKey, color) => (props) => {
     const { x, y, value, index } = props;
     if (value == null) return null;
     const row = trendSeries[index];
     if (!row) return null;
     const curVal = Number(value || 0);
-    if (seriesKey === "al_count" && curVal === 0) return null;
-    let rankAbove = 0;
-    for (const ok of otherKeys) {
-      const ov = Number(row[ok] || 0);
-      if (ov > curVal || (ov === curVal && ok < seriesKey)) rankAbove++;
-    }
-    // Highest value sits cleanly above its dot (-10); lower value sits below (+16) so numbers never collide
-    const dy = rankAbove === 0 ? -10 : rankAbove === 1 ? 16 : 26;
+    if (curVal <= 0) return null;
+    const activePositive = PERF_LINES
+      .map((s) => s.key)
+      .filter((k) => visibleLines.has(k) && Number(row[k] || 0) > 0)
+      .sort((a, b) => Number(row[b] || 0) - Number(row[a] || 0) || a.localeCompare(b));
+    const rank = Math.max(0, activePositive.indexOf(seriesKey));
+    const dyPattern = [-10, -20, 14, 24, -30, 34, -40];
+    const dxPattern = [0, -14, 14, -22, 22, 0, -12];
+    const dy = dyPattern[rank % dyPattern.length];
+    const dx = activePositive.length > 2 ? dxPattern[rank % dxPattern.length] : 0;
     const txt = curVal.toLocaleString();
     return (
       <text
-        x={x}
+        x={Number(x) + dx}
         y={Number(y) + dy}
         textAnchor="middle"
         fill={color}
-        fontSize={10.5}
+        fontSize={10}
         fontWeight={700}
         stroke="#ffffff"
         strokeWidth={3.5}
@@ -785,7 +826,7 @@ function Performance({ onSwitchSubPage }) {
       <div className="sa-analyst-bar">
         <div>
           <h3 className="sa-analyst-heading">Performance Analyst</h3>
-          <p className="sa-analyst-sub">{fmtDMY(start)} – {fmtDMY(end)} · Check In, Miss Report &amp; Annual Leave</p>
+          <p className="sa-analyst-sub">{fmtDMY(start)} – {fmtDMY(end)} · Outlet Visit, 20-Visit Performance &amp; Compliance Trends</p>
         </div>
         <div className="sa-analyst-filters">
           <RegionDealerFilters {...{ region, setRegion, dealer, setDealer }} />
@@ -799,153 +840,66 @@ function Performance({ onSwitchSubPage }) {
         </div>
       </div>
 
-      <div className="sa-analyst-main-grid">
-        <div className="panel sa-card-unified">
-          <div className="panel-head">
-            <div>
-              <h2>Activity Trend ({granularity})</h2>
-              <p>Check In, Miss Report &amp; Annual Leave over time</p>
-            </div>
-          </div>
-          <div className="chart-wrap">
-            {loading ? <div className="empty" role="status">Loading performance trend…</div> : error ? <div className="empty">Data unavailable.</div> : (
-              <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={trendSeries} margin={{ top: 26, right: 20, left: 8, bottom: 16 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#e6eeea" vertical={false} />
-                  <XAxis dataKey="label" tick={{ fontSize: 11, fill: "#677975" }} />
-                  <YAxis tick={{ fontSize: 11, fill: "#677975" }} padding={{ top: 18, bottom: 18 }} />
-                  <Tooltip />
-                  <Legend />
-                  <Line type="monotone" dataKey="checkins" name="Check In" stroke="#0353a4" strokeWidth={2.5} dot={{ r: 3.5 }}>
-                    <LabelList dataKey="checkins" content={makeNonOverlapLineLabel("checkins", ["miss_reports", "al_count"], "#0353a4")} />
-                  </Line>
-                  <Line type="monotone" dataKey="miss_reports" name="Miss Report" stroke="#d96b43" strokeWidth={2.5} dot={{ r: 3.5 }}>
-                    <LabelList dataKey="miss_reports" content={makeNonOverlapLineLabel("miss_reports", ["checkins", "al_count"], "#d96b43")} />
-                  </Line>
-                  <Line type="monotone" dataKey="al_count" name="Annual Leave" stroke="#6366f1" strokeWidth={2.5} dot={{ r: 3.5 }}>
-                    <LabelList dataKey="al_count" content={makeNonOverlapLineLabel("al_count", ["checkins", "miss_reports"], "#6366f1")} />
-                  </Line>
-                </LineChart>
-              </ResponsiveContainer>
-            )}
-          </div>
-        </div>
-
-        <div className="panel sa-card-unified">
-          <div className="panel-head">
-            <div>
-              <h2>Overall Mix · Pie Chart</h2>
-              <p>Share of Check In, Miss Report &amp; Annual Leave</p>
-            </div>
-          </div>
-          <div className="sa-mix-body">
-            {loading ? <div className="empty" role="status">Loading mix…</div> : error ? <div className="empty">Data unavailable.</div> : (
-              <>
-                <div className="sa-pie-box">
-                  <ResponsiveContainer width="100%" height={220}>
-                    <PieChart>
-                      <Pie data={overallMix} dataKey="value" nameKey="name" cx="50%" cy="50%" innerRadius={48} outerRadius={78} paddingAngle={2} label={({ value }) => (value > 0 ? value.toLocaleString() : "")} labelLine={false}>
-                        {overallMix.map((entry) => <Cell key={entry.name} fill={entry.color} />)}
-                      </Pie>
-                      <Tooltip />
-                    </PieChart>
-                  </ResponsiveContainer>
-                </div>
-                <div className="sa-mix-legend">
-                  {overallMix.map((item) => (
-                    <div className="sa-mix-row" key={item.name}>
-                      <span className="sa-mix-dot" style={{ background: item.color }} />
-                      <span className="sa-mix-name">{item.name}</span>
-                      <strong className="sa-mix-val">{item.value.toLocaleString()}</strong>
-                      <span className="sa-mix-pct">{item.pct}</span>
-                    </div>
-                  ))}
-                </div>
-              </>
-            )}
-          </div>
-        </div>
-      </div>
-
-      <div className="panel sa-card-unified" style={{ marginTop: 16 }}>
-        <div className="panel-head sa-recent-head">
+      <div className="panel sa-card-unified" style={{ marginTop: 12 }}>
+        <div className="panel-head sa-recent-head" style={{ flexWrap: "wrap", gap: 10 }}>
           <div>
             <h2>Outlet Visit &amp; Visit Performance (20 Visits · {granularity})</h2>
-            <p>
-              Outlet Visit: <b>{visitTierTotals.visits.toLocaleString()}</b> · Less 20 Visit: <b>{visitTierTotals.less20.toLocaleString()} Case</b> · Over 20 Visit: <b>{visitTierTotals.over20.toLocaleString()} Case</b>
+            <p style={{ lineHeight: 1.6 }}>
+              Outlet Visit: <b>{visitTierTotals.visits.toLocaleString()}</b> · Less 20 Visit: <b>{visitTierTotals.less20.toLocaleString()}</b> · Over 20 Visit: <b>{visitTierTotals.over20.toLocaleString()}</b> · Annual Leave: <b>{visitTierTotals.al.toLocaleString()}</b> · Wrong Plan: <b>{visitTierTotals.wrongPlan.toLocaleString()}</b> · Miss Report: <b>{visitTierTotals.miss.toLocaleString()}</b> · Finish Before 4:30 PM: <b>{visitTierTotals.early.toLocaleString()}</b> · Late Report (&gt; 8:30 AM): <b>{visitTierTotals.late.toLocaleString()}</b>
             </p>
           </div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
+            {PERF_LINES.map((s) => {
+              const on = visibleLines.has(s.key);
+              return (
+                <button
+                  key={s.key}
+                  type="button"
+                  onClick={() => togglePerfLine(s.key)}
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 5,
+                    padding: "4px 9px",
+                    borderRadius: 999,
+                    fontSize: 11.5,
+                    fontWeight: 600,
+                    cursor: "pointer",
+                    border: `1px solid ${on ? s.color : "#cbd5e1"}`,
+                    background: on ? "#ffffff" : "#f8fafc",
+                    color: on ? "#0f172a" : "#94a3b8",
+                    opacity: on ? 1 : 0.7,
+                  }}
+                >
+                  <span style={{ width: 8, height: 8, borderRadius: "50%", background: s.color }} />
+                  <span>{s.name}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
-        <div style={{ width: "100%", height: 320, padding: "8px 16px 8px" }}>
+        <div style={{ width: "100%", height: 380, padding: "8px 16px 8px" }}>
           {loading ? <div className="empty" role="status">Loading visit chart…</div> : error ? <div className="empty">Data unavailable.</div> : (
             <ResponsiveContainer width="100%" height="100%">
-              <ComposedChart data={trendSeries} margin={{ top: 28, right: 20, left: 6, bottom: 8 }}>
+              <ComposedChart data={trendSeries} margin={{ top: 32, right: 24, left: 6, bottom: 8 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#e6eeea" vertical={false} />
                 <XAxis dataKey="label" tick={{ fontSize: 11, fill: "#334155", fontWeight: 600 }} />
-                <YAxis yAxisId="cases" tick={{ fontSize: 11, fill: "#475569" }} allowDecimals={false} padding={{ top: 24, bottom: 38 }} />
+                <YAxis yAxisId="cases" tick={{ fontSize: 11, fill: "#475569" }} allowDecimals={false} padding={{ top: 32, bottom: 42 }} />
                 <YAxis yAxisId="visits" orientation="right" tick={{ fontSize: 11, fill: "#64748b" }} allowDecimals={false} domain={[0, (m) => Math.max(10, Math.ceil((m || 100) * 1.15))]} />
                 <Tooltip />
                 <Legend wrapperStyle={{ fontSize: 12 }} />
                 <Bar yAxisId="visits" dataKey="checkins" name="Outlet Visit" fill="#e2e8f0" barSize={32} radius={[4, 4, 0, 0]}>
                   <LabelList dataKey="checkins" content={makeBarBottomPillLabel("#dc2626")} />
                 </Bar>
-                <Line yAxisId="cases" type="monotone" dataKey="less_20_visit" name="Less 20 Visit" stroke="#ea580c" strokeWidth={2.5} dot={{ r: 4, fill: "#ea580c" }}>
-                  <LabelList dataKey="less_20_visit" content={makeNonOverlapLineLabel("less_20_visit", ["over_20_visit"], "#ea580c")} />
-                </Line>
-                <Line yAxisId="cases" type="monotone" dataKey="over_20_visit" name="Over 20 Visit" stroke="#15803d" strokeWidth={2.5} dot={{ r: 4, fill: "#15803d" }}>
-                  <LabelList dataKey="over_20_visit" content={makeNonOverlapLineLabel("over_20_visit", ["less_20_visit"], "#15803d")} />
-                </Line>
+                {PERF_LINES.filter((s) => visibleLines.has(s.key)).map((s) => (
+                  <Line key={s.key} yAxisId="cases" type="monotone" dataKey={s.key} name={s.name} stroke={s.color} strokeWidth={2.2} dot={{ r: 3.5, fill: s.color }}>
+                    <LabelList dataKey={s.key} content={makeNonOverlapLineLabel(s.key, s.color)} />
+                  </Line>
+                ))}
               </ComposedChart>
             </ResponsiveContainer>
           )}
         </div>
-      </div>
-
-      <div className="sa-perf-triple-grid" style={{ marginTop: 16 }}>
-        {[
-          { title: "Performance Check In", total: totalCheckins, accent: "#0353a4", rows: checkinBreakdown },
-          { title: "Performance Miss Report", total: totalMiss, accent: "#d96b43", rows: missBreakdown },
-          { title: "Performance AL", total: totalAL, accent: "#6366f1", rows: alBreakdown },
-        ].map((card) => (
-          <div className="panel sa-card-unified sa-perf-metric-card" key={card.title}>
-            <div className="sa-perf-card-top">
-              <div>
-                <div className="sa-perf-card-label">{card.title}</div>
-                <div className="sa-perf-metric-value" style={{ color: card.accent }}>
-                  {loading ? "…" : card.total.toLocaleString()}
-                </div>
-              </div>
-              <div className="sa-perf-card-pills">
-                <span>{granularity}</span>
-                <span>{region === "All Regions" ? "All Regions" : region}</span>
-              </div>
-            </div>
-            {loading ? <div className="empty">Loading…</div> : card.rows.length ? (
-              <div className="sa-perf-card-body">
-                <div className="sa-mini-pie">
-                  <ResponsiveContainer width="100%" height={130}>
-                    <PieChart>
-                      <Pie data={card.rows} dataKey="value" nameKey="name" cx="50%" cy="50%" innerRadius={30} outerRadius={52} paddingAngle={2}>
-                        {card.rows.map((entry) => <Cell key={entry.name} fill={entry.color} />)}
-                      </Pie>
-                      <Tooltip />
-                    </PieChart>
-                  </ResponsiveContainer>
-                </div>
-                <div className="sa-perf-mini-list">
-                  {card.rows.map((r) => (
-                    <div className="sa-perf-breakdown-row" key={r.name}>
-                      <span className="sa-mix-dot" style={{ background: r.color }} />
-                      <span className="sa-breakdown-name">{r.name}</span>
-                      <b>{r.value.toLocaleString()}</b>
-                      <small>{r.pct}</small>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ) : <div className="empty">No records in range.</div>}
-          </div>
-        ))}
       </div>
 
       <div className="panel sa-card-unified" style={{ marginTop: 16 }}>
