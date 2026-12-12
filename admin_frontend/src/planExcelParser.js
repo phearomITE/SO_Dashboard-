@@ -69,7 +69,7 @@ function getPeriod(rows, headerIndex, filename) {
   for (const row of rows.slice(Math.max(0, headerIndex - 12), headerIndex)) {
     for (const cell of Object.values(row || [])) if (cell?.v != null) texts.push(cell.v);
   }
-  const m = texts.join(" ").match(/\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s*['\-/\s]*(\d{2}|\d{4})\b/i);
+  const m = texts.join(" ").match(/\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s*['._\-/\s]*(\d{2}|\d{4})\b/i);
   if (m) return { year: Number(m[2]) + (m[2].length === 2 ? 2000 : 0), month: months.indexOf(m[1].slice(0, 3).toLowerCase()) + 1 };
   const ict = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Phnom_Penh", year: "numeric", month: "2-digit" }).format();
   const [year, month] = ict.split("-").map(Number);
@@ -141,7 +141,11 @@ function scheduleColumns(row, nextRow, prevRow, period, cycleStart, date1904, la
   const withWeekday = numbered.filter(d => d.dow);
   const candidates = withWeekday.length >= 2 ? withWeekday : numbered;
   if (relativeWeekdays.size || (calendar.size && !cycleStart)) return new Map([...calendar, ...relativeWeekdays]);
+  const repeatsDayNumbers = new Set(candidates.map(candidate => candidate.day)).size < candidates.length;
   if (cycleStart) {
+    if (repeatsDayNumbers) {
+      return new Map([...numberedDates(candidates, period), ...calendar]);
+    }
     const byNumber = new Map(Array.from({ length: 14 }, (_, i) => {
       const date = addDays(cycleStart, i);
       return [Number(date.slice(8)), date];

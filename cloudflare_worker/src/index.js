@@ -716,8 +716,13 @@ async function handleAuthRoutes(request, env, path) {
   return null;
 }
 
-let LAST_HEALTH_OK_TS = 0;
+let lastHealthCheck = null;
 const KV_FB_LAST_WRITE = new Map();
+const D1_DAILY_LIMIT = "The database reached its daily limit. It resets at 7:00 AM ICT.";
+
+function isD1DailyLimit(error) {
+  return /daily (?:row )?(?:read|write) limit/i.test(String(error?.message || error || ""));
+}
 
 function buildQuotaFallbackKeys(path, url) {
   const sp = new URLSearchParams(url.search);
@@ -810,7 +815,7 @@ async function serveWithKvQuotaFallback(request, env, ctx, path, url, handler) {
     if (path === "/api/v1/dashboard/snapshot" || path === "/api/v1/admin/performance" ||
         path === "/api/v1/admin/plans" || (channel === HORECA && path === "/api/v1/admin/roster")) {
       return withSecurityHeaders(new Response(JSON.stringify({
-        detail: "D1 is temporarily unavailable and there is no saved data for these dates and filters.",
+        detail: reason === "d1-daily-limit" ? D1_DAILY_LIMIT : "The database is temporarily unavailable and no saved data matches this page.",
       }), {
         status: 503,
         headers: { "Content-Type": "application/json", "Cache-Control": "no-store", "X-Quota-Fallback": `empty:${reason}` },
@@ -862,7 +867,7 @@ async function serveWithKvQuotaFallback(request, env, ctx, path, url, handler) {
   } catch (err) {
     if (isGet) {
       console.warn("Quota/runtime fallback triggered for", path, err?.message);
-      return await tryServeKv("exception");
+      return await tryServeKv(isD1DailyLimit(err) ? "d1-daily-limit" : "exception");
     }
     throw err;
   }
@@ -1054,14 +1059,18 @@ export default {
 
       // 1. Health Check (60s in-memory cache to avoid D1 polling spam)
       if (path === "/health") {
-        let ok = Date.now() - LAST_HEALTH_OK_TS < 60_000;
-        if (!ok) {
-          const row = await meteredEnv.DB.prepare("SELECT 1 AS ok").first();
-          ok = row?.ok === 1;
-          if (ok) LAST_HEALTH_OK_TS = Date.now();
+        if (!lastHealthCheck || Date.now() - lastHealthCheck.at >= 60_000) {
+          let status = "ready";
+          try {
+            await meteredEnv.DB.prepare("SELECT 1 AS ok FROM so_states_v1 LIMIT 1").first();
+          } catch (error) {
+            status = isD1DailyLimit(error) ? "limited" : "unavailable";
+          }
+          lastHealthCheck = { at: Date.now(), status };
         }
+        const { status } = lastHealthCheck;
         return withSecurityHeaders(
-          new Response(JSON.stringify({ status: "ready", database: ok, runtime: "cloudflare-workers-d1" }), {
+          new Response(JSON.stringify({ status, database: status === "ready", runtime: "cloudflare-workers-d1" }), {
             headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
           })
         );
@@ -1189,9 +1198,10 @@ export default {
       return withSecurityHeaders(new Response(JSON.stringify({ detail: "Not Found" }), { status: 404, headers: { "Content-Type": "application/json" } }));
     } catch (err) {
       console.error("Worker error:", path, err?.stack || err?.message);
+      const limit = isD1DailyLimit(err);
       return withSecurityHeaders(
-        new Response(JSON.stringify({ detail: err?.message || "Internal Server Error" }), {
-          status: 500,
+        new Response(JSON.stringify({ detail: limit ? D1_DAILY_LIMIT : err?.message || "Internal Server Error" }), {
+          status: limit ? 503 : 500,
           headers: { "Content-Type": "application/json" },
         })
       );

@@ -172,6 +172,25 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   flex-shrink: 0;
 }
 
+.sidebar .sa-sidebar-brand {
+  justify-content: flex-start;
+  gap: 10px;
+  min-height: 46px;
+  padding: 0 8px 12px;
+  color: var(--sa-heading);
+  font-size: 14px;
+}
+.sidebar .sa-sidebar-brand img { width: 32px; height: 32px; }
+.sidebar .nav { gap: 3px; margin-bottom: 12px; }
+.sidebar .nav button { width: 100%; min-height: 36px; padding: 7px 8px; }
+.sidebar .nav-parent.is-current { background: var(--sa-surface-subtle); color: var(--sa-heading); font-weight: 650; }
+.sidebar .nav-parent .nav-caret { width: 13px; height: 13px; margin-inline-start: auto; }
+.sidebar .nav-parent[aria-expanded="true"] .nav-caret { transform: rotate(90deg); }
+.sidebar .team-nav-children { margin: 2px 0 5px 16px; padding-inline-start: 8px; border-inline-start: 1px solid var(--sa-line); }
+.sidebar .team-nav-children button { min-height: 32px; gap: 7px; padding: 6px 7px; }
+.sidebar .team-nav-children button span { font-size: 12px; line-height: 1.25; }
+.sidebar .team-nav-children button svg { width: 15px; height: 15px; }
+
 .sa-side-footer {
   margin-top: auto;
   display: flex;
@@ -1282,6 +1301,9 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
     justify-content: center;
     padding: 10px 4px;
   }
+  .sidebar .sa-sidebar-brand { justify-content: center; padding-inline: 0; }
+  .sidebar .sa-sidebar-brand b, .sidebar .nav-parent .nav-caret { display: none; }
+  .sidebar .team-nav-children { margin-inline-start: 0; padding-inline-start: 0; border: 0; }
   .main {
     margin-left: 64px;
   }

@@ -22,6 +22,10 @@ body{overflow-x:hidden}button,a,input,select,textarea{-webkit-tap-highlight-colo
  .sidebar{background:var(--sa-surface);border-top:1px solid var(--sa-line);border-right:0}
  .sidebar .sa-brand-logo,.sidebar .sa-workspace-card,.sidebar .sa-nav-group,.sidebar .sa-side-footer,.sidebar .sa-nav-dot{display:none}
  .sidebar .nav button span{flex:none;font-size:9px}
+ .sidebar .nav{height:56px;margin:0}
+ .sidebar .team-nav-group,.sidebar .team-nav-children{display:contents}
+ .sidebar .nav button,.sidebar .team-nav-children button{width:auto;flex:0 0 auto;min-width:58px;min-height:48px;max-width:108px;padding:4px 6px;gap:3px}
+ .sidebar .nav button span,.sidebar .team-nav-children button span{max-width:100%;white-space:normal;font-size:9px;text-align:center;line-height:1.2}
  .header .sa-crumb-root,.header .sa-crumb-sep{display:none}
  .sa-crumb-current{font-size:14px}.header-tools .sa-conn-pill{font-size:10px;padding:0 7px}
  .sa-filter-bar{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;padding:12px}

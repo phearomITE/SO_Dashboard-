@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { handleAdminRoutes } from "../cloudflare_worker/src/api_admin.js";
 import { handleDashboardRoutes, handleDashboardSnapshot } from "../cloudflare_worker/src/api_dashboard.js";
+import worker from "../cloudflare_worker/src/index.js";
 import { isEarlyFinish, putState } from "../cloudflare_worker/src/db.js";
 import { parsePlanWorkbookBuffer } from "../admin_frontend/src/planExcelParser.js";
 
@@ -72,6 +73,42 @@ test("workbooks can move fields and include extra columns or visits on separate 
   assert.equal(parsed.items[0].values["extra:store segment"], "Hotel");
   assert.deepEqual(parsed.items[0].schedule, { "2026-12-01": "Visit" });
   assert.equal(parsed.dates.at(-1), "2026-12-14");
+});
+
+test("an explicit cycle excludes repeated day numbers from earlier months", () => {
+  const days = Array.from({ length: 34 }, (_, index) => new Date(Date.UTC(2026, 10, 27 + index)));
+  const names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  const plan = workbook([
+    ["DEC.26"],
+    ["Employee ID", "Commune Name", ...days.map(day => day.getUTCDate())],
+    ["", "", ...days.map(day => names[day.getUTCDay()])],
+    ["0001", "Commune One", ...days.map(day => {
+      const date = day.toISOString().slice(0, 10);
+      return date === "2026-11-28" || date === "2026-12-04" || date === "2026-12-29" ? "HOR" : "";
+    })],
+  ], "December HORECA.xlsx", { channel: "horeca", cycleStart: "2026-12-01" });
+  assert.equal(plan.latest.rows, 1);
+  assert.deepEqual(plan.items[0].schedule, { "2026-12-04": "HOR" });
+});
+
+test("health and HORECA pages report a reached D1 daily quota", async () => {
+  const db = {
+    prepare() {
+      return {
+        bind() { return this; },
+        first: async () => { throw Error("D1_ERROR: daily row read limit exceeded"); },
+        all: async () => { throw Error("D1_ERROR: daily row read limit exceeded"); },
+      };
+    },
+  };
+  const ctx = { waitUntil() {} };
+  const health = await (await worker.fetch(new Request(base + "/health"), { DB: db }, ctx)).json();
+  assert.equal(health.status, "limited");
+  assert.equal(health.database, false);
+  const plan = await worker.fetch(new Request(base + "/api/v1/admin/plans?channel=horeca"), { DB: db }, ctx);
+  assert.equal(plan.status, 503);
+  assert.equal(plan.headers.get("X-Quota-Fallback"), "empty:d1-daily-limit");
+  assert.match((await plan.json()).detail, /7:00 AM ICT/);
 });
 
 test("dated plan rollovers preserve other dates and HORECA plan imports stay out of GT", async () => {

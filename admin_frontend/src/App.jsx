@@ -23,7 +23,6 @@ import {
   CalendarBlank,
   Storefront,
   Gear,
-  SquaresFour,
   Bell,
   UserCircle,
   UsersThree,
@@ -42,7 +41,6 @@ import {
   X,
   Check,
   VideoCamera,
-  CaretDown,
   CaretRight,
   SignOut,
   ChartPieSlice,
@@ -67,7 +65,7 @@ async function adminApi(path, options = {}) {
   let response = await sessionFetch(path, options);
   const isGet = !options.method || options.method.toUpperCase() === "GET";
   for (const waitMs of [700, 1500]) {
-    if (!(response.status === 502 || response.status === 503 || response.status === 504) || !isGet) break;
+    if (!isGet || ![502, 503, 504].includes(response.status) || response.headers.get("X-Quota-Fallback") === "empty:d1-daily-limit") break;
     await new Promise((r) => setTimeout(r, waitMs));
     response = await sessionFetch(path, options);
   }
@@ -151,6 +149,13 @@ const TEAM_SUBPAGES = {
   "Master Sale": [["Master Sale GT", Stack], ["Master Sale HORECA", Stack]],
   "Plan Sale": [["Plan Sale GT", CalendarBlank], ["Plan HORECA", CalendarBlank]],
 };
+const NAV_SUBPAGES = {
+  ...Object.fromEntries(Object.entries(TEAM_SUBPAGES).map(([group, pages]) => [
+    group, pages.map(([id, icon]) => [id, id, icon]),
+  ])),
+  CCTV: CCTV_SUBPAGES,
+  Performance: PERFORMANCE_SUBPAGES,
+};
 const permissionPage = (page) =>
   Object.entries(TEAM_SUBPAGES).find(([, pages]) => pages.some(([id]) => id === page))?.[0] ||
   (PERFORMANCE_SUBPAGES.some(([id]) => id === page) ? "Performance" : page);
@@ -232,196 +237,73 @@ function Header({ page, apiHealth, onOpenAlert, isAdmin }) {
         )}
         <span className={`sa-conn-pill ${apiHealth !== "ready" ? "is-warn" : ""}`}>
           <i aria-hidden="true" />
-          {apiHealth === "ready" ? "Database connected" : apiHealth === "checking" ? "Checking…" : "Unavailable"}
+          {apiHealth === "ready" ? "Database connected" : apiHealth === "checking" ? "Checking…" : apiHealth === "limited" ? "Database quota reached" : "Database unavailable"}
         </span>
       </div>
     </header>
   );
 }
-function Sidebar({ page, setPage, apiHealth, session, onLogout }) {
-  const allowedSet = useMemo(() => new Set(session?.allowed_pages || []), [session?.allowed_pages]);
-  const hasCctv = allowedSet.has("CCTV Overview") || allowedSet.has("CCTV Map");
-  const isAdmin = allowedSet.has("Live Map Check In");
-  const [cctvOpen, setCctvOpen] = useState(true);
-  const [perfOpen, setPerfOpen] = useState(true);
-  const [openTeams, setOpenTeams] = useState({});
-  useEffect(() => {
-    const group = permissionPage(page);
-    if (TEAM_SUBPAGES[group]) {
-      setOpenTeams(previous => previous[group] === false ? { ...previous, [group]: true } : previous);
-    }
-  }, [page]);
-  const workspaceItems = nav.filter(([name]) => {
-    if (name === "Setting") return false;
-    if (name === "CCTV") return hasCctv;
-    return allowedSet.has(name);
-  });
-  const managementItems = nav.filter(([name]) => name === "Setting" && allowedSet.has("Setting"));
-  const isCctvActive = page === "CCTV Overview" || page === "CCTV Map";
-  const isPerfActive = page === "Performance" || page === "Performance Commune" || page === "Performance Monthly" || page === "Performance Comparison" || page === "Performance Plan Coverage";
+function Sidebar({ page, setPage, session, onLogout }) {
+  const allowed = new Set(session?.allowed_pages || []);
+  const isAdmin = allowed.has("Live Map Check In");
+  const activeGroup = page.startsWith("CCTV ") ? "CCTV" : permissionPage(page);
+  const [openGroup, setOpenGroup] = useState(activeGroup);
+  useEffect(() => { setOpenGroup(activeGroup); }, [activeGroup]);
+  const workspaceItems = nav.filter(([name]) =>
+    name === "CCTV" ? CCTV_SUBPAGES.some(([id]) => allowed.has(id)) : name !== "Setting" && allowed.has(name));
+  const settings = nav.find(([name]) => name === "Setting" && allowed.has(name));
   const userInitials = (session?.email || "SO").slice(0, 2).toUpperCase();
-  const roleLabel =
-    session?.scope === "all"
-      ? "All Pages"
-      : session?.scope === "so"
-      ? "SO Pages"
-      : "CCTV Access";
+  const roleLabel = session?.scope === "all" ? "All Pages" : session?.scope === "so" ? "SO Pages" : "CCTV Access";
+  const pageButton = ([id, label, Icon]) => (
+    <button
+      key={id}
+      type="button"
+      className={page === id ? "active" : ""}
+      aria-label={label}
+      title={label}
+      aria-current={page === id ? "page" : undefined}
+      onClick={() => setPage(id)}
+    >
+      <Icon size={16} aria-hidden="true" /><span>{label}</span>
+    </button>
+  );
 
   return (
     <aside className="sidebar">
-      <div className="sa-brand-logo">
+      <div className="sa-brand-logo sa-sidebar-brand">
         <img src="/assets/cmfb-logo.png" alt="Chip Mong FoodBev" />
-      </div>
-      <div className="sa-workspace-card">
-        <span className="sa-workspace-icon"><SquaresFour size={18} weight="duotone" /></span>
-        <div>
-          <b>{isAdmin ? "SO Alert Bot" : "CCTV Monitor"}</b>
-          <small>{isAdmin ? "Operations workspace" : "CCTV workspace"}</small>
-        </div>
+        <b>{isAdmin ? "SO Alert Bot" : "CCTV Monitor"}</b>
       </div>
       <nav className="nav" aria-label="Workspace navigation">
-        <h2 className="sa-nav-group">WORKSPACE</h2>
+        <h2 className="sa-nav-group">Workspace</h2>
         {workspaceItems.map(([name, Icon]) => {
-          if (TEAM_SUBPAGES[name]) {
-            const pages = TEAM_SUBPAGES[name];
-            const open = openTeams[name] ?? true;
-            const active = permissionPage(page) === name;
-            return (
-              <div key={name} className="team-nav-group">
-                <button className={active ? "active" : ""} aria-expanded={open} onClick={() => {
-                  setOpenTeams(previous => ({ ...previous, [name]: !active || !open }));
-                  if (!active) setPage(pages[0][0]);
-                }}>
-                  {open ? <CaretDown size={14} weight="bold" /> : <CaretRight size={14} weight="bold" />}
-                  <Icon size={18} /><span>{name}</span>
-                </button>
-                {open && <div className="team-nav-children">
-                  {pages.map(([id, ChildIcon]) => (
-                    <button key={id} className={page === id ? "active" : ""} aria-current={page === id ? "page" : undefined} onClick={() => setPage(id)}>
-                      <ChildIcon size={15} /><span>{id}</span>
-                      {page === id && <i className="sa-nav-dot" aria-hidden="true" />}
-                    </button>
-                  ))}
-                </div>}
-              </div>
-            );
-          }
-          if (name === "CCTV") {
-            return (
-              <div key="CCTV" style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-                <motion.button
-                  whileHover={{ x: 2 }}
-                  whileTap={{ scale: 0.99 }}
-                  className={isCctvActive ? "active" : ""}
-                  aria-expanded={cctvOpen}
-                  onClick={() => {
-                    setCctvOpen((v) => !v);
-                    if (!isCctvActive) setPage("CCTV Overview");
-                  }}
-                >
-                  {cctvOpen ? <CaretDown size={14} weight="bold" /> : <CaretRight size={14} weight="bold" />}
-                  <Icon size={18} />
-                  <span>CCTV</span>
-                </motion.button>
-                {cctvOpen && (
-                  <div style={{ display: "flex", flexDirection: "column", gap: 2, paddingLeft: 20 }}>
-                    {CCTV_SUBPAGES.map(([pageId, label, SubIcon]) => (
-                      <motion.button
-                        whileHover={{ x: 2 }}
-                        whileTap={{ scale: 0.99 }}
-                        key={pageId}
-                        className={page === pageId ? "active" : ""}
-                        aria-label={label}
-                        title={`CCTV ${label}`}
-                        aria-current={page === pageId ? "page" : undefined}
-                        onClick={() => setPage(pageId)}
-                        style={{ paddingTop: 7, paddingBottom: 7, fontSize: 13 }}
-                      >
-                        <SubIcon size={16} />
-                        <span>{label}</span>
-                        {page === pageId && <i className="sa-nav-dot" aria-hidden="true" />}
-                      </motion.button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            );
-          }
-          if (name === "Performance") {
-            return (
-              <div key="Performance" style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-                <motion.button
-                  whileHover={{ x: 2 }}
-                  whileTap={{ scale: 0.99 }}
-                  className={isPerfActive ? "active" : ""}
-                  aria-expanded={perfOpen}
-                  onClick={() => {
-                    setPerfOpen((v) => !v);
-                    if (!isPerfActive) setPage("Performance");
-                  }}
-                >
-                  {perfOpen ? <CaretDown size={14} weight="bold" /> : <CaretRight size={14} weight="bold" />}
-                  <Icon size={18} />
-                  <span>Performance</span>
-                </motion.button>
-                {perfOpen && (
-                  <div style={{ display: "flex", flexDirection: "column", gap: 2, paddingLeft: 20 }}>
-                    {PERFORMANCE_SUBPAGES.map(([pageId, label, SubIcon]) => (
-                      <motion.button
-                        whileHover={{ x: 2 }}
-                        whileTap={{ scale: 0.99 }}
-                        key={pageId}
-                        className={page === pageId ? "active" : ""}
-                        aria-label={label}
-                        title={`Performance · ${label}`}
-                        aria-current={page === pageId ? "page" : undefined}
-                        onClick={() => setPage(pageId)}
-                        style={{ paddingTop: 7, paddingBottom: 7, fontSize: 12.5 }}
-                      >
-                        <SubIcon size={15} />
-                        <span>{label}</span>
-                        {page === pageId && <i className="sa-nav-dot" aria-hidden="true" />}
-                      </motion.button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            );
-          }
+          const pages = NAV_SUBPAGES[name]?.filter(([id]) => allowed.has(permissionPage(id)));
+          if (!pages?.length) return pageButton([name, name, Icon]);
+          const current = activeGroup === name;
+          const expanded = openGroup === name;
+          const sectionId = `sidebar-${name.toLowerCase().replaceAll(" ", "-")}`;
           return (
-            <motion.button
-              whileHover={{ x: 2 }}
-              whileTap={{ scale: 0.99 }}
-              key={name}
-              className={page === name ? "active" : ""}
-              aria-label={name} title={name} aria-current={page === name ? "page" : undefined}
-              onClick={() => setPage(name)}
-            >
-              <Icon size={18} />
-              <span>{name}</span>
-              {page === name && <i className="sa-nav-dot" aria-hidden="true" />}
-            </motion.button>
+            <div key={name} className="team-nav-group">
+              <button
+                type="button"
+                className={current ? "nav-parent is-current" : "nav-parent"}
+                aria-label={name}
+                aria-expanded={expanded}
+                aria-controls={sectionId}
+                title={name}
+                onClick={() => setOpenGroup(expanded ? null : name)}
+              >
+                <Icon size={18} aria-hidden="true" /><span>{name}</span>
+                <CaretRight size={13} className="nav-caret" aria-hidden="true" />
+              </button>
+              {expanded && <div id={sectionId} className="team-nav-children">{pages.map(pageButton)}</div>}
+            </div>
           );
         })}
-        {managementItems.length > 0 && (
-          <>
-            <h2 className="sa-nav-group sa-nav-group-spaced">MANAGEMENT</h2>
-            {managementItems.map(([name, Icon]) => (
-              <motion.button
-                whileHover={{ x: 2 }}
-                whileTap={{ scale: 0.99 }}
-                key={name}
-                className={page === name ? "active" : ""}
-                aria-label={name} title={name} aria-current={page === name ? "page" : undefined}
-                onClick={() => setPage(name)}
-              >
-                <Icon size={18} />
-                <span>{name}</span>
-                {page === name && <i className="sa-nav-dot" aria-hidden="true" />}
-              </motion.button>
-            ))}
-          </>
-        )}
+        {settings && <>
+          <h2 className="sa-nav-group sa-nav-group-spaced">Management</h2>
+          {pageButton([settings[0], settings[0], settings[1]])}
+        </>}
       </nav>
       <div className="sa-side-footer" style={{ justifyContent: "space-between", gap: 8 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 9, minWidth: 0 }}>
@@ -1169,6 +1051,7 @@ function Master({ channel, onOpenPlan }) {
   const activeSales=data.filter(u=>u.active&&["SO","SS"].includes(String(u.role||"").toUpperCase()));
   const newJoinCount=activeSales.filter(u=>u.statusMaster==="New Join").length;
   const masterCount=activeSales.filter(u=>u.statusMaster==="In Master").length;
+  const rosterMetric = (count) => loading ? "Loading…" : rosterAvailable ? count.toLocaleString() : "—";
   return (
     <>
       <div className="section-title">
@@ -1210,9 +1093,9 @@ function Master({ channel, onOpenPlan }) {
       {feedback && <p className="api-success" role="status">{feedback}</p>}
       {error && <p className="api-error" role="alert">{error}</p>}
       <div className="metrics master-metrics">
-        <Metric name="Total Sale" value={loading?"Loading…":activeSales.length.toLocaleString()} />
-        <Metric name="Total Sale New Join" value={loading?"Loading…":newJoinCount.toLocaleString()} />
-        <Metric name="Total Sale Master" value={loading?"Loading…":masterCount.toLocaleString()} />
+        <Metric name="Total Sale" value={rosterMetric(activeSales.length)} />
+        <Metric name="Total Sale New Join" value={rosterMetric(newJoinCount)} />
+        <Metric name="Total Sale Master" value={rosterMetric(masterCount)} />
       </div>
       <div className="panel controls master-controls">
         <RegionDealerFilters {...{ region, setRegion, dealer, setDealer }} options={horeca ? channelOptions : undefined} />
@@ -1499,6 +1382,7 @@ function Plan({ channel }) {
   const [view, setView] = useState("workbook");
   const [plan, setPlan] = useState({ latest: {}, items: [], dates: [], columns: [] });
   const [error, setError] = useState("");
+  const [loadingPlan, setLoadingPlan] = useState(true);
   const refresh = () => adminApi(`/api/v1/admin/plans${channelQuery(channel)}`).then(data => {
     if (channel === "horeca" && data.channel !== channel) throw new Error("Plan HORECA is temporarily unavailable.");
     setPlan(data);
@@ -1507,11 +1391,12 @@ function Plan({ channel }) {
     let active = true;
     setPlan({ latest: {}, items: [], dates: [], columns: [] });
     setError("");
+    setLoadingPlan(true);
     adminApi(`/api/v1/admin/plans${channelQuery(channel)}`).then(data => {
       if (!active) return;
       if (channel === "horeca" && data.channel !== channel) throw new Error("Plan HORECA is temporarily unavailable.");
       setPlan(data);
-    }).catch(e => { if (active) setError(e.message); });
+    }).catch(e => { if (active) setError(e.message); }).finally(() => { if (active) setLoadingPlan(false); });
     return () => { active = false; };
   }, [channel]);
   return (
@@ -1526,12 +1411,12 @@ function Plan({ channel }) {
       ) : view === "alerts" ? (
         <PlanAlertRulesPanel key={channel} plan={plan} channel={channel} />
       ) : (
-        <PlanWorkbook key={channel} channel={channel} plan={plan} setPlan={setPlan} parentError={error} setParentError={setError} refreshPlan={refresh} />
+        <PlanWorkbook key={channel} channel={channel} plan={plan} setPlan={setPlan} parentError={error} setParentError={setError} refreshPlan={refresh} loadingPlan={loadingPlan} />
       )}
     </div>
   );
 }
-function PlanWorkbook({ channel, plan, setPlan, parentError, setParentError, refreshPlan }) {
+function PlanWorkbook({ channel, plan, setPlan, parentError, setParentError, refreshPlan, loadingPlan }) {
   const error = parentError;
   const setError = setParentError;
   const [busy, setBusy] = useState(false);
@@ -1787,6 +1672,9 @@ function PlanWorkbook({ channel, plan, setPlan, parentError, setParentError, ref
         </div>}
       </div>
 
+      {loadingPlan && !itemRows.length && <p className="panel plan-state" role="status">Loading the {channelLabel} plan…</p>}
+      {!loadingPlan && !itemRows.length && !error && <p className="panel plan-state">No {channelLabel} workbook has been imported. Choose an Excel workbook to get started.</p>}
+      {itemRows.length > 0 && <>
       <div className="panel plan-filter-tools">
         <label className="field"><span>Scheduled visit date</span><SearchableSelect placeholder="Search date…" value={planDate} onChange={e=>{setPlanDate(e.target.value);setPage(0)}}><option>All dates</option>{dateOptions.map(day=><option key={day} value={day}>{day}</option>)}</SearchableSelect></label>
         <label className="field"><span>Region</span><SearchableSelect placeholder="Search region…" value={planRegion} onChange={e=>{setPlanRegion(e.target.value);setPlanDealer("All Dealers");setPage(0)}}><option>All Regions</option>{regionOptions.map(value=><option key={value}>{value}</option>)}</SearchableSelect></label>
@@ -1907,8 +1795,8 @@ function PlanWorkbook({ channel, plan, setPlan, parentError, setParentError, ref
         </table>
         </div>
         {visibleRows.length>0&&<div className="plan-pagination"><span>Page {currentPage+1} of {pageCount}</span><div><button className="secondary compact" disabled={currentPage===0} onClick={()=>setPage(currentPage-1)}>Previous</button><button className="secondary compact" disabled={currentPage+1>=pageCount} onClick={()=>setPage(currentPage+1)}>Next</button></div></div>}
-        {itemRows.length===0&&<div className="empty">No active plan rows found. Upload a validated .xlsx plan to begin.</div>}
       </div>
+      </>}
     </>
   );
 }
@@ -3082,7 +2970,7 @@ export default function App() {
       try {
         const response = await fetch("/health", { cache: "no-store" });
         const result = response.ok ? await response.json() : null;
-        if (active) setApiHealth(result?.status === "ready" && result?.database ? "ready" : "unavailable");
+        if (active) setApiHealth(result?.status === "limited" ? "limited" : result?.status === "ready" && result?.database ? "ready" : "unavailable");
       } catch {
         if (active) setApiHealth("unavailable");
       }
@@ -3250,7 +3138,7 @@ export default function App() {
     );
   return (
     <div className="app">
-      <Sidebar page={effectivePage} setPage={setPage} apiHealth={apiHealth} session={session} onLogout={handleLogout} />
+      <Sidebar page={effectivePage} setPage={setPage} session={session} onLogout={handleLogout} />
       <main className="main">
         <Header
           page={effectivePage}
