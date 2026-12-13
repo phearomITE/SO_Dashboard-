@@ -2,6 +2,7 @@ import TelegramConnections from './TelegramConnections.jsx';
 import { sessionFetch, restoreSession, logoutSession } from "./dashboardSession.js";
 import ActualPlan from "./ActualPlan.jsx";
 import SearchableSelect from "./SearchableSelect.jsx";
+import { downloadXlsx } from "./styledExcelExport.js";
 import PerformanceLocationPage from "./PerformanceLocationPage.jsx";
 import PerformanceMonthlyPage from "./PerformanceMonthlyPage.jsx";
 import PerformanceComparisonPage from "./PerformanceComparisonPage.jsx";
@@ -979,6 +980,7 @@ function Performance({ onSwitchSubPage }) {
 
 function Master({ channel, onOpenPlan }) {
   const horeca = channel === "horeca";
+  const team = horeca ? "HORECA" : "GT";
   const rosterApi = (path = "") => `/api/v1/admin/roster${path}${channelQuery(channel)}`;
   const [rosterAvailable, setRosterAvailable] = useState(!horeca);
   const [data, setData] = useState([]),
@@ -990,6 +992,26 @@ function Master({ channel, onOpenPlan }) {
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
   const [feedback, setFeedback] = useState("");
+  function exportMaster() {
+    const date = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Phnom_Penh", year: "numeric", month: "2-digit", day: "2-digit",
+    }).format(new Date());
+    const headers = [
+      "Employee ID", "Real Name", "Region", "Dealer", "Telegram Group",
+      "Telegram ID", "Position", "Status", "Status Master", "Last Report",
+    ];
+    const rows = data.map((employee) => [
+      String(employee.id), employee.name, employee.region, employee.dealer, employee.telegramGroup,
+      String(employee.telegram), employee.role, employee.active ? "Active" : "Disabled",
+      employee.statusMaster, String(employee.lastReportAt).slice(0, 10),
+    ]);
+    downloadXlsx(`Master_Sale_${team}_${date}.xlsx`, [{
+      name: `Master Sale ${team}`,
+      rows: [headers.map((v) => ({ v, bold: true, bg: "#156454", color: "#FFFFFF" })), ...rows],
+      colWidths: [16, 30, 12, 12, 42, 20, 18, 14, 18, 16],
+      freeze: { rows: 1 },
+    }]);
+  }
   async function uploadMaster(event) {
     const file = event.target.files?.[0];
     if (!file) return;
@@ -1056,11 +1078,14 @@ function Master({ channel, onOpenPlan }) {
     <>
       <div className="section-title">
         <div>
-          <h2>{horeca ? "Master Sale HORECA" : "Master Sale GT"}</h2>
+          <h2>Master Sale {team}</h2>
           {horeca && <p>Import the HORECA plan to populate this roster. Add a Telegram ID to link a rep when the workbook does not include it.</p>}
           
         </div>
         <div className="master-actions">
+        <button type="button" className="secondary" disabled={loading || uploading || !data.length} onClick={exportMaster} title={`Download the full ${team} roster as Excel`}>
+          <DownloadSimple /> Export Master
+        </button>
         {horeca ? <button className="secondary" type="button" onClick={onOpenPlan}><UploadSimple /> Open Plan HORECA</button> :
         <label className="primary upload-button" aria-label="Upload Master Sale Excel">
           <UploadSimple /> {uploading ? "Uploading…" : "Upload Master Sale"}
