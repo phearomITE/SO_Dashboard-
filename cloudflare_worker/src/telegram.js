@@ -47,6 +47,8 @@ import {
 import { getD1StorageReport, purgeOldD1Logs } from "./cron.js";
 import { GT, HORECA, horecaGroupInfo, HORECA_GROUP_PREFIX, loadHorecaRoster, resolveHorecaRosterItem } from "./sales_channel.js";
 import { planKeys, readPlanTargetsForDate } from "./plan_store.js";
+import { recordBackupFailure } from "./recovery_diagnostics.js";
+import { saveWrittenReason, writtenReasonText } from "./written_reasons.js";
 
 const REASON_THANK_YOU = [
   "សូមអរគុណច្រើនចំពោះការឆ្លើយតបបង🙏♥️",
@@ -656,75 +658,18 @@ export async function checkAndForwardBannerParasol(env, chatId, uid, dayIso) {
   return { banners, parasols };
 }
 
-// Written reason capture: direct reply to Miss Report alert/question OR 4-hour fallback window
-async function tryCaptureWrittenReason(env, msg, uid, text, atTs, person, group) {
+async function acknowledgeWrittenReason(env, msg) {
   const db = env.DB;
-  const cleanText = String(text || "").trim();
-  if (!cleanText || cleanText.startsWith("/") || isForm(cleanText) || isMorningTalk(cleanText)) return false;
-  if (cleanText.length < 2) return false;
-
-  const chatId = Number(msg.chat.id);
-  const replyMid = msg.reply_to_message?.message_id ? Number(msg.reply_to_message.message_id) : null;
-  const dayIso = atTs.slice(0, 10);
-
-  let targetMissing = null;
-  if (replyMid) {
-    targetMissing = await db
-      .prepare(
-        "SELECT id, start, end, alert_mid, question_mid, reason FROM so_missing_v1 WHERE chat = ? AND uid = ? AND (alert_mid = ? OR question_mid = ?) ORDER BY start DESC LIMIT 1"
-      )
-      .bind(chatId, uid, replyMid, replyMid)
-      .first();
-  }
-  if (!targetMissing) {
-    // 4-hour fallback: find latest unanswered miss alert today for this user in this chat
-    const fourHoursAgo = formatIctTimestamp(new Date((new Date(atTs.replace(" ", "T") + "Z")).getTime() - 4 * 3600 * 1000));
-    targetMissing = await db
-      .prepare(
-        "SELECT id, start, end, alert_mid, question_mid, reason FROM so_missing_v1 WHERE chat = ? AND uid = ? AND alert_mid IS NOT NULL AND sent >= ? AND sent <= ? AND (reason IS NULL OR trim(reason) = '') ORDER BY start DESC LIMIT 1"
-      )
-      .bind(chatId, uid, fourHoursAgo, atTs)
-      .first();
-  }
-  if (!targetMissing) return false;
-
-  await db
-    .prepare("UPDATE so_missing_v1 SET reason = ?, reason_at = ? WHERE id = ?")
-    .bind(cleanText, atTs, targetMissing.id)
-    .run();
-
-  const reviewKey = `reason_review:${chatId}:${msg.message_id}`;
-  await putState(db, reviewKey, {
-    date: dayIso,
-    chat_id: chatId,
-    message_id: msg.message_id,
-    telegram_id: uid,
-    employee_id: person.employee || String(uid),
-    name: person.name || "",
-    region: person.region || "",
-    dealer: person.dealer || "",
-    group: group?.title || group?.code || "",
-    sales_channel: horecaGroupInfo(group?.title, group?.code) ? HORECA : GT,
-    message: cleanText,
-    summary: cleanText,
-    summary_km: cleanText,
-    summary_en: cleanText,
-    is_reason: true,
-    recorded_at: atTs,
-  });
-
   const qSettings = await getQuestionSettings(db);
-  if ((await isAutomationEnabled(db)) && qSettings.reason_acknowledgement) {
-    const reply = REASON_THANK_YOU[Math.floor(Math.random() * REASON_THANK_YOU.length)];
-    await sendMessageRetry(env, {
-      chat_id: chatId,
-      text: reply,
-      reply_to_message_id: msg.message_id,
-      allow_sending_without_reply: true,
-      ...(msg.message_thread_id ? { message_thread_id: msg.message_thread_id } : {}),
-    }).catch(() => {});
-  }
-  return true;
+  if (!qSettings.reason_acknowledgement || !(await isAutomationEnabled(db))) return;
+  const reply = REASON_THANK_YOU[Math.floor(Math.random() * REASON_THANK_YOU.length)];
+  await sendMessageRetry(env, {
+    chat_id: Number(msg.chat.id),
+    text: reply,
+    reply_to_message_id: msg.message_id,
+    allow_sending_without_reply: true,
+    ...(msg.message_thread_id ? { message_thread_id: msg.message_thread_id } : {}),
+  });
 }
 
 async function handleMorningTalk(env, msg, uid, text, atTs, group, channel = GT) {
@@ -1191,14 +1136,13 @@ async function handleAuthCallbackQuery(env, cb) {
 }
 
 async function queueEventToKv(env, eventObj) {
-  if (!env?.SO_CACHE) return false;
   const day = String(eventObj.at || "").slice(0, 10) || formatIctDate();
   const key = `kv_queue:${day}:${eventObj.chat}:${eventObj.mid}`;
   try {
     await env.SO_CACHE.put(key, JSON.stringify(eventObj), { expirationTtl: 7 * 86400 });
     return true;
   } catch (e) {
-    console.error("KV auto-queue write failed:", e?.message);
+    await recordBackupFailure(env, eventObj.kind, e);
     return false;
   }
 }
@@ -1349,8 +1293,22 @@ export async function handleTelegramWebhook(request, env, ctx) {
         } else if (isForm(text)) {
           kind = "form";
         } else {
-          // Check if this plain text message is a written reason reply to a Miss Report alert
-          await tryCaptureWrittenReason(env, msg, uid, text, atTs, person, group).catch(() => {});
+          if (!writtenReasonText(text)) return;
+          const reasonEvent = {
+            chat: chatId, mid: Number(msg.message_id), uid, at: atTs, kind: "written_reason",
+            data: { ...data, group: group?.title || msg.chat.title || group?.code || "" },
+          };
+          try {
+            if (await saveWrittenReason(db, reasonEvent)) {
+              ctx.waitUntil(acknowledgeWrittenReason(env, msg).catch(() => {}));
+            }
+          } catch {
+            const replyAuthor = msg.reply_to_message?.from;
+            const botId = Number(env.TELEGRAM_BOT_TOKEN?.split(":", 1)[0]);
+            const replyToBot = botId && Number(replyAuthor?.id) === botId;
+            const salesGroup = group || /\bR[1-8]\s*[-/ ]\s*[A-Z]{2,5}\d+\b/i.test(msg.chat.title || "");
+            if (replyToBot || salesGroup) return await queueEventToKv(env, reasonEvent);
+          }
           return;
         }
 
@@ -1416,7 +1374,7 @@ export async function handleTelegramWebhook(request, env, ctx) {
     })();
 
   if (persisted === false) {
-    return new Response("Check-in storage is temporarily unavailable", { status: 503 });
+    return new Response("Report storage is temporarily unavailable", { status: 503 });
   }
   return new Response(JSON.stringify({ ok: true }), { headers: { "Content-Type": "application/json" } });
 }

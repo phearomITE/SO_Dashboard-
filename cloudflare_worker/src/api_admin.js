@@ -38,6 +38,7 @@ import { DEALER_REGIONS, isCambodiaCoord, isReporter, normalizePosition } from "
 import { clearSnapshotCache, loadDealers } from "./api_dashboard.js";
 import { getD1StorageReport, purgeOldD1Logs } from "./cron.js";
 import { clearHorecaRosterCache, clearTelegramPlanCache, tgCall } from "./telegram.js";
+import { latestBackupFailure, telegramDeliveryStatus } from "./recovery_diagnostics.js";
 import { eventSalesChannel, GT, HORECA, horecaGroupInfo, HORECA_GROUP_PREFIX, loadHorecaRoster, prepareHorecaGroupFromEvent, renameHorecaRosterItem, requestSalesChannel, storeHorecaRosterEdit } from "./sales_channel.js";
 import { buildPlanDayRows, isPlanDate, isScheduledPlanMark, planKeys, readPlanDays, readPlanTargetsForDate, savePlanCellEdits, savePlanUpload, validatePlanUpload } from "./plan_store.js";
 
@@ -2894,11 +2895,14 @@ export async function handleAdminRoutes(request, env, path) {
         moreQueued = listed.list_complete === false;
       } catch {}
     }
-    const [kvReplay, telethon] = await Promise.all([
+    const [kvReplay, telethon, backupFailure, delivery] = await Promise.all([
       getState(db, "recovery:last_kv_replay", null).catch(() => null),
       getState(db, "recovery:last_telethon", null).catch(() => null),
+      latestBackupFailure(db),
+      telegramDeliveryStatus(env, tgCall),
     ]);
     return jsonResp({
+      runtime: "cloudflare-workers",
       configured: Boolean(env.SO_CACHE),
       auto_enabled: Boolean(env.SO_CACHE),
       kv_queued: kvQueued,
@@ -2906,6 +2910,8 @@ export async function handleAdminRoutes(request, env, path) {
       status: "Cloudflare checks the queue every five minutes. Telethon recovery runs separately.",
       last_run: telethon,
       last_kv_replay: kvReplay,
+      last_backup_failure: backupFailure,
+      telegram_delivery: delivery,
     });
   }
   if (path === "/api/v1/admin/history-recovery/replay-kv" && method === "POST") {

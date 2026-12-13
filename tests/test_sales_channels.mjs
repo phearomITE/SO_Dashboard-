@@ -162,6 +162,73 @@ test("Telegram tries D1 writes during a read quota and queues failures for dupli
   assert.equal((await post(23, writeLimited, failingKv)).status, 503);
 });
 
+test("written reasons survive D1 quota and the recovery panel reports failed backups", async (t) => {
+  const { raw, db } = makeDb();
+  t.after(() => raw.close());
+  const chat = -1001234567883;
+  const uid = 412888;
+  const day = "2026-12-09";
+  const date = Date.parse(day + "T11:10:00+07:00") / 1000;
+  const values = new Map();
+  const kv = {
+    async get(key) { return values.get(key) ?? null; },
+    async put(key, value) { values.set(key, value); },
+    async delete(key) { values.delete(key); },
+    async list({ prefix }) {
+      return { keys: [...values.keys()].filter(key => key.startsWith(prefix)).map(name => ({ name })), list_complete: true };
+    },
+  };
+  const readLimited = {
+    prepare(sql) {
+      if (sql.startsWith("SELECT")) return {
+        bind() { return this; },
+        async first() { throw new Error("D1 daily row read limit"); },
+      };
+      return db.prepare(sql);
+    },
+    batch: db.batch,
+  };
+  raw.prepare("INSERT INTO so_missing_v1 (chat, uid, start, end, sent, alert_mid, question_mid) VALUES (?, ?, ?, ?, ?, ?, ?)")
+    .run(chat, uid, day + " 10:00:00", day + " 10:30:00", day + " 10:30:01", 72, 73);
+
+  const post = (mid, DB, SO_CACHE = kv, payload = {}) => handleTelegramWebhook(new Request(base + "/telegram/test", {
+    method: "POST",
+    body: JSON.stringify({ message: {
+      chat: { id: chat, title: "R4-BTB1 Execution Excellent", type: "supergroup" },
+      from: { id: uid, first_name: "Example Rep" }, date, message_id: mid, text: "Flat tire",
+      reply_to_message: { message_id: 73 }, ...payload,
+    } }),
+  }), { DB, SO_CACHE }, { waitUntil() {} });
+
+  assert.equal((await post(81, readLimited)).status, 200);
+  const key = `kv_queue:${day}:${chat}:81`;
+  const queued = values.get(key);
+  assert.equal(JSON.parse(queued).kind, "written_reason");
+  assert.equal((await replayKvQueuedEvents({ DB: readLimited, SO_CACHE: kv })).remaining, 1);
+
+  const restored = await replayKvQueuedEvents({ DB: db, SO_CACHE: kv });
+  assert.equal(restored.reasons, 1);
+  assert.equal(restored.remaining, 0);
+  const fetchReview = () => JSON.parse(raw.prepare("SELECT data FROM so_states_v1 WHERE key = ?").get(`reason_review:${chat}:81`).data);
+  assert.equal(fetchReview().recovery_source, "kv");
+  assert.equal(raw.prepare("SELECT reason FROM so_missing_v1").get().reason, "Flat tire");
+  assert.equal(raw.prepare("SELECT COUNT(*) AS count FROM so_events_v1").get().count, 0);
+
+  assert.equal((await post(82, db, kv, { date: date + 120, text: "Arrived safely" })).status, 200);
+  values.set(key, queued);
+  assert.equal((await replayKvQueuedEvents({ DB: db, SO_CACHE: kv })).reasons, 0);
+  assert.equal(raw.prepare("SELECT reason FROM so_missing_v1").get().reason, "Arrived safely");
+
+  const fullKv = { ...kv, async put() { throw new Error("KV daily write limit"); } };
+  assert.equal((await post(83, readLimited, fullKv)).status, 503);
+  const readStatus = await admin({ DB: db, SO_CACHE: kv }, "history-recovery/status");
+  const status = await readStatus.json();
+  assert.equal(status.runtime, "cloudflare-workers");
+  assert.equal(status.last_backup_failure.kind, "written_reason");
+  assert.equal(status.last_backup_failure.cause, "quota_or_rate_limit");
+  assert.equal(status.kv_queued, 0);
+});
+
 test("HORECA records Telegram pins and checks their plan without running other bot workflows", async (t) => {
   const { raw, db } = makeDb();
   t.after(() => raw.close());

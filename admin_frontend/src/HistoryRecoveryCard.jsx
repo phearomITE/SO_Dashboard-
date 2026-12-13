@@ -4,6 +4,60 @@ function todayIctIso() {
   return new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
 }
 
+function RecoveryStatus({ status, loading, error, onRefresh }) {
+  const failure = status.last_backup_failure;
+  const replay = status.last_kv_replay;
+  const delivery = status.telegram_delivery;
+  const time = (value) => value ? `${value.replace("T", " ")} ICT` : "No record yet";
+  const queued = status.kv_queued === null
+    ? "Queue count unavailable"
+    : `${status.kv_queued.toLocaleString()}${status.more_queued ? "+" : ""} queued`;
+  const causes = {
+    queue_unavailable: "Queue unavailable",
+    quota_or_rate_limit: "Storage limit reached",
+    write_failed: "Storage write failed",
+  };
+  return (
+    <div className="panel sa-rules-card" style={{ marginBottom: 16 }}>
+      <div className="sa-rules-card-head">
+        <div>
+          <h3>History recovery</h3>
+          <p>Cloudflare retries queued check-ins, sales reports, and written reasons every five minutes.</p>
+        </div>
+        <button type="button" className="secondary compact" disabled={loading} onClick={onRefresh}>
+          {loading ? "Checking…" : "Refresh status"}
+        </button>
+      </div>
+      {error && <p className="api-error" role="alert">{error}</p>}
+      <div className="settings-row">
+        <div><b>{queued}</b><small>Cloudflare KV backup queue</small></div>
+      </div>
+      <div className="settings-row">
+        <div>
+          <b>Last KV replay</b>
+          <small>{time(replay?.at)}{replay && ` · ${replay.inserted || 0} events and ${replay.reasons || 0} written reasons restored`}</small>
+        </div>
+      </div>
+      <div className="settings-row">
+        <div><b>Last Telethon backfill</b><small>{time(status.last_run?.at)}</small></div>
+      </div>
+      {failure && (
+        <p className="api-error" role="status">
+          Last failed KV backup · {time(failure.at)} · {failure.kind.replaceAll("_", " ")} · {causes[failure.cause] || "Storage write failed"}
+        </p>
+      )}
+      {delivery && (delivery.pending_updates > 0 || delivery.last_error_at) && (
+        <div className="settings-row">
+          <div>
+            <b>Telegram delivery</b>
+            <small>{delivery.pending_updates} updates pending{delivery.last_error_at && ` · Last failed delivery ${time(delivery.last_error_at)}`}</small>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function HistoryRecoveryCard({ api }) {
   const [status, setStatus] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -27,6 +81,8 @@ export default function HistoryRecoveryCard({ api }) {
   const [setupBusy, setSetupBusy] = useState(false);
 
   async function loadStatus() {
+    setLoading(true);
+    setErr("");
     try {
       const res = await api("/api/v1/admin/history-recovery/status");
       setStatus(res);
@@ -163,6 +219,10 @@ export default function HistoryRecoveryCard({ api }) {
   const configured = Boolean(status?.configured);
   const autoOn = status ? Boolean(status.auto_enabled) : true;
   const lastRun = status?.last_run || null;
+
+  if (status?.runtime === "cloudflare-workers") {
+    return <RecoveryStatus status={status} loading={loading} error={err} onRefresh={loadStatus} />;
+  }
 
   return (
     <div className="panel sa-rules-card" style={{ marginBottom: 16 }}>

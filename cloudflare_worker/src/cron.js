@@ -46,6 +46,7 @@ import {
 import { forwardCentralMessages, sendCentralAlert, sendMessageRetry } from "./telegram.js";
 import { eventSalesChannel, GT, HORECA, horecaGroupInfo, HORECA_GROUP_PREFIX, prepareHorecaGroupFromEvent } from "./sales_channel.js";
 import { clearSnapshotCache } from "./api_dashboard.js";
+import { saveWrittenReason } from "./written_reasons.js";
 
 const QUESTIONS = [
   "បងមិចយូរទម្លាក់Report ម៉េស?មានបញ្ហាអ្វី?សូមផ្ដល់ចម្លើយផង🙏",
@@ -925,6 +926,9 @@ export async function replayKvQueuedEvents(env, { maxKeys = 200 } = {}) {
 
   let replayed = 0;
   let inserted = 0;
+  let reasons = 0;
+  let reasonAttempts = 0;
+  let reasonReplayDeferred = false;
   let removed = 0;
   const dates = new Set();
   const CHUNK = 25;
@@ -941,9 +945,10 @@ export async function replayKvQueuedEvents(env, { maxKeys = 200 } = {}) {
       })
     );
     const valid = payloads.filter((p) => p.ev && p.ev.chat && p.ev.mid && p.ev.uid && p.ev.at && p.ev.kind);
-    if (valid.length) {
+    const events = valid.filter(({ ev }) => ev.kind !== "written_reason");
+    if (events.length) {
       try {
-        const stmts = valid.map(({ ev }) =>
+        const stmts = events.map(({ ev }) =>
           env.DB
             .prepare("INSERT OR IGNORE INTO so_events_v1 (chat, mid, uid, at, kind, data) VALUES (?, ?, ?, ?, ?, ?)")
             .bind(
@@ -956,23 +961,39 @@ export async function replayKvQueuedEvents(env, { maxKeys = 200 } = {}) {
             )
         );
         const groups = new Map();
-        for (const { ev } of valid) {
+        for (const { ev } of events) {
           const statement = prepareHorecaGroupFromEvent(env.DB, ev.chat, typeof ev.data === "string" ? parseJson(ev.data, {}) : ev.data);
           if (statement) groups.set(ev.chat, statement);
         }
         stmts.push(...groups.values());
         const results = await env.DB.batch(stmts);
-        for (const [index, { ev }] of valid.entries()) {
+        for (const [index, { ev }] of events.entries()) {
           if (!results[index]?.meta?.changes) continue;
           inserted++;
           dates.add(String(ev.at).slice(0, 10));
         }
-        const deletions = await Promise.allSettled(valid.map(({ key }) => env.SO_CACHE.delete(key)));
+        const deletions = await Promise.allSettled(events.map(({ key }) => env.SO_CACHE.delete(key)));
         removed += deletions.filter((result) => result.status === "fulfilled").length;
-        replayed += valid.length;
+        replayed += events.length;
       } catch (err) {
         console.warn("replayKvQueuedEvents batch stopped (D1 error):", err?.message);
         break;
+      }
+    }
+    for (const { key, ev } of valid) {
+      if (ev.kind !== "written_reason" || reasonReplayDeferred || reasonAttempts >= 25) continue;
+      reasonAttempts++;
+      try {
+        if (await saveWrittenReason(env.DB, ev, true)) {
+          reasons++;
+          dates.add(String(ev.at).slice(0, 10));
+        }
+        replayed++;
+        await env.SO_CACHE.delete(key);
+        removed++;
+      } catch {
+        reasonReplayDeferred = true;
+        console.warn("recovery_written_reason_replay_deferred");
       }
     }
     // Clean up any corrupted/empty queue keys
@@ -987,8 +1008,8 @@ export async function replayKvQueuedEvents(env, { maxKeys = 200 } = {}) {
   if (replayed) {
     const affectedDates = [...dates];
     await Promise.allSettled([
-      putState(env.DB, "recovery:last_kv_replay", { at: formatIctIso(), replayed, inserted, dates: affectedDates }),
-      ...(inserted ? [clearSnapshotCache(env, GT, affectedDates), clearSnapshotCache(env, HORECA, affectedDates)] : []),
+      putState(env.DB, "recovery:last_kv_replay", { at: formatIctIso(), replayed, inserted, reasons, dates: affectedDates }),
+      ...(dates.size ? [clearSnapshotCache(env, GT, affectedDates), clearSnapshotCache(env, HORECA, affectedDates)] : []),
     ]);
   }
 
@@ -1026,7 +1047,7 @@ export async function replayKvQueuedEvents(env, { maxKeys = 200 } = {}) {
     }
   } catch {}
 
-  return { queued: keys.length, replayed, inserted, adminReplayed, remaining: keys.length - removed, more_queued: listed.list_complete === false };
+  return { queued: keys.length, replayed, inserted, reasons, adminReplayed, remaining: keys.length - removed, more_queued: listed.list_complete === false };
 }
 
 export async function handleScheduled(event, env, ctx) {
