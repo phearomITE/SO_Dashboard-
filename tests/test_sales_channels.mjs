@@ -6,7 +6,7 @@ import test from "node:test";
 import { handleAdminRoutes } from "../cloudflare_worker/src/api_admin.js";
 import { handleDashboardRoutes, handleDashboardSnapshot } from "../cloudflare_worker/src/api_dashboard.js";
 import worker from "../cloudflare_worker/src/index.js";
-import { runMissReportTick } from "../cloudflare_worker/src/cron.js";
+import { replayKvQueuedEvents, runMissReportTick } from "../cloudflare_worker/src/cron.js";
 import { isEarlyFinish, putState } from "../cloudflare_worker/src/db.js";
 import { handleTelegramWebhook } from "../cloudflare_worker/src/telegram.js";
 import { parsePlanWorkbookBuffer } from "../admin_frontend/src/planExcelParser.js";
@@ -111,6 +111,55 @@ test("health and HORECA pages report a reached D1 daily quota", async () => {
   assert.equal(plan.status, 503);
   assert.equal(plan.headers.get("X-Quota-Fallback"), "empty:d1-daily-limit");
   assert.match((await plan.json()).detail, /7:00 AM ICT/);
+});
+
+test("Telegram tries D1 writes during a read quota and queues failures for duplicate-safe replay", async (t) => {
+  const { raw, db } = makeDb();
+  t.after(() => raw.close());
+  const values = new Map();
+  const kv = {
+    async get(key) { return values.get(key) ?? null; },
+    async put(key, value) { values.set(key, value); },
+    async delete(key) { values.delete(key); },
+    async list({ prefix }) {
+      return { keys: [...values.keys()].filter(key => key.startsWith(prefix)).map(name => ({ name })), list_complete: true };
+    },
+  };
+  const readLimited = {
+    prepare(sql) {
+      if (sql.startsWith("SELECT")) return { bind() { return this; }, async first() { throw new Error("D1 daily row read limit"); } };
+      return db.prepare(sql);
+    },
+  };
+  const date = Date.parse("2026-12-09T15:00:00+07:00") / 1000;
+  const post = (message_id, DB, SO_CACHE = kv) => handleTelegramWebhook(new Request(base + "/telegram/test", {
+    method: "POST",
+    body: JSON.stringify({ message: {
+      chat: { id: -1001234567890, title: "R1-CA1 Execution Excellent", type: "supergroup" },
+      from: { id: 13211, first_name: "Test Rep" }, date, message_id, photo: [{ file_id: "photo" }],
+    } }),
+  }), { DB, SO_CACHE }, { waitUntil() {} });
+
+  assert.equal((await post(21, readLimited)).status, 200);
+  assert.equal(raw.prepare("SELECT count(*) AS count FROM so_events_v1").get().count, 1);
+  assert.equal(values.size, 0);
+
+  const writeLimited = {
+    prepare() { return { bind() { return this; }, async first() { return null; }, async run() { throw new Error("D1 daily row write limit"); } }; },
+  };
+  assert.equal((await post(22, writeLimited)).status, 200);
+  const queueKey = "kv_queue:2026-12-09:-1001234567890:22";
+  const queued = values.get(queueKey);
+  assert.ok(queued);
+  const firstReplay = await replayKvQueuedEvents({ DB: db, SO_CACHE: kv });
+  assert.equal(firstReplay.inserted, 1);
+  assert.equal(values.has(queueKey), false);
+  assert.equal(JSON.parse(raw.prepare("SELECT data FROM so_events_v1 WHERE mid = 22").get().data).recovery_source, "kv");
+  values.set(queueKey, queued);
+  assert.equal((await replayKvQueuedEvents({ DB: db, SO_CACHE: kv })).inserted, 0);
+  assert.equal(raw.prepare("SELECT count(*) AS count FROM so_events_v1").get().count, 2);
+  const failingKv = { ...kv, async put() { throw new Error("KV daily write limit"); } };
+  assert.equal((await post(23, writeLimited, failingKv)).status, 503);
 });
 
 test("HORECA records Telegram pins and checks their plan without running other bot workflows", async (t) => {

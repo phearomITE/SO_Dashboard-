@@ -226,6 +226,7 @@ export async function handleDashboardSnapshot(request, env) {
 
   const nowMs = nowD.getTime();
   const checkins = [];
+  let recoveredCheckins = 0;
   const pointOrderMap = new Map();
   const prevCoordByPath = new Map();
 
@@ -246,6 +247,7 @@ export async function handleDashboardSnapshot(request, env) {
     const r = rosterByUid.get(uid) || (channel === HORECA ? rosterByEmp.get(String(pjson.employee || inferred?.employee_id || "")) : null);
     const pos = normalizePosition(r?.position || pjson.position || "SO");
     if (pos === "HEAD OF SALES" || pos === "AREA SALES MANAGER") continue;
+    if (d.recovery_source === "kv" || d.recovery_source === "telethon") recoveredCheckins++;
 
     const gCode = String(grp?.code || "");
     const [gReg, gDlr] = gCode.includes("-") ? gCode.split("-", 2) : ["", ""];
@@ -492,6 +494,7 @@ export async function handleDashboardSnapshot(request, env) {
     employees_total: rosterRows.length,
     active_sale: activeActors.size,
     checkin_count: checkins.length,
+    recovered_checkin_count: recoveredCheckins,
     missing_count: missingRows.length,
     over_10km_count: over10,
     al_count: alActors.size,

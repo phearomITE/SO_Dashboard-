@@ -2885,21 +2885,27 @@ export async function handleAdminRoutes(request, env, path) {
     return jsonResp({ active: true, public_url: origin, message: "Live on Cloudflare Workers Edge HTTPS (no ngrok required)." });
   }
   if (path === "/api/v1/admin/history-recovery/status") {
-    let kvQueued = 0;
+    let kvQueued = null;
+    let moreQueued = null;
     if (env.SO_CACHE) {
       try {
         const listed = await env.SO_CACHE.list({ prefix: "kv_queue:", limit: 1000 });
         kvQueued = (listed?.keys || []).length;
+        moreQueued = listed.list_complete === false;
       } catch {}
     }
+    const [kvReplay, telethon] = await Promise.all([
+      getState(db, "recovery:last_kv_replay", null).catch(() => null),
+      getState(db, "recovery:last_telethon", null).catch(() => null),
+    ]);
     return jsonResp({
-      configured: true,
-      auto_enabled: true,
+      configured: Boolean(env.SO_CACHE),
+      auto_enabled: Boolean(env.SO_CACHE),
       kv_queued: kvQueued,
-      status: kvQueued
-        ? `Cloudflare KV Auto-Queue active (${kvQueued} events queued for 07:05 AM ICT replay)`
-        : "Cloudflare KV Auto-Queue + Daily 07:10 AM Telethon Auto-Recovery active",
-      last_run: null,
+      more_queued: moreQueued,
+      status: "Cloudflare checks the queue every five minutes. Telethon recovery runs separately.",
+      last_run: telethon,
+      last_kv_replay: kvReplay,
     });
   }
   if (path === "/api/v1/admin/history-recovery/replay-kv" && method === "POST") {
@@ -2921,13 +2927,13 @@ export async function handleAdminRoutes(request, env, path) {
       const at = String(ev.at || "").trim();
       const kind = String(ev.kind || "").trim();
       if (!chat || !mid || !uid || !at || !kind) continue;
-      const dataStr = typeof ev.data === "string" ? ev.data : JSON.stringify(ev.data || {});
-      const group = prepareHorecaGroupFromEvent(db, chat, typeof ev.data === "string" ? parseJson(ev.data, {}) : ev.data);
+      const data = typeof ev.data === "string" ? parseJson(ev.data, {}) : ev.data || {};
+      const group = prepareHorecaGroupFromEvent(db, chat, data);
       if (group) groups.set(chat, group);
       stmts.push(
         db
           .prepare("INSERT OR IGNORE INTO so_events_v1 (chat, mid, uid, at, kind, data) VALUES (?, ?, ?, ?, ?, ?)")
-          .bind(chat, mid, uid, at, kind, dataStr)
+          .bind(chat, mid, uid, at, kind, JSON.stringify({ ...data, recovery_source: "telethon" }))
       );
     }
     if (!stmts.length) return jsonResp({ ok: true, inserted: 0, total: events.length });
@@ -2935,6 +2941,20 @@ export async function handleAdminRoutes(request, env, path) {
     let inserted = 0;
     for (const r of results.slice(0, stmts.length)) {
       inserted += Number(r?.meta?.changes || 0);
+    }
+    if (body.complete === true) {
+      const dates = [...new Set(events.map(ev => String(ev.at || "").slice(0, 10)).filter(isPlanDate))];
+      const received = Number(body.received);
+      if (dates.length) {
+        await Promise.allSettled([
+          clearSnapshotCache(env, GT, dates),
+          clearSnapshotCache(env, HORECA, dates),
+          putState(db, "recovery:last_telethon", {
+            at: formatIctIso(), dates,
+            received: Number.isSafeInteger(received) && received >= events.length ? received : events.length,
+          }),
+        ]);
+      }
     }
     return jsonResp({ ok: true, inserted, total: stmts.length });
   }

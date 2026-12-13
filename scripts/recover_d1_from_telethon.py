@@ -12,10 +12,12 @@ import json
 import math
 import os
 import re
+import time
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from dotenv import load_dotenv
@@ -78,8 +80,25 @@ def http_json(url: str, payload: dict | None = None, timeout: int = 30) -> Any:
         headers["Content-Type"] = "application/json"
         data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     req = Request(url, data=data, headers=headers, method="POST" if data is not None else "GET")
-    with urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    for attempt in range(4):
+        try:
+            with urlopen(req, timeout=timeout) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except HTTPError as exc:
+            if exc.code not in {408, 429, 500, 502, 503, 504} or attempt == 3:
+                raise
+            # Retry transient failures. A daily quota requires a later scheduled run.
+            if exc.code == 503 and "daily limit" in exc.read(2048).decode("utf-8", errors="replace"):
+                raise
+            retry_after = exc.headers.get("Retry-After", "")
+            delay = int(retry_after) if retry_after.isdecimal() else 2 ** (attempt + 1)
+            if delay > 120:
+                raise
+        except (TimeoutError, URLError):
+            if attempt == 3:
+                raise
+            delay = 2 ** (attempt + 1)
+        time.sleep(delay)
 
 
 class CommuneLocator:
@@ -161,7 +180,10 @@ async def run_recovery(day_str: str, from_hm: str, to_hm: str, base_url: str, ou
     horeca_groups = any(g.get("channel") == "horeca" for g in groups)
     rosters = {"gt": roster_resp}
     if horeca_groups:
-        rosters["horeca"] = http_json(f"{base_url}/api/v1/admin/roster?channel=horeca")
+        try:
+            rosters["horeca"] = http_json(f"{base_url}/api/v1/admin/roster?channel=horeca")
+        except (TimeoutError, URLError) as exc:
+            print(f"      [warn] HORECA roster unavailable ({exc}); recovering GPS pins with Telegram identities.")
     roster_by_channel: dict[str, dict[int, dict[str, Any]]] = {}
     for channel, roster in rosters.items():
         roster_by_channel[channel] = {}
@@ -367,7 +389,10 @@ def upload_events(events: list[dict[str, Any]], base_url: str) -> int:
     total_inserted = 0
     for i in range(0, len(events), 50):
         batch = events[i : i + 50]
-        resp = http_json(f"{base_url}/api/v1/admin/history-recovery/backfill", {"events": batch})
+        payload = {"events": batch}
+        if i + len(batch) == len(events):
+            payload.update(complete=True, received=len(events))
+        resp = http_json(f"{base_url}/api/v1/admin/history-recovery/backfill", payload)
         if not resp.get("ok") or resp.get("total") != len(batch):
             raise RuntimeError(f"Backfill did not acknowledge all {len(batch)} events at offset {i}.")
         total_inserted += int(resp.get("inserted") or 0)
@@ -385,25 +410,40 @@ def run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> No
     if not args.date:
         parser.error("--date is required unless --upload-file is provided")
     target_day = resolve_target_date(args.date)
-    out_path = Path(args.out) if args.out else None
-    if args.spool_dir:
-        if not args.upload or args.out:
-            parser.error("--spool-dir needs --upload and replaces --out")
-        spool = Path(args.spool_dir)
-        target_replayed = False
-        for pending in sorted(spool.glob("pending-*.json")):
-            print(f"Retrying {pending.name}")
-            payload = json.loads(pending.read_text(encoding="utf-8"))
-            upload_events(payload["events"], args.base_url)
-            pending.unlink()
-            if (payload["date"], payload["from"], payload["to"]) == (target_day, args.from_hm, args.to_hm):
-                target_replayed = True
-        if target_replayed:
-            return
-        out_path = spool / f"pending-{target_day}.json"
-    asyncio.run(run_recovery(target_day, args.from_hm, args.to_hm, args.base_url, out_path, args.upload))
-    if args.spool_dir:
-        out_path.unlink()
+    if not args.spool_dir:
+        if args.catch_up_days:
+            parser.error("--catch-up-days needs --spool-dir")
+        asyncio.run(run_recovery(target_day, args.from_hm, args.to_hm, args.base_url, Path(args.out) if args.out else None, args.upload))
+        return
+    if not args.upload or args.out:
+        parser.error("--spool-dir needs --upload and replaces --out")
+    spool = Path(args.spool_dir)
+    full_day = (args.from_hm, args.to_hm) == ("00:00", "23:59")
+    if args.catch_up_days and (not full_day or args.date != "yesterday"):
+        parser.error("--catch-up-days needs --date yesterday and a full-day time range")
+    completed = spool / "completed"
+    completed.mkdir(parents=True, exist_ok=True)
+    replayed = set()
+    for pending in sorted(spool.glob("pending-*.json")):
+        print(f"Retrying {pending.name}")
+        payload = json.loads(pending.read_text(encoding="utf-8"))
+        upload_events(payload["events"], args.base_url)
+        scope = (payload["date"], payload["from"], payload["to"])
+        replayed.add(scope)
+        if scope[1:] == ("00:00", "23:59"):
+            (completed / scope[0]).touch()
+        pending.unlink()
+
+    latest = datetime.strptime(target_day, "%Y-%m-%d")
+    days = [(latest - timedelta(days=i)).date().isoformat() for i in reversed(range(args.catch_up_days or 1))]
+    for day in days:
+        if (day, args.from_hm, args.to_hm) in replayed or (args.catch_up_days and (completed / day).exists()):
+            continue
+        out_path = spool / f"pending-{day}.json"
+        asyncio.run(run_recovery(day, args.from_hm, args.to_hm, args.base_url, out_path, True))
+        if full_day:
+            (completed / day).touch()
+        out_path.unlink(missing_ok=True)
 
 
 def resolve_target_date(raw_date: str) -> str:
@@ -426,6 +466,7 @@ def main() -> None:
     p.add_argument("--upload", action="store_true")
     p.add_argument("--upload-file", default="", help="Upload previously saved JSON file directly")
     p.add_argument("--spool-dir", default="", help="Save pending uploads here and retry them on the next run")
+    p.add_argument("--catch-up-days", type=int, choices=range(1, 8), help="Check this many recent days and retry any without a completed recovery")
     p.add_argument("--log-file", default="", help="Optional log file path (appends output)")
     args = p.parse_args()
     if args.log_file:

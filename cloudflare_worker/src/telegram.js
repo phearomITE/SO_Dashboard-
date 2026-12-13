@@ -343,17 +343,17 @@ async function computePinRoute(env, chatId, uid, lat, lon, atTs, dealerKey) {
   const dayPrefix = atTs.slice(0, 10);
   const pinKey = `${chatId}:${uid}:${dayPrefix}`;
   let prev = LAST_PIN_CACHE.get(pinKey) || null;
-  if (!prev && env.SO_CACHE) {
+  if (!prev) {
     try {
-      const raw = await env.SO_CACHE.get(`last_pin:${pinKey}`);
-      if (raw) prev = JSON.parse(raw);
+      const row = await db.prepare(
+        "SELECT data FROM so_events_v1 WHERE chat = ? AND uid = ? AND at >= ? AND at < ? AND kind = 'pin' ORDER BY at DESC, mid DESC LIMIT 1"
+      ).bind(chatId, uid, `${dayPrefix} 00:00:00`, atTs).first();
+      const pin = parseJson(row?.data, {});
+      if (isCambodiaCoord(pin.lat, pin.lon)) prev = { lat: Number(pin.lat), lon: Number(pin.lon) };
     } catch {}
   }
   if (LAST_PIN_CACHE.size > 600) LAST_PIN_CACHE.clear();
   LAST_PIN_CACHE.set(pinKey, { lat, lon });
-  if (env.SO_CACHE) {
-    await env.SO_CACHE.put(`last_pin:${pinKey}`, JSON.stringify({ lat, lon }), { expirationTtl: 86400 }).catch(() => {});
-  }
 
   let prevLat = prev?.lat ?? null,
     prevLon = prev?.lon ?? null,
@@ -1260,11 +1260,12 @@ export async function handleTelegramWebhook(request, env, ctx) {
   // Let Telegram retry a collectible update if neither storage path accepted it.
   const persisted = await (async () => {
       try {
-        const registered = horeca ? null : await getGroupCached(db, chatId);
+        // A D1 read limit does not prevent event inserts against the separate write quota.
+        const registered = horeca ? null : await getGroupCached(db, chatId).catch(() => null);
         horeca ||= horecaGroupInfo(registered?.title, registered?.code);
         const channel = horeca ? HORECA : GT;
         const group = horeca || registered;
-        if (group && isTestGroup(group.title, group.code)) return;
+        if (isTestGroup(msg.chat.title, group?.code) || (group && isTestGroup(group.title, group.code))) return;
         if (horeca) {
           await saveHorecaGroup(db, chatId, horeca).catch(err => console.warn("HORECA group registration deferred:", err?.message));
           if (!validPin) return;

@@ -45,6 +45,7 @@ import {
 } from "./rules.js";
 import { forwardCentralMessages, sendCentralAlert, sendMessageRetry } from "./telegram.js";
 import { eventSalesChannel, GT, HORECA, horecaGroupInfo, HORECA_GROUP_PREFIX, prepareHorecaGroupFromEvent } from "./sales_channel.js";
+import { clearSnapshotCache } from "./api_dashboard.js";
 
 const QUESTIONS = [
   "បងមិចយូរទម្លាក់Report ម៉េស?មានបញ្ហាអ្វី?សូមផ្ដល់ចម្លើយផង🙏",
@@ -922,16 +923,10 @@ export async function replayKvQueuedEvents(env, { maxKeys = 200 } = {}) {
   const listed = await env.SO_CACHE.list({ prefix: "kv_queue:", limit: Math.min(500, Math.max(1, maxKeys)) });
   const keys = listed?.keys || [];
 
-  // Probe D1 availability before touching KV keys (keeps queue intact if D1 is still quota-limited)
-  try {
-    await env.DB.prepare("SELECT 1").first();
-  } catch (err) {
-    console.warn("replayKvQueuedEvents deferred (D1 unavailable/quota):", err?.message);
-    return { queued: keys.length, replayed: 0, remaining: keys.length, deferred: true };
-  }
-
   let replayed = 0;
+  let inserted = 0;
   let removed = 0;
+  const dates = new Set();
   const CHUNK = 25;
   for (let i = 0; i < keys.length; i += CHUNK) {
     const slice = keys.slice(i, i + CHUNK);
@@ -957,7 +952,7 @@ export async function replayKvQueuedEvents(env, { maxKeys = 200 } = {}) {
               Number(ev.uid),
               String(ev.at),
               String(ev.kind),
-              typeof ev.data === "string" ? ev.data : JSON.stringify(ev.data || {})
+              JSON.stringify({ ...(typeof ev.data === "string" ? parseJson(ev.data, {}) : ev.data || {}), recovery_source: "kv" })
             )
         );
         const groups = new Map();
@@ -966,7 +961,12 @@ export async function replayKvQueuedEvents(env, { maxKeys = 200 } = {}) {
           if (statement) groups.set(ev.chat, statement);
         }
         stmts.push(...groups.values());
-        await env.DB.batch(stmts);
+        const results = await env.DB.batch(stmts);
+        for (const [index, { ev }] of valid.entries()) {
+          if (!results[index]?.meta?.changes) continue;
+          inserted++;
+          dates.add(String(ev.at).slice(0, 10));
+        }
         const deletions = await Promise.allSettled(valid.map(({ key }) => env.SO_CACHE.delete(key)));
         removed += deletions.filter((result) => result.status === "fulfilled").length;
         replayed += valid.length;
@@ -982,6 +982,14 @@ export async function replayKvQueuedEvents(env, { maxKeys = 200 } = {}) {
       const deletions = await Promise.allSettled(invalid.map(({ key }) => env.SO_CACHE.delete(key)));
       removed += deletions.filter((result) => result.status === "fulfilled").length;
     }
+  }
+
+  if (replayed) {
+    const affectedDates = [...dates];
+    await Promise.allSettled([
+      putState(env.DB, "recovery:last_kv_replay", { at: formatIctIso(), replayed, inserted, dates: affectedDates }),
+      ...(inserted ? [clearSnapshotCache(env, GT, affectedDates), clearSnapshotCache(env, HORECA, affectedDates)] : []),
+    ]);
   }
 
   // Also replay any admin mutations queued during D1 quota lockouts
@@ -1018,7 +1026,7 @@ export async function replayKvQueuedEvents(env, { maxKeys = 200 } = {}) {
     }
   } catch {}
 
-  return { queued: keys.length, replayed, adminReplayed, remaining: keys.length - removed, more_queued: listed.list_complete === false };
+  return { queued: keys.length, replayed, inserted, adminReplayed, remaining: keys.length - removed, more_queued: listed.list_complete === false };
 }
 
 export async function handleScheduled(event, env, ctx) {
