@@ -208,22 +208,6 @@ html.embedded .journey-panel h3{justify-content:space-between}
 .employee-position{display:inline-block;margin-top:5px;color:#4d6986;font-size:11px;font-weight:650}
 .employee-reasons .reason-pending{border-left:3px solid #e3a246;background:#fff8ee;border-radius:6px;padding:8px 10px}
 .employee-reasons .reason-status{color:#986716;font-weight:750}
-.ss-wrap{position:relative;width:100%}
-.ss-trigger{width:100%;min-height:36px;padding:7px 28px 7px 11px;border-radius:10px;border:1px solid #d5e0da;background:#fff;color:#14261f;font:500 13px/1.2 inherit;text-align:left;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;position:relative;transition:border-color .15s,box-shadow .15s}
-.ss-trigger:hover{border-color:#0d7a5f}
-.ss-wrap.open .ss-trigger{border-color:#0d7a5f;box-shadow:0 0 0 3px rgba(13,122,95,.14)}
-.ss-trigger::after{content:"▾";position:absolute;right:10px;top:50%;transform:translateY(-50%);font-size:12px;color:#52665e;pointer-events:none}
-.ss-wrap.open .ss-trigger::after{transform:translateY(-50%) rotate(180deg)}
-.ss-menu{position:absolute;top:calc(100% + 4px);left:0;min-width:100%;width:max-content;max-width:300px;background:#fff;border:1px solid #cfe0d8;border-radius:12px;box-shadow:0 12px 30px rgba(15,36,28,.16);z-index:9999;overflow:hidden;display:none}
-.ss-wrap.open .ss-menu{display:block}
-.ss-search-box{padding:7px;border-bottom:1px solid #eef3f0;background:#f8fbf9}
-.ss-search{width:100%;padding:6px 9px;border-radius:8px;border:1px solid #cbd9d2;font:400 12.5px/1.2 inherit;outline:none;background:#fff;color:#14261f;box-sizing:border-box}
-.ss-search:focus{border-color:#0d7a5f}
-.ss-list{max-height:240px;overflow-y:auto;padding:4px 0}
-.ss-opt{display:block;width:100%;text-align:left;padding:7px 12px;border:0;background:transparent;color:#162a22;font:400 13px/1.25 inherit;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ss-opt:hover{background:#edf7f2}
-.ss-opt.active{background:#0d7a5f;color:#fff;font-weight:600}
-.ss-empty{padding:10px 12px;font-size:12px;color:#6b7f76;text-align:center}
 .sa-tl-plan-box{margin:4px 0 6px;padding:6px 8px;border-radius:8px;background:#f8faf9;border:1px solid #e4ece8;font-size:12px;line-height:1.45;color:#1e293b}
 .sa-tl-plan-box b{color:#334155;font-weight:600}
 .sa-plan-status-pill{display:inline-block;padding:1px 7px;border-radius:999px;font-size:11px;font-weight:700}
@@ -250,6 +234,54 @@ html.embedded .journey-panel h3{justify-content:space-between}
 .sa-mh-pill.is-emergency{background:#fee2e2;color:#b91c1c}
 .sa-mh-pill.is-none{background:#f1f5f9;color:#64748b}
 </style><link rel="stylesheet" href="/static/dashboard-compact.css?v=20261113-map-7"><link rel="stylesheet" href="/static/dashboard-sa-theme.css?v=sa-3"><link rel="stylesheet" href="/static/dashboard-responsive.css?v=responsive-2"><style>
+.ss-wrap{position:relative;min-width:0}
+.filters .ss-wrap button{font-family:inherit;cursor:pointer}
+.filters .ss-wrap .ss-trigger{
+  display:flex;align-items:center;gap:6px;width:100%;max-width:none;
+  min-height:36px;height:auto;padding:6px 9px;background:#fff;color:#203d34;
+  border:1px solid #ccdcd4;border-radius:8px;font-size:12px;text-align:left;
+}
+.filters .ss-wrap .ss-trigger:hover,.filters .ss-wrap.open .ss-trigger{border-color:#157660}
+.ss-trigger:after{
+  content:"";width:6px;height:6px;margin:0 2px 3px;border:solid #526b61;
+  border-width:0 1.5px 1.5px 0;transform:rotate(45deg);flex:none;
+}
+.ss-wrap.open .ss-trigger:after{transform:rotate(225deg);margin:3px 2px 0}
+.ss-selection{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ss-extra{flex:none;padding:2px 5px;border-radius:5px;background:#e4f2e9;color:#135647;font-size:10px}
+.ss-menu{
+  position:absolute;top:calc(100% + 6px);left:var(--ss-offset,0px);width:min(270px,calc(100vw - 24px));
+  z-index:9999;background:#fff;border:1px solid #cfe0d8;border-radius:12px;
+  box-shadow:0 12px 30px #112b2240;overflow:hidden;
+}
+.ss-menu[hidden]{display:none}
+.ss-search-box{padding:8px;border-bottom:1px solid #e6eee9}
+.filters .ss-wrap .ss-search{width:100%;height:36px;min-height:36px;border-radius:7px;font-size:13px}
+.ss-list{padding:5px;max-height:min(236px,42dvh);overflow-y:auto;overscroll-behavior:contain}
+.filters .ss-wrap .ss-opt{
+  display:flex;align-items:center;gap:9px;width:100%;max-width:none;
+  min-height:34px;height:auto;margin:0;padding:6px 8px;border:0;border-radius:6px;
+  background:transparent;text-align:left;color:#203d34;cursor:pointer;
+  font-size:13px;font-weight:500;line-height:1.25;text-transform:none;
+}
+.filters .ss-wrap .ss-opt:is(:hover,:focus-within){background:#f0f6f2}
+.filters .ss-wrap .ss-opt:is(.active,:has(input:checked)){background:#e4f2e9;color:#125344;font-weight:700}
+.filters .ss-wrap .ss-opt input{
+  appearance:auto;accent-color:#156454;flex:0 0 16px;width:16px;height:16px;min-height:0;margin:0;padding:0;cursor:pointer;
+}
+.ss-empty{padding:12px 8px;color:#566d62;font-size:12px}
+.ss-footer{
+  display:flex;align-items:center;justify-content:space-between;gap:5px;
+  padding:7px 8px;border-top:1px solid #e6eee9;color:#526b61;font-size:11px;
+}
+.filters .ss-wrap .ss-footer button{max-width:none;min-height:32px;height:auto;padding:5px 8px;font-size:12px}
+.filters .ss-wrap .ss-footer .ss-reset{background:transparent;border-color:transparent;color:#24594a}
+.filters .ss-wrap .ss-footer .ss-done{background:#156454;border-color:#156454;color:#fff}
+.filters .ss-wrap :focus-visible{outline:2px solid #157660;outline-offset:-2px}
+@media(pointer:coarse){
+  .filters .ss-wrap :is(.ss-trigger,.ss-opt,.ss-footer button){min-height:42px}
+  .filters .ss-wrap .ss-search{font-size:16px}
+}
 /* Force all KPI cards + Provinces/Districts/Communes onto ONE single clean line */
 html.embedded .kpis, .kpis {
   display: grid !important;
@@ -387,8 +419,8 @@ html.map-full .sa-map-card,html.map-full .sa-map-stage{height:100%!important;bor
 <section class="filters sa-filters-live">
   <div class="filter"><label for="date">From Date</label><input id="date" type="date"></div>
   <div class="filter"><label for="dateTo">To Date</label><input id="dateTo" type="date"></div>
-  <div class="filter"><label for="region">Region</label><select id="region"></select></div>
-  <div class="filter"><label for="dealer">Dealer</label><select id="dealer"></select></div>
+  <div class="filter"><label for="region">Region</label><select id="region" multiple></select></div>
+  <div class="filter"><label for="dealer">Dealer</label><select id="dealer" multiple></select></div>
   <div class="filter employee-filter"><label for="employee">Search employee</label><input id="employee" type="search" autocomplete="off" aria-autocomplete="list" aria-controls="employeeSuggestions" placeholder="Employee ID or name…"><div id="employeeSuggestions" class="employee-suggestions" role="listbox" hidden></div></div>
   <div class="filter"><label for="province">Province</label><select id="province"></select></div>
   <div class="filter"><label for="district">District</label><select id="district"></select></div>
@@ -434,14 +466,39 @@ $('saMapBar')?.addEventListener('click',e=>{const btn=e.target.closest('[data-ba
 $('toggleDealers')?.addEventListener('change',e=>{if(e.target.checked){if(!map.hasLayer(dealerLayer))dealerLayer.addTo(map)}else{if(map.hasLayer(dealerLayer))map.removeLayer(dealerLayer)}});
 $('toggleBoundary')?.addEventListener('change',()=>{lastBoundaryKey='';if(raw)render();else renderBoundaryLayer(null)});
 map.on('moveend',updateBoundaryLabelsVisibility);
-function option(id,values,label){const el=$(id),old=el.value;el.innerHTML=`<option value="">All${label?' '+label:''}</option>`+[...new Set(values.filter(Boolean))].sort().map(v=>`<option value="${esc(v)}">${esc(v)}</option>`).join('');if([...el.options].some(x=>x.value===old))el.value=old}
+const filterMenus=new Map();
+function selectedValues(id){
+ return new Set(Array.from($(id).selectedOptions,option=>option.value).filter(Boolean));
+}
+function salesFilter(regions=selectedValues('region'),dealers=selectedValues('dealer')){
+ return row=>(!regions.size||regions.has(row.region))&&(!dealers.size||dealers.has(row.dealer));
+}
+function option(id,values,label){
+ const select=$(id),options=[...new Set(values.filter(Boolean).map(String))].sort();
+ if(!select.multiple)options.unshift('');
+ const changed=select.options.length!==options.length||options.some((value,i)=>select.options[i].value!==value);
+ if(changed){
+  const chosen=selectedValues(id);
+  select.replaceChildren(...options.map(value=>new Option(value||`All ${label}`,value,false,chosen.has(value))));
+  if(!select.multiple&&!chosen.has(select.value))select.value='';
+ }
+ filterMenus.get(id)?.(changed);
+}
 function geoKm(a,b){if(!a||!b)return null;const rad=n=>n*Math.PI/180,dlat=rad(b.latitude-a.latitude),dlon=rad(b.longitude-a.longitude),x=Math.sin(dlat/2)**2+Math.cos(rad(a.latitude))*Math.cos(rad(b.latitude))*Math.sin(dlon/2)**2;return 6371*2*Math.atan2(Math.sqrt(x),Math.sqrt(1-x))}
-function filtered(){return (raw?.checkins||[]).filter(x=>!$('region').value||x.region===$('region').value).filter(x=>!$('dealer').value||x.dealer===$('dealer').value).filter(x=>!$('province').value||x.province===$('province').value).filter(x=>!$('district').value||x.district===$('district').value).filter(x=>!$('commune').value||x.commune===$('commune').value).filter(x=>!$('employee').value||`${x.employee_id} ${x.real_name} ${x.telegram_id}`.toLowerCase().includes($('employee').value.trim().toLowerCase()))}
+function filtered(inSalesScope=salesFilter()){
+ const province=$('province').value,district=$('district').value,commune=$('commune').value;
+ const query=$('employee').value.trim().toLowerCase();
+ return (raw?.checkins||[]).filter(row=>inSalesScope(row)
+  &&(!province||row.province===province)
+  &&(!district||row.district===district)
+  &&(!commune||row.commune===commune)
+  &&(!query||`${row.employee_id} ${row.real_name} ${row.telegram_id}`.toLowerCase().includes(query)));
+}
 function outletTarget(row){return Number(row['#ws/ds']||row.ws_ds||0)+Number(row['#horeca outlet']||row.horeca||0)}
-function renderActualPlan(data){
+function renderActualPlan(data,inSalesScope){
  const unique=new Set(data.map(x=>String(x.pin_id)));
  const q=$('employee').value.trim().toLowerCase();
- const targets=(raw.plan_targets||[]).filter(x=>(!$('region').value||x.region===$('region').value)&&(!$('dealer').value||x.dealer===$('dealer').value)&&(!q||`${x.employee_id}`.toLowerCase().includes(q)||data.some(v=>String(v.employee_id)===String(x.employee_id))));
+ const targets=(raw.plan_targets||[]).filter(x=>inSalesScope(x)&&(!q||`${x.employee_id}`.toLowerCase().includes(q)||data.some(v=>String(v.employee_id)===String(x.employee_id))));
  const count=targets.reduce((n,x)=>n+Number(x.total_outlets||0),0);
  $('actualPlan').textContent=count?`${(unique.size/count*100).toFixed(2)}%`:'—';
  $('actualPlan').title=count?`${unique.size} check-ins / ${count} planned outlets`:'Plan outlet targets not uploaded';
@@ -529,9 +586,9 @@ function computeDailyTimingStats(data){
 }
 function openKpiDetails(type){
  if(!raw)return;
- const data=filtered(),q=$('employee').value.trim().toLowerCase();
- const missing=(raw.missing_rows||[]).filter(x=>(!$('region').value||x.region===$('region').value)&&(!$('dealer').value||x.dealer===$('dealer').value)&&(!q||`${x.employee_id} ${x.real_name} ${x.telegram_id}`.toLowerCase().includes(q)));
- let items=type==='missing'?missing:type==='al'?(raw.leaves||[]).filter(x=>(!$('region').value||x.region===$('region').value)&&(!$('dealer').value||x.dealer===$('dealer').value)&&(!q||`${x.employee_id} ${x.real_name} ${x.telegram_id}`.toLowerCase().includes(q))):data;
+ const inSalesScope=salesFilter(),data=filtered(inSalesScope),q=$('employee').value.trim().toLowerCase();
+ const missing=(raw.missing_rows||[]).filter(x=>inSalesScope(x)&&(!q||`${x.employee_id} ${x.real_name} ${x.telegram_id}`.toLowerCase().includes(q)));
+ let items=type==='missing'?missing:type==='al'?(raw.leaves||[]).filter(x=>inSalesScope(x)&&(!q||`${x.employee_id} ${x.real_name} ${x.telegram_id}`.toLowerCase().includes(q))):data;
  if(type==='over10')items=data.filter(x=>Number(x.road_distance_km)>10);
  if(type==='wrong')items=data.filter(x=>resolvePlanCheck(x)==='Incorrect');
  if(type==='late')items=computeDailyTimingStats(data).late;
@@ -551,7 +608,7 @@ function openKpiDetails(type){
  $('kpiModalEyebrow').textContent=raw.date||'';
  if(type==='actual'){
   const search=$('employee').value.trim().toLowerCase();
-  const targets=(raw.plan_targets||[]).filter(x=>(!$('region').value||x.region===$('region').value)&&(!$('dealer').value||x.dealer===$('dealer').value)&&(!search||String(x.employee_id).includes(search)||data.some(v=>String(v.employee_id)===String(x.employee_id))));
+  const targets=(raw.plan_targets||[]).filter(x=>inSalesScope(x)&&(!search||String(x.employee_id).includes(search)||data.some(v=>String(v.employee_id)===String(x.employee_id))));
   const byEmployee=new Map();for(const visit of data){const id=String(visit.employee_id);if(!byEmployee.has(id))byEmployee.set(id,[]);byEmployee.get(id).push(visit)}
   const employeeNames=new Map((raw.checkins||[]).map(v=>[String(v.employee_id),v.real_name]));const planned=targets.reduce((sum,x)=>sum+Number(x.total_outlets||0),0),visited=data.length;
   $('kpiModalTitle').textContent='Actual Plan — all assigned outlets / visits';
@@ -638,8 +695,29 @@ $('kpiModalBody').addEventListener('click',event=>{
   render();
  }
 });
-function populate(){const x=raw.checkins||[],d=raw.dealers||[],r=raw.roster||[];const allReg=[...x.map(v=>v.region),...d.map(v=>v.region),...r.map(v=>v.region)];option('region',allReg,'Regions');let rows=x.filter(v=>!$('region').value||v.region===$('region').value),stations=d.filter(v=>!$('region').value||v.region===$('region').value),rosterScoped=r.filter(v=>!$('region').value||v.region===$('region').value);option('dealer',[...rows.map(v=>v.dealer),...stations.map(v=>v.dealer),...rosterScoped.map(v=>v.dealer)],'Dealers');rows=rows.filter(v=>!$('dealer').value||v.dealer===$('dealer').value);rosterScoped=rosterScoped.filter(v=>!$('dealer').value||v.dealer===$('dealer').value);option('province',rows.map(v=>v.province),'Provinces');rows=rows.filter(v=>!$('province').value||v.province===$('province').value);option('district',rows.map(v=>v.district),'Districts');rows=rows.filter(v=>!$('district').value||v.district===$('district').value);option('commune',rows.map(v=>v.commune),'Communes');rows=rows.filter(v=>!$('commune').value||v.commune===$('commune').value);const pool=[...rows,...rosterScoped];employeeChoices=[...new Map(pool.map(v=>[String(v.telegram_id||v.employee_id),v])).values()].sort((a,b)=>String(a.real_name||'').localeCompare(String(b.real_name||'')))}
-function filterChanged(id){const order=['region','dealer','province','district','commune','employee'];const index=order.indexOf(id);if(index>=0)order.slice(index+1).forEach(key=>$(key).value='');populate();render()}
+function populate(){
+ const visits=raw.checkins||[],roster=raw.roster||[];
+ const peopleAndDealers=[...visits,...(raw.dealers||[]),...roster];
+ option('region',peopleAndDealers.map(row=>row.region),'Regions');
+ const inRegions=salesFilter(selectedValues('region'),new Set());
+ option('dealer',peopleAndDealers.filter(inRegions).map(row=>row.dealer),'Dealers');
+ const inSalesScope=salesFilter();
+ let rows=visits.filter(inSalesScope);
+ for(const [id,label] of [['province','Provinces'],['district','Districts'],['commune','Communes']]){
+  option(id,rows.map(row=>row[id]),label);
+  const selected=$(id).value;
+  if(selected)rows=rows.filter(row=>row[id]===selected);
+ }
+ const pool=[...rows,...roster.filter(inSalesScope)];
+ employeeChoices=[...new Map(pool.map(row=>[String(row.telegram_id||row.employee_id),row])).values()]
+  .sort((a,b)=>String(a.real_name||'').localeCompare(String(b.real_name||'')));
+}
+function filterChanged(id){
+ const downstream=['province','district','commune','employee'];
+ const index=downstream.indexOf(id);
+ downstream.slice(index+1).forEach(key=>$(key).value='');
+ if(raw){populate();render();}
+}
 let indexedPlanRows=null,plansByEmployee=new Map(),plansByName=new Map();
 function normalizedPlanName(value){return String(value||'').trim().toLowerCase().replace(/\s+/g,' ')}
 function ensurePlanIndex(){const rows=raw?.plan_communes||[];if(rows===indexedPlanRows)return;indexedPlanRows=rows;plansByEmployee=new Map();plansByName=new Map();for(const plan of rows){const employee=String(plan.employee_id||'').trim(),name=normalizedPlanName(plan.real_name);if(employee){if(!plansByEmployee.has(employee))plansByEmployee.set(employee,[]);plansByEmployee.get(employee).push(plan)}if(name){if(!plansByName.has(name))plansByName.set(name,[]);plansByName.get(name).push(plan)}}}
@@ -749,7 +827,12 @@ function renderBoundaryLayer(profile){
     boundaryLayer.clearLayers();boundaryLabelLayer.clearLayers();boundaryLabels=[];lastBoundaryKey='';
     return null;
   }
-  const fDealer=String($('dealer')?.value||profile?.dealer||'').trim().toUpperCase();
+  const regions=selectedValues('region');
+  const checkedDealers=selectedValues('dealer');
+  const dealerCodes=checkedDealers.size?[...checkedDealers]:profile?.dealer?[profile.dealer]:
+    regions.size?Array.from($('dealer').options,option=>option.value):[];
+  const fDealers=new Set(dealerCodes.map(code=>String(code).trim().toUpperCase()));
+  const hasDealerScope=Boolean(regions.size||fDealers.size);
   const fProv=String($('province')?.value||'').trim().toLowerCase();
   const fDist=String($('district')?.value||'').trim().toLowerCase();
   const fComm=String($('commune')?.value||'').trim().toLowerCase();
@@ -761,7 +844,7 @@ function renderBoundaryLayer(profile){
       if(pc)planCodes.add(pc);
     }
   }
-  const key=`${fDealer}|${fProv}|${fDist}|${fComm}|${[...planCodes].sort().join(',')}`;
+  const key=`${hasDealerScope}:${[...fDealers].sort().join(',')}|${fProv}|${fDist}|${fComm}|${[...planCodes].sort().join(',')}`;
   if(key===lastBoundaryKey&&boundaryLayer.getLayers().length){
     updateBoundaryLabelsVisibility();
     return null;
@@ -771,17 +854,17 @@ function renderBoundaryLayer(profile){
   boundaryLabelLayer.clearLayers();
   boundaryLabels=[];
 
-  const hasScope=Boolean(fDealer||fProv||fDist||fComm);
+  const hasScope=Boolean(hasDealerScope||fProv||fDist||fComm);
   // If commune is selected, show all communes in the same district/dealer as white context + selected commune in red!
   let selectedRecs=OFFICIAL_COMMUNES;
   if(hasScope){
     selectedRecs=OFFICIAL_COMMUNES.filter(rec=>{
-      if(fDealer&&String(rec.dl||'').toUpperCase()!==fDealer)return false;
+      if(hasDealerScope&&!fDealers.has(String(rec.dl||'').toUpperCase()))return false;
       if(fProv&&String(rec.p||'').toLowerCase()!==fProv)return false;
       if(fDist&&String(rec.d||'').toLowerCase()!==fDist)return false;
       return true;
     });
-    if(fComm&&!fDist&&!fDealer&&!fProv){
+    if(fComm&&!fDist&&!hasDealerScope&&!fProv){
       const exact=OFFICIAL_COMMUNES.filter(rec=>String(rec.n||'').toLowerCase()===fComm);
       if(exact.length){
         const dSet=new Set(exact.map(x=>String(x.d||'').toLowerCase()));
@@ -992,15 +1075,17 @@ function drawRoadRoute(waypoints,hasDealer,journeyList){
   }).catch(()=>{});
 }
 
-function render(){const previouslyOpen=lastOpenOutletPin;const data=filtered();setDashboardState('');const selectedPaths=new Set(data.map(x=>x.path_id)),routeByPin={},distanceFallback={};layers.clearLayers();roadLayer.clearLayers();dealerLayer.clearLayers();markerByPin.clear();(raw.routes||[]).filter(x=>selectedPaths.has(x.path_id)).forEach(x=>{if(x.is_checkin)routeByPin[x.pin_id]=x});const fallbackPaths={};data.forEach(x=>(fallbackPaths[x.path_id]??=[]).push(x));Object.values(fallbackPaths).forEach(points=>{points.sort((a,b)=>Number(a.point_order)-Number(b.point_order));let previous=raw.dealers.find(d=>d.dealer===points[0]?.dealer&&(!points[0]?.region||d.region===points[0].region))||null;points.forEach(point=>{distanceFallback[point.pin_id]=geoKm(previous,point);if(point.road_distance_km==null&&distanceFallback[point.pin_id]!=null)point._distance_km=distanceFallback[point.pin_id];previous=point})});const empQ0=$('employee').value.trim().toLowerCase(),checkedInCount=new Set(data.map(x=>String(x.telegram_id||x.employee_id))).size,totalAllSaleCount=new Set((raw.roster||[]).filter(x=>(!$('region').value||x.region===$('region').value)&&(!$('dealer').value||x.dealer===$('dealer').value)&&(!empQ0||`${x.employee_id||''} ${x.real_name||''} ${x.telegram_id||''}`.toLowerCase().includes(empQ0))).map(x=>String(x.employee_id||x.telegram_id))).size;$('active').innerHTML=`${totalAllSaleCount}<span style="color:#94a3b8;font-weight:500;margin:0 2px;">/</span><span style="color:#0f766e;">${checkedInCount}</span>`;$('total').textContent=data.length;renderActualPlan(data);const missingQuery=$('employee').value.trim().toLowerCase(),scopedMissing=(raw.missing_rows||[]).filter(x=>(!$('region').value||x.region===$('region').value)&&(!$('dealer').value||x.dealer===$('dealer').value)&&(!missingQuery||`${x.employee_id||''} ${x.real_name||''} ${x.telegram_id||''}`.toLowerCase().includes(missingQuery)));$('missing').textContent=raw.missing_rows?scopedMissing.length:(raw.missing_count??0);$('over10').textContent=data.filter(x=>Number(routeByPin[x.pin_id]?.road_distance_km??x.road_distance_km??distanceFallback[x.pin_id])>10).length;const employeeQuery=$('employee').value.trim().toLowerCase(),leaveRows=(raw.leaves||[]).filter(x=>(!$('region').value||x.region===$('region').value)&&(!$('dealer').value||x.dealer===$('dealer').value)&&(!employeeQuery||`${x.employee_id} ${x.real_name} ${x.telegram_id}`.toLowerCase().includes(employeeQuery))),leaveIds=new Set(leaveRows.map(x=>String(x.employee_id||x.telegram_id)));$('al').textContent=leaveIds.size;const timingStats=computeDailyTimingStats(data);if($('lateVisit'))$('lateVisit').textContent=timingStats.late.length;if($('earlyFinish'))$('earlyFinish').textContent=timingStats.early.length;if($('wrongPlan'))$('wrongPlan').textContent=data.filter(x=>resolvePlanCheck(x)==='Incorrect').length;const actual={provinces:new Set(data.map(x=>canonicalProvince(x.province,x.commune_code)).filter(Boolean)).size,districts:new Set(data.map(x=>x.district).filter(Boolean)).size,communes:new Set(data.map(x=>x.commune_code||x.commune).filter(Boolean)).size},master={provinces:25,districts:210,communes:1652};$('pcover').innerHTML=`${master.provinces}<span class="slash">/</span><span class="actual">${actual.provinces}</span>`;$('dcover').innerHTML=`${master.districts}<span class="slash">/</span><span class="actual">${actual.districts}</span>`;$('ccover').innerHTML=`${master.communes}<span class="slash">/</span><span class="actual">${actual.communes}</span>`;const bounds=[];
+function render(){
+ const previouslyOpen=lastOpenOutletPin,inSalesScope=salesFilter(),data=filtered(inSalesScope);
+ setDashboardState('');const selectedPaths=new Set(data.map(x=>x.path_id)),routeByPin={},distanceFallback={};layers.clearLayers();roadLayer.clearLayers();dealerLayer.clearLayers();markerByPin.clear();(raw.routes||[]).filter(x=>selectedPaths.has(x.path_id)).forEach(x=>{if(x.is_checkin)routeByPin[x.pin_id]=x});const fallbackPaths={};data.forEach(x=>(fallbackPaths[x.path_id]??=[]).push(x));Object.values(fallbackPaths).forEach(points=>{points.sort((a,b)=>Number(a.point_order)-Number(b.point_order));let previous=raw.dealers.find(d=>d.dealer===points[0]?.dealer&&(!points[0]?.region||d.region===points[0].region))||null;points.forEach(point=>{distanceFallback[point.pin_id]=geoKm(previous,point);if(point.road_distance_km==null&&distanceFallback[point.pin_id]!=null)point._distance_km=distanceFallback[point.pin_id];previous=point})});const empQ0=$('employee').value.trim().toLowerCase(),checkedInCount=new Set(data.map(x=>String(x.telegram_id||x.employee_id))).size,totalAllSaleCount=new Set((raw.roster||[]).filter(x=>inSalesScope(x)&&(!empQ0||`${x.employee_id||''} ${x.real_name||''} ${x.telegram_id||''}`.toLowerCase().includes(empQ0))).map(x=>String(x.employee_id||x.telegram_id))).size;$('active').innerHTML=`${totalAllSaleCount}<span style="color:#94a3b8;font-weight:500;margin:0 2px;">/</span><span style="color:#0f766e;">${checkedInCount}</span>`;$('total').textContent=data.length;renderActualPlan(data,inSalesScope);const missingQuery=$('employee').value.trim().toLowerCase(),scopedMissing=(raw.missing_rows||[]).filter(x=>inSalesScope(x)&&(!missingQuery||`${x.employee_id||''} ${x.real_name||''} ${x.telegram_id||''}`.toLowerCase().includes(missingQuery)));$('missing').textContent=raw.missing_rows?scopedMissing.length:(raw.missing_count??0);$('over10').textContent=data.filter(x=>Number(routeByPin[x.pin_id]?.road_distance_km??x.road_distance_km??distanceFallback[x.pin_id])>10).length;const employeeQuery=$('employee').value.trim().toLowerCase(),leaveRows=(raw.leaves||[]).filter(x=>inSalesScope(x)&&(!employeeQuery||`${x.employee_id} ${x.real_name} ${x.telegram_id}`.toLowerCase().includes(employeeQuery))),leaveIds=new Set(leaveRows.map(x=>String(x.employee_id||x.telegram_id)));$('al').textContent=leaveIds.size;const timingStats=computeDailyTimingStats(data);if($('lateVisit'))$('lateVisit').textContent=timingStats.late.length;if($('earlyFinish'))$('earlyFinish').textContent=timingStats.early.length;if($('wrongPlan'))$('wrongPlan').textContent=data.filter(x=>resolvePlanCheck(x)==='Incorrect').length;const actual={provinces:new Set(data.map(x=>canonicalProvince(x.province,x.commune_code)).filter(Boolean)).size,districts:new Set(data.map(x=>x.district).filter(Boolean)).size,communes:new Set(data.map(x=>x.commune_code||x.commune).filter(Boolean)).size},master={provinces:25,districts:210,communes:1652};$('pcover').innerHTML=`${master.provinces}<span class="slash">/</span><span class="actual">${actual.provinces}</span>`;$('dcover').innerHTML=`${master.districts}<span class="slash">/</span><span class="actual">${actual.districts}</span>`;$('ccover').innerHTML=`${master.communes}<span class="slash">/</span><span class="actual">${actual.communes}</span>`;const bounds=[];
  const rg={};(raw.routes||[]).filter(x=>selectedPaths.has(x.path_id)).forEach(x=>(rg[x.path_id]??=[]).push(x));Object.values(rg).forEach(points=>{points.sort((a,b)=>a.point_order-b.point_order);const xy=points.map(p=>[p.latitude,p.longitude]);if(xy.length>1)L.polyline(xy,{color:'#167554',weight:3.5,opacity:.92}).addTo(layers);bounds.push(...xy)});
  const checkinPaths={};data.forEach(x=>(checkinPaths[x.path_id]??=[]).push(x));Object.entries(checkinPaths).forEach(([path,points])=>{points.sort((a,b)=>a.point_order-b.point_order);const station=raw.dealers.find(d=>d.dealer===points[0]?.dealer&&(!points[0]?.region||d.region===points[0].region));let previous=station||null;points.forEach(p=>{distanceFallback[p.pin_id]=geoKm(previous,p);previous=p});if(rg[path]?.length)return;if(station)bounds.push([station.latitude,station.longitude]);bounds.push(...points.map(p=>[p.latitude,p.longitude]))});
- const allEmpPool=[...data,...(raw.roster||[]).filter(x=>(!$('region').value||x.region===$('region').value)&&(!$('dealer').value||x.dealer===$('dealer').value))];
+ const allEmpPool=[...data,...(raw.roster||[]).filter(x=>inSalesScope(x))];
  const employeeRows=[...new Map(allEmpPool.map(x=>[String(x.telegram_id||x.employee_id),x])).values()];
  const profile=employeeQuery?(employeeRows.find(x=>String(x.employee_id||x.telegram_id).toLowerCase()===employeeQuery||String(x.real_name||'').toLowerCase()===employeeQuery)||(employeeRows.length===1?employeeRows[0]:null)):null;
  const selectedId=profile?String(profile.employee_id||profile.telegram_id):'';
 
- const scopedDealerFilter=Boolean($('province').value||$('district').value||$('commune').value||$('employee').value),dataDealers=new Set(data.map(x=>x.dealer));const visibleDealers=(raw.dealers||[]).filter(d=>(!$('region').value||d.region===$('region').value)&&(!$('dealer').value||d.dealer===$('dealer').value)&&(!scopedDealerFilter||dataDealers.has(d.dealer)||(profile&&d.dealer===profile.dealer)));visibleDealers.forEach(d=>{const icon=L.divIcon({className:'dealer-logo-marker',html:'<span class="dealer-logo-pin"><img src="/static/chip_mong_foodbev.jpg" alt="Dealer location"></span>',iconSize:L.point(34,34),iconAnchor:L.point(17,17),popupAnchor:L.point(0,-18)});L.marker([d.latitude,d.longitude],{icon,zIndexOffset:900,riseOnHover:true}).bindTooltip(`Dealer · ${esc(d.region)} / ${esc(d.dealer)}`,{direction:'top',offset:[0,-16],className:'sa-pin-tooltip'}).addTo(dealerLayer);bounds.push([d.latitude,d.longitude])});
+ const scopedDealerFilter=Boolean($('province').value||$('district').value||$('commune').value||$('employee').value),dataDealers=new Set(data.map(x=>x.dealer));const visibleDealers=(raw.dealers||[]).filter(d=>inSalesScope(d)&&(!scopedDealerFilter||dataDealers.has(d.dealer)||(profile&&d.dealer===profile.dealer)));visibleDealers.forEach(d=>{const icon=L.divIcon({className:'dealer-logo-marker',html:'<span class="dealer-logo-pin"><img src="/static/chip_mong_foodbev.jpg" alt="Dealer location"></span>',iconSize:L.point(34,34),iconAnchor:L.point(17,17),popupAnchor:L.point(0,-18)});L.marker([d.latitude,d.longitude],{icon,zIndexOffset:900,riseOnHover:true}).bindTooltip(`Dealer · ${esc(d.region)} / ${esc(d.dealer)}`,{direction:'top',offset:[0,-16],className:'sa-pin-tooltip'}).addTo(dealerLayer);bounds.push([d.latitude,d.longitude])});
 
  if(profile){
   // Selected employee mode (SA style): numbered 28x28 pins for this employee only
@@ -1239,86 +1324,130 @@ function applyDeepLink(){if(!initialDeepLink||!raw)return;initialDeepLink=false;
 }
 load();
 (function initSearchableFilterSelects(){
-  const selectIds=['region','dealer','province','district','commune'];
-  const placeholders={region:'Search region…',dealer:'Search dealer…',province:'Search province…',district:'Search district…',commune:'Search commune…'};
-  const wrappers=[];
-  function closeAll(except){wrappers.forEach(w=>{if(w!==except)w.classList.remove('open')});}
-  document.addEventListener('mousedown',e=>{if(!wrappers.some(w=>w.contains(e.target)))closeAll(null)});
-  document.addEventListener('keydown',e=>{if(e.key==='Escape')closeAll(null)});
-  selectIds.forEach(id=>{
-    const sel=document.getElementById(id);
-    if(!sel||sel.dataset.searchableInit)return;
-    sel.dataset.searchableInit='1';
-    sel.style.display='none';
-    const wrap=document.createElement('div');
-    wrap.className='ss-wrap';
-    const btn=document.createElement('button');
-    btn.type='button';btn.className='ss-trigger';
-    const menu=document.createElement('div');
-    menu.className='ss-menu';
-    const sbox=document.createElement('div');sbox.className='ss-search-box';
-    const input=document.createElement('input');
-    input.type='search';input.className='ss-search';input.placeholder=placeholders[id]||'Search…';
-    sbox.appendChild(input);
-    const list=document.createElement('div');list.className='ss-list';
-    menu.appendChild(sbox);menu.appendChild(list);
-    wrap.appendChild(btn);wrap.appendChild(menu);
-    sel.parentNode.insertBefore(wrap,sel.nextSibling);
-    wrappers.push(wrap);
-    function syncLabel(){
-      const opt=sel.options[sel.selectedIndex]||sel.options[0];
-      btn.textContent=opt?opt.textContent:(placeholders[id]||'All');
+ const headings={region:'Regions',dealer:'Dealers',province:'Provinces',district:'Districts',commune:'Communes'};
+ let activeMenu=null;
+ document.addEventListener('pointerdown',event=>{
+  if(activeMenu&&!activeMenu.wrap.contains(event.target))activeMenu.close();
+ });
+ document.addEventListener('focusin',event=>{
+  if(activeMenu&&!activeMenu.wrap.contains(event.target))activeMenu.close();
+ });
+ window.addEventListener('resize',()=>activeMenu?.position());
+ for(const [id,heading] of Object.entries(headings)){
+  const select=$(id),label=select.labels[0],field=label.textContent;
+  select.hidden=true;
+  const wrap=document.createElement('div');
+  wrap.className='ss-wrap';
+  wrap.innerHTML=`<button type="button" id="${id}FilterButton" class="ss-trigger" aria-expanded="false" aria-controls="${id}FilterMenu"><span class="ss-selection"></span><span class="ss-extra" hidden></span></button>
+  <div id="${id}FilterMenu" class="ss-menu" hidden>
+   <div class="ss-search-box"><input type="search" class="ss-search" autocomplete="off"></div>
+   <div class="ss-list" role="group"></div>
+   ${select.multiple?`<div class="ss-footer"><span class="ss-count" aria-live="polite"></span><button type="button" class="ss-reset">Clear selection</button><button type="button" class="ss-done">Done</button></div>`:''}
+  </div>`;
+  select.after(wrap);
+  const button=wrap.querySelector('.ss-trigger'),summary=wrap.querySelector('.ss-selection'),extra=wrap.querySelector('.ss-extra');
+  const menu=wrap.querySelector('.ss-menu'),search=wrap.querySelector('.ss-search'),list=wrap.querySelector('.ss-list');
+  const count=wrap.querySelector('.ss-count'),clear=wrap.querySelector('.ss-reset'),done=wrap.querySelector('.ss-done');
+  label.htmlFor=button.id;
+  search.placeholder=`Search ${heading.toLowerCase()}…`;
+  search.setAttribute('aria-label',`Search ${heading.toLowerCase()}`);
+  list.setAttribute('aria-label',`${field} choices`);
+
+  function sync(){
+   const chosen=[...selectedValues(id)],all=`All ${heading}`;
+   summary.textContent=chosen.slice(0,2).join(', ')||all;
+   extra.hidden=chosen.length<=2;
+   extra.textContent=`+${chosen.length-2}`;
+   const description=chosen.join(', ')||all;
+   button.title=description;
+   button.setAttribute('aria-label',`${field}, ${description}`);
+   if(count){count.textContent=`${chosen.length} selected`;clear.disabled=!chosen.length;}
+  }
+  function renderOptions(){
+   const query=search.value.trim().toLowerCase();
+   const rows=[];
+   for(const option of select.options){
+    if(query&&!option.text.toLowerCase().includes(query))continue;
+    const row=document.createElement(select.multiple?'label':'button');
+    row.className='ss-opt';
+    if(select.multiple){
+     const box=document.createElement('input');
+     box.type='checkbox';
+     box.checked=option.selected;
+     box.addEventListener('change',()=>{
+      option.selected=box.checked;
+      select.dispatchEvent(new Event('change',{bubbles:true}));
+     });
+     row.append(box,option.text);
+    }else{
+     row.type='button';
+     row.classList.toggle('active',option.selected);
+     row.textContent=option.text;
+     row.addEventListener('click',()=>{
+      select.value=option.value;
+      close(true);
+      select.dispatchEvent(new Event('change',{bubbles:true}));
+     });
     }
-    function renderOptions(){
-      const q=input.value.trim().toLowerCase();
-      list.innerHTML='';
-      let shown=0;
-      Array.from(sel.options).forEach(opt=>{
-        const txt=opt.textContent||'';
-        if(q&&!txt.toLowerCase().includes(q)&&!String(opt.value||'').toLowerCase().includes(q))return;
-        const item=document.createElement('button');
-        item.type='button';
-        item.className='ss-opt'+(opt.value===sel.value?' active':'');
-        item.textContent=txt;
-        item.addEventListener('click',()=>{
-          sel.value=opt.value;
-          syncLabel();
-          wrap.classList.remove('open');
-          input.value='';
-          sel.dispatchEvent(new Event('change',{bubbles:true}));
-        });
-        list.appendChild(item);
-        shown++;
-      });
-      if(!shown){
-        const empty=document.createElement('div');empty.className='ss-empty';empty.textContent='No matches found';
-        list.appendChild(empty);
-      }
-    }
-    btn.addEventListener('click',()=>{
-      const willOpen=!wrap.classList.contains('open');
-      closeAll(wrap);
-      wrap.classList.toggle('open',willOpen);
-      if(willOpen){input.value='';renderOptions();setTimeout(()=>input.focus(),0);}
-    });
-    input.addEventListener('input',renderOptions);
-    input.addEventListener('keydown',e=>{
-      if(e.key==='Enter'){
-        const first=list.querySelector('.ss-opt');
-        if(first){e.preventDefault();first.click();}
-      }
-    });
-    sel.addEventListener('change',syncLabel);
-    new MutationObserver(()=>{syncLabel();if(wrap.classList.contains('open'))renderOptions();}).observe(sel,{childList:true,subtree:true,attributes:true});
-    const desc=Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value');
-    if(desc&&desc.set){
-      Object.defineProperty(sel,'value',{
-        get(){return desc.get.call(this);},
-        set(v){desc.set.call(this,v);syncLabel();}
-      });
-    }
-    syncLabel();
+    rows.push(row);
+   }
+   if(!rows.length){
+    const empty=document.createElement('div');
+    empty.className='ss-empty';
+    empty.textContent=query?'No matches':'No options available';
+    rows.push(empty);
+   }
+   list.replaceChildren(...rows);
+  }
+  function position(){
+   const left=wrap.getBoundingClientRect().left;
+   const room=window.innerWidth-menu.offsetWidth-12;
+   menu.style.setProperty('--ss-offset',`${Math.max(12,Math.min(left,room))-left}px`);
+  }
+  function close(restoreFocus=false){
+   menu.hidden=true;
+   wrap.classList.remove('open');
+   button.setAttribute('aria-expanded','false');
+   activeMenu=null;
+   if(restoreFocus)button.focus();
+  }
+
+  button.addEventListener('click',()=>{
+   if(!menu.hidden){close(true);return;}
+   activeMenu?.close();
+   activeMenu={wrap,close,position};
+   search.value='';
+   renderOptions();
+   menu.hidden=false;
+   wrap.classList.add('open');
+   button.setAttribute('aria-expanded','true');
+   position();
+   search.focus({preventScroll:true});
   });
+  wrap.addEventListener('keydown',event=>{
+   if(event.key==='Escape'&&!menu.hidden){
+    event.preventDefault();
+    close(true);
+   }
+  });
+  search.addEventListener('input',renderOptions);
+  search.addEventListener('keydown',event=>{
+   const first=list.querySelector('button,input');
+   if(!first)return;
+   if(event.key==='Enter'){event.preventDefault();first.click();}
+   if(event.key==='ArrowDown'){event.preventDefault();first.focus();}
+  });
+  clear?.addEventListener('click',()=>{
+   select.value='';
+   select.dispatchEvent(new Event('change',{bubbles:true}));
+   renderOptions();
+   search.focus();
+  });
+  done?.addEventListener('click',()=>close(true));
+  select.addEventListener('change',sync);
+  filterMenus.set(id,changed=>{sync();if(changed&&!menu.hidden)renderOptions();});
+  sync();
+ }
 })();
 </script></body></html>
 
