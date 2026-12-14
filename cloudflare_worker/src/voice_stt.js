@@ -94,51 +94,56 @@ async function downloadTelegramAudio(env, voiceInfo) {
 async function transcribeWithGemini(env, base64Audio, mimeType) {
   const apiKey = String(env.GEMINI_API_KEY || "").trim();
   if (!apiKey) return null;
-  const model = String(env.GEMINI_STT_MODEL || "gemini-3.5-flash-lite").trim();
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const configured = String(env.GEMINI_STT_MODEL || "").trim();
+  const models = configured
+    ? [configured]
+    : ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite-preview"];
 
   const prompt =
-    "Transcribe this Telegram voice message from a Cambodian field sales officer accurately in Khmer script " +
-    "(keep any mixed English sales terms such as Morning Talk, Meeting, Dealer, Outlet, Stock, Late, Plan as spoken). " +
-    "Output ONLY the clean transcribed text on one line with no quotes, labels, or explanations. " +
-    "If there is no intelligible speech, output an empty string.";
+    "You are a native Cambodian (Khmer) speech-to-text transcriber for a beverage field sales team (Sales Officers reporting to controllers on Telegram). " +
+    "Transcribe this voice message accurately into natural Khmer script WITHOUT putting spaces between every Khmer word (keep mixed English sales terms like Morning Talk, Meeting, Dealer, Outlet, Stock, Late, Note, Plan, AL, Day off as spoken). " +
+    "Common field terms: បងៗ, ជួយ note, សកម្មភាព, ចុះទីផ្សារ, រៀង late, ព្រឹកមិញ, Morning Talk, ប្រជុំ, ក្រុមការងារ, ផ្លូវឆ្ងាយ, ភ្លៀង, ដេល័រ, រាប់ស្តុក, ឯកសារ, ម៉ូតូខូច, ឈឺ, អរគុណ. " +
+    "Output ONLY the clean, faithful transcription on one line with no quotes, labels, or explanations. If there is no intelligible speech, output an empty string.";
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 14000);
-  try {
-    const resp = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      signal: controller.signal,
-      body: JSON.stringify({
-        contents: [
-          {
-            parts: [
-              { text: prompt },
-              { inline_data: { mime_type: mimeType, data: base64Audio } },
-            ],
+  for (const model of models) {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 14000);
+    try {
+      const resp = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
+        body: JSON.stringify({
+          contents: [
+            {
+              parts: [
+                { text: prompt },
+                { inline_data: { mime_type: mimeType, data: base64Audio } },
+              ],
+            },
+          ],
+          generationConfig: {
+            temperature: 0.0,
+            maxOutputTokens: 256,
           },
-        ],
-        generationConfig: {
-          temperature: 0.1,
-          maxOutputTokens: 256,
-        },
-      }),
-    });
-    if (!resp.ok) {
-      console.warn(`Gemini STT HTTP ${resp.status}`);
-      return null;
+        }),
+      });
+      if (!resp.ok) {
+        console.warn(`Gemini STT (${model}) HTTP ${resp.status}`);
+        continue;
+      }
+      const json = await resp.json().catch(() => null);
+      const parts = json?.candidates?.[0]?.content?.parts || [];
+      const text = cleanTranscript(parts.map((p) => p?.text || "").join(" "));
+      if (text) return { text, provider: model };
+    } catch (err) {
+      console.warn(`Gemini STT (${model}) failed:`, err?.message);
+    } finally {
+      clearTimeout(timer);
     }
-    const json = await resp.json().catch(() => null);
-    const parts = json?.candidates?.[0]?.content?.parts || [];
-    const text = cleanTranscript(parts.map((p) => p?.text || "").join(" "));
-    return text ? { text, provider: model } : null;
-  } catch (err) {
-    console.warn("Gemini STT failed, falling back to Workers AI:", err?.message);
-    return null;
-  } finally {
-    clearTimeout(timer);
   }
+  return null;
 }
 
 async function transcribeWithWorkersAi(env, buffer, base64Audio) {
