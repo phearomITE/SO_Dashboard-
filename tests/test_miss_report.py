@@ -87,6 +87,8 @@ def test_miss_report_aggregation_and_sorting():
         assert s["so_miss_report"] == 2
         assert s["total_visit"] == 3
         assert s["total_miss"] == 5
+        assert s["late_visit_830"] == 1
+        assert s["early_finish"] == 1
         assert s["written_reasons"] == 1
         assert s["not_written_reasons"] == 4
         assert s["written_so_count"] == 1

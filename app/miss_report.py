@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Any
 
 from sqlalchemy import select, text
@@ -248,6 +248,7 @@ def miss_report_data(engine, start: date, end: date,
 
     # Count live pins per (person_key, day)
     pins_by_person_day: dict[tuple[str, date], int] = defaultdict(int)
+    pin_times: dict[tuple[str, date], tuple[time, time]] = {}
     for ev in pin_rows:
         chat_id = int(ev.chat or 0)
         grp = group_by_id.get(chat_id)
@@ -267,7 +268,21 @@ def miss_report_data(engine, start: date, end: date,
         if emp_code not in roster_by_emp and pos not in ("SO", "SS"):
             continue
         if ev.at:
-            pins_by_person_day[(pkey, ev.at.date())] += 1
+            key = pkey, ev.at.date()
+            pins_by_person_day[key] += 1
+            clock = ev.at.time()
+            first, last = pin_times.get(key, (clock, clock))
+            pin_times[key] = min(first, clock), max(last, clock)
+
+    now = db.now()
+    late_start, early_end = time(8, 31), time(17)
+    late_by_person: dict[str, int] = defaultdict(int)
+    early_by_person: dict[str, int] = defaultdict(int)
+    for (pkey, day), (first, last) in pin_times.items():
+        if first >= late_start:
+            late_by_person[pkey] += 1
+        if last < early_end and (day < now.date() or (day == now.date() and now.time() >= early_end)):
+            early_by_person[pkey] += 1
 
     visits_by_person: dict[str, int] = defaultdict(int)
     for key in set(silver_by_person_day.keys()) | set(pins_by_person_day.keys()):
@@ -430,6 +445,8 @@ def miss_report_data(engine, start: date, end: date,
             "controller": ctrl_label,
             "total_visit": total_visit,
             "total_miss": total_miss,
+            "late_visit_830": late_by_person[pkey],
+            "early_finish": early_by_person[pkey],
             "miss_report_status": miss_status,
             "has_written_reason": has_written,
             "written_reasons": raw_written_lines or written_lines,
@@ -455,6 +472,8 @@ def miss_report_data(engine, start: date, end: date,
         "so_miss_report": sum(1 for x in items if x["total_miss"] > 0),
         "total_visit": sum(x["total_visit"] for x in items),
         "total_miss": sum(x["total_miss"] for x in items),
+        "late_visit_830": sum(x["late_visit_830"] for x in items),
+        "early_finish": sum(x["early_finish"] for x in items),
         "written_reasons": sum(x["written_count"] for x in items),
         "not_written_reasons": sum(x["not_written_count"] for x in items),
         "written_so_count": sum(1 for x in items if x["has_written_reason"]),

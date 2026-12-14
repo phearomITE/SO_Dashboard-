@@ -15,6 +15,7 @@ import HistoryRecoveryCard from './HistoryRecoveryCard.jsx';
 import CctvMapPage from './CctvMapPage.jsx';
 import CctvOverviewPage from './CctvOverviewPage.jsx';
 import LoginPage from './LoginPage.jsx';
+import { workspacePath, workspaceRoute } from './workspaceRoutes.js';
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
@@ -393,34 +394,37 @@ function RegionDealerFilters({ region, setRegion, dealer, setDealer, options = d
     </>
   );
 }
-function LiveMap({ target, channel }) {
-  const [fullMap, setFullMap] = useState(false);
+function LiveMap({ target, channel, tvView, onTvView }) {
+  const frame = useRef(null);
+  const initialTvView = useRef(tvView);
+  const [fullMap, setFullMap] = useState(tvView);
   useEffect(() => {
     const onMsg = (ev) => {
-      if (ev?.data?.type === "sa-full-map") setFullMap(Boolean(ev.data.active));
+      if (ev.origin !== window.location.origin || ev.source !== frame.current?.contentWindow) return;
+      if (ev.data?.type === "sa-full-map") setFullMap(Boolean(ev.data.active));
+      if (ev.data?.type === "sa-tv-view" && typeof ev.data.active === "boolean") onTvView(ev.data.active);
     };
     window.addEventListener("message", onMsg);
     return () => window.removeEventListener("message", onMsg);
-  }, []);
-  const params = new URLSearchParams({embedded:"1"});
+  }, [onTvView]);
+  const params = new URLSearchParams({ embedded: "1", view: initialTvView.current ? "tv" : "workspace" });
   if (channel === "horeca") params.set("channel", channel);
   if (target?.employee_id) params.set("employee_id", String(target.employee_id));
-  params.set("ui", "20261120-connections");
+  params.set("ui", "20261214-tv-workspace");
   if (target?.telegram_id) params.set("telegram_id", String(target.telegram_id));
   if (target?.region) params.set("region", String(target.region));
   if (target?.dealer) params.set("dealer", String(target.dealer));
   if (target?.alert_type) params.set("alert", String(target.alert_type));
   return (
     <div
-      className={`live-map-shell${fullMap ? " is-full-map" : ""}`}
-      style={fullMap ? { position: "fixed", inset: 0, zIndex: 9999, width: "100vw", height: "100vh", background: "#fff" } : undefined}
+      className={`live-map-shell${fullMap || tvView ? " is-full-map" : ""}`}
     >
       <iframe
+        ref={frame}
         title={channel === "horeca" ? "Live check-in map HORECA" : "Live check-in map GT"}
         src={`/static/dashboard.html?${params}`}
         loading="eager"
         allowFullScreen
-        style={fullMap ? { width: "100%", height: "100%", border: 0 } : undefined}
       />
     </div>
   );
@@ -2930,7 +2934,8 @@ function ALPage() {
 export default function App() {
   const [session, setSession] = useState(null);
   const [authLoading, setAuthLoading] = useState(true);
-  const [page, setPage] = useState("Map GT");
+  const [route, setRoute] = useState(() => workspaceRoute(window.location.pathname));
+  const [mapHistoryKey, setMapHistoryKey] = useState(0);
   const [mapTarget, setMapTarget] = useState(null);
   const [apiHealth, setApiHealth] = useState("checking");
 
@@ -2941,7 +2946,6 @@ export default function App() {
         if (!active) return;
         if (s?.authenticated) {
           setSession(s);
-          if (s.role !== "admin") setPage("CCTV Overview");
         } else {
           setSession(null);
         }
@@ -2957,6 +2961,35 @@ export default function App() {
     [session?.allowed_pages]
   );
   const hasSoAccess = allowedPages.includes("Live Map Check In");
+  const isPageAllowed = (page) => allowedPages.includes(permissionPage(page));
+  const defaultPage = session?.role === "admin" && hasSoAccess ? "Map GT" : allowedPages[0];
+  const allowedPage = route && isPageAllowed(route.page) ? route.page : defaultPage;
+  const page = TEAM_SUBPAGES[allowedPage]?.[0]?.[0] || allowedPage;
+
+  function navigate(page, tv = false, replace = false) {
+    const path = workspacePath(page, tv);
+    if (!path || !isPageAllowed(page)) return;
+    if (path !== window.location.pathname) {
+      window.history[replace ? "replaceState" : "pushState"]({ workspace: path }, "", path);
+    }
+    setRoute(workspaceRoute(path));
+  }
+
+  const setPage = (page) => navigate(page);
+  useEffect(() => {
+    const onPopState = (event) => {
+      const nextRoute = workspaceRoute(window.location.pathname);
+      if (nextRoute?.page !== "Map GT") setMapTarget(null);
+      setRoute(nextRoute);
+      if (event.type === "popstate" || event.persisted) setMapHistoryKey(key => key + 1);
+    };
+    window.addEventListener("popstate", onPopState);
+    window.addEventListener("pageshow", onPopState);
+    return () => {
+      window.removeEventListener("popstate", onPopState);
+      window.removeEventListener("pageshow", onPopState);
+    };
+  }, []);
 
   // Auto-poll session every 2s while waiting for Admin Telegram approval (0 D1 reads — KV only)
   useEffect(() => {
@@ -2967,26 +3000,17 @@ export default function App() {
       restoreSession().then((fresh) => {
         if (fresh?.authenticated) {
           setSession(fresh);
-          if (fresh.status === "approved" && Array.isArray(fresh.allowed_pages) && fresh.allowed_pages.length) {
-            setPage((cur) => {
-              const allowed = fresh.allowed_pages.includes(permissionPage(cur));
-              return allowed ? cur : fresh.allowed_pages[0];
-            });
-          }
         }
       });
     }, intervalMs);
     return () => clearInterval(timer);
   }, [session?.authenticated, session?.status]);
 
-  const isPageAllowed = (candidate) => allowedPages.includes(permissionPage(candidate));
-
-  // Enforce per-user allowed_pages
   useEffect(() => {
-    if (session?.authenticated && session?.status === "approved" && allowedPages.length > 0 && !isPageAllowed(page)) {
-      setPage(allowedPages[0]);
+    if (session?.authenticated && session?.status === "approved" && page && route?.page !== page) {
+      navigate(page, false, true);
     }
-  }, [session?.authenticated, session?.status, allowedPages, page]);
+  }, [session?.authenticated, session?.status, allowedPages, page, route]);
 
   useEffect(() => {
     if (!session?.authenticated || session?.status !== "approved") return undefined;
@@ -3023,8 +3047,6 @@ export default function App() {
       <LoginPage
         onSuccess={(s) => {
           setSession(s);
-          const firstAllowed = Array.isArray(s?.allowed_pages) && s.allowed_pages.length ? s.allowed_pages[0] : "CCTV Overview";
-          setPage(firstAllowed);
         }}
       />
     );
@@ -3127,13 +3149,18 @@ export default function App() {
     );
   }
 
-  const visiblePage = isPageAllowed(page) ? page : allowedPages[0];
-  const effectivePage = TEAM_SUBPAGES[visiblePage]?.[0]?.[0] || visiblePage;
+  const effectivePage = page;
   const pageGroup = permissionPage(effectivePage);
   const mapPage = pageGroup === "Live Map Check In";
   const content =
     mapPage ? (
-      <LiveMap target={effectivePage === "Map GT" ? mapTarget : null} channel={effectivePage === "Map HORECA" ? "horeca" : "gt"} />
+      <LiveMap
+        key={mapHistoryKey}
+        target={effectivePage === "Map GT" ? mapTarget : null}
+        channel={effectivePage === "Map HORECA" ? "horeca" : "gt"}
+        tvView={route?.page === effectivePage && route.tv}
+        onTvView={(active) => navigate(effectivePage, active)}
+      />
     ) : effectivePage === "CCTV Overview" ? (
       <CctvOverviewPage onOpenMap={() => setPage("CCTV Map")} />
     ) : effectivePage === "CCTV Map" ? (

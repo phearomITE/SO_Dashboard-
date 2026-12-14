@@ -921,10 +921,10 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   font-size: 12px !important;
 }
 
-/* Miss Report 6-column divided summary bar */
+/* Miss Report summary */
 .sa-miss-summary-bar {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(8, minmax(0, 1fr));
   border-bottom: 1px solid #edf1ed;
   background: var(--sa-surface);
 }
@@ -1260,9 +1260,9 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   flex: 1;
 }
 
-@media (max-width: 1100px) {
+@media (max-width: 1450px) {
   .sa-miss-summary-bar {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
   .sa-miss-stat {
     border-bottom: 1px solid #edf1ed;

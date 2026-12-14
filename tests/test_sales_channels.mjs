@@ -62,6 +62,25 @@ test("Early Finish is strict at 5 PM and starts after 5 PM on the current day", 
   assert.equal(isEarlyFinish("16:59", "2026-11-04", "2026-11-04", "17:00"), true);
 });
 
+test("Reason Summary counts late starts and early finishes once per employee per ICT day", async t => {
+  t.mock.method(Date, "now", () => Date.parse("2026-12-14T09:59:00Z"));
+  const { db, raw } = makeDb();
+  raw.exec("INSERT INTO so_roster_v1 (employee, uid, name, region, dealer, position, active) VALUES ('E001',101,'Demo SO','R1','CA1','SO',1)");
+  const insert = raw.prepare("INSERT INTO so_events_v1 (chat, mid, uid, at, kind, data) VALUES (-1001, ?, 101, ?, 'pin', ?)");
+  const point = JSON.stringify({ lat: 12.5, lon: 104.7, person: { employee: "E001" } });
+  ["2026-12-13 16:59:59", "2026-12-13 08:30:59", "2026-12-14 09:02:00", "2026-12-14 08:31:00"]
+    .forEach((at, i) => insert.run(i + 1, at, point));
+  const path = "/api/v1/admin/miss-report";
+  const request = new Request(`${base}${path}?start=2026-12-13&end=2026-12-14&region=R1`);
+  const result = await (await handleAdminRoutes(request, { DB: db }, path)).json();
+  assert.equal(result.summary.total_visit, 4);
+  assert.equal(result.summary.late_visit_830, 1);
+  assert.equal(result.summary.early_finish, 1);
+  assert.equal(result.items[0].late_visit_830, 1);
+  assert.equal(result.items[0].early_finish, 1);
+  raw.close();
+});
+
 test("workbooks can move fields and include extra columns or visits on separate date rows", () => {
   const parsed = workbook([
     ["December plan"],

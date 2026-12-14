@@ -214,6 +214,8 @@ export default function ReasonSummaryPage({ api, RegionDealerFilters, Metric }) 
       so_miss_report: filteredMissItems.filter((x) => Number(x.total_miss || 0) > 0).length,
       total_visit: filteredMissItems.reduce((n, x) => n + Number(x.total_visit || 0), 0),
       total_miss: filteredMissItems.reduce((n, x) => n + Number(x.total_miss || 0), 0),
+      late_visit_830: missData?.summary?.late_visit_830 == null ? null : filteredMissItems.reduce((n, x) => n + (x.late_visit_830 ?? 0), 0),
+      early_finish: missData?.summary?.early_finish == null ? null : filteredMissItems.reduce((n, x) => n + (x.early_finish ?? 0), 0),
       written_reasons: filteredMissItems.reduce((n, x) => n + Number(x.written_count || 0), 0),
       not_written_reasons: filteredMissItems.reduce((n, x) => n + Number(x.not_written_count || 0), 0),
       written_so_count: filteredMissItems.filter((x) => x.has_written_reason).length,
@@ -518,6 +520,14 @@ export default function ReasonSummaryPage({ api, RegionDealerFilters, Metric }) 
             <div className="sa-miss-stat">
               <small>Total Miss · alerts</small>
               <strong>{busy && !allMissItems.length ? "…" : summary.total_miss}</strong>
+            </div>
+            <div className="sa-miss-stat" title="One count per employee per day. Based on the first GPS check-in.">
+              <small>Late Visit (after 8:30 AM)</small>
+              <strong>{busy && !allMissItems.length ? "…" : summary.late_visit_830 ?? "—"}</strong>
+            </div>
+            <div className="sa-miss-stat" title="One count per employee per day. Today’s count becomes available at 5:00 PM ICT.">
+              <small>Early Finish (before 5:00 PM ICT)</small>
+              <strong>{busy && !allMissItems.length ? "…" : summary.early_finish ?? "—"}</strong>
             </div>
             <button
               type="button"

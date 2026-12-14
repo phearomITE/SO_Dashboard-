@@ -1603,6 +1603,7 @@ async function handleMissReport(request, env) {
   };
 
   const visitsByPerson = {};
+  const pinTimesByPerson = new Map();
   const latestChat = new Map();
   for (const ev of pinsRes.results || []) {
     if (excludedChats.has(Number(ev.chat))) continue;
@@ -1611,6 +1612,14 @@ async function handleMissReport(request, env) {
     const pkey = pkeyOf(d.person?.employee, ev.uid);
     if (!pkey) continue;
     visitsByPerson[pkey] = (visitsByPerson[pkey] || 0) + 1;
+    const day = ev.at.slice(0, 10);
+    const time = ev.at.slice(11, 16);
+    if (!pinTimesByPerson.has(pkey)) pinTimesByPerson.set(pkey, new Map());
+    const days = pinTimesByPerson.get(pkey);
+    const times = days.get(day) || { first: time, last: time };
+    if (time < times.first) times.first = time;
+    if (time > times.last) times.last = time;
+    days.set(day, times);
     latestChat.set(pkey, Number(ev.chat));
   }
 
@@ -1657,6 +1666,7 @@ async function handleMissReport(request, env) {
   let totMiss = 0,
     totWritten = 0,
     totNotWritten = 0;
+  const nowHm = formatIctTimestamp().slice(11, 16);
 
   for (const r of rosterList) {
     const pkey = `emp:${r.employee}`;
@@ -1668,6 +1678,11 @@ async function handleMissReport(request, env) {
 
     const totalVisit = visitsByPerson[pkey] || 0;
     const totalMiss = missesByPerson[pkey] || 0;
+    let lateVisit = 0, earlyFinish = 0;
+    for (const [day, { first, last }] of pinTimesByPerson.get(pkey) || []) {
+      if (first > "08:30") lateVisit++;
+      if (isEarlyFinish(last, day, today, nowHm)) earlyFinish++;
+    }
 
     // Match override
     let ov = null;
@@ -1705,6 +1720,8 @@ async function handleMissReport(request, env) {
       controller: ctrl,
       total_visit: totalVisit,
       total_miss: totalMiss,
+      late_visit_830: lateVisit,
+      early_finish: earlyFinish,
       miss_report_status: hasWritten ? "Written" : totalMiss > 0 ? "Awaiting reason" : "No miss",
       has_written_reason: hasWritten,
       written_reasons: writtenLines,
@@ -1742,6 +1759,8 @@ async function handleMissReport(request, env) {
       so_miss_report: soWithMiss,
       total_visit: totalVisitAll,
       total_miss: totMiss,
+      late_visit_830: items.reduce((sum, item) => sum + item.late_visit_830, 0),
+      early_finish: items.reduce((sum, item) => sum + item.early_finish, 0),
       written_reasons: totWritten,
       not_written_reasons: totNotWritten,
       written_so_count: soWritten,
@@ -2641,7 +2660,7 @@ export async function handleAdminRoutes(request, env, path) {
   // Miss Report & Written Reason (120s KV cache)
   if (path === "/api/v1/admin/miss-report" && method === "GET") {
     const u = new URL(request.url);
-    const kvKey = `miss:${u.searchParams.toString()}`;
+    const kvKey = `miss:v2:${u.searchParams.toString()}`;
     if (env.SO_CACHE) {
       const hit = await env.SO_CACHE.get(kvKey).catch(() => null);
       if (hit) return new Response(hit, { status: 200, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Cache": "HIT-KV" } });

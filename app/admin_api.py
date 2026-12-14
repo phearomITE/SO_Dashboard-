@@ -1136,7 +1136,7 @@ def get_miss_report(request: Request, day: date | None = None, start: date | Non
                     _admin: str = Depends(current_admin)):
     from app.miss_report import miss_report_data
     start, end = reporting_period(day, start, end)
-    key = f"so-dashboard:v3:miss-report:{start}:{end}:{region or '*'}:{dealer or '*'}:{controller or '*'}:{language}:{q}"
+    key = f"so-dashboard:v4:miss-report:{start}:{end}:{region or '*'}:{dealer or '*'}:{controller or '*'}:{language}:{q}"
     cached = _cache_get(request, key)
     if cached is not None:
         return cached

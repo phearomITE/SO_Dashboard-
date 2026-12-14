@@ -933,3 +933,12 @@ def dashboard_available_dates():
     return {"dates":rows}
 
 
+for _workspace_path in (
+    "/map/gt", "/map/gt/tv", "/map/horeca", "/map/horeca/tv", "/cctv/overview", "/cctv/map",
+    "/performance", "/performance/communes", "/performance/monthly", "/performance/comparison",
+    "/performance/plan-coverage", "/master-sale/gt", "/master-sale/horeca", "/plan-sale/gt",
+    "/plan-sale/horeca", "/annual-leave", "/reason-summary", "/report-gp", "/settings",
+):
+    app.add_api_route(_workspace_path, dashboard_page, methods=["GET", "HEAD"], include_in_schema=False)
+
+

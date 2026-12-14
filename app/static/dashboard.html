@@ -417,77 +417,114 @@ html.map-full .sa-map-card,html.map-full .sa-map-stage{height:100%!important;bor
 .sa-tv-heading{display:none}
 .sa-map-toggle-btn.tv-toggle{background:#e4f3ec;border-color:#9ac7b6;color:#0e5544}
 .sa-map-toggle-btn.tv-toggle:hover{background:#d0ebdf}
+@media(max-width:1100px){
+  html:not(.map-tv) .kpis,html.horeca-map:not(.map-tv) .kpis{
+    display:grid!important;grid-template-columns:repeat(auto-fit,minmax(min(115px,100%),1fr))!important;
+    gap:6px!important;overflow:visible!important;
+  }
+  html:not(.map-tv) .kpis .kpi .label{white-space:normal!important}
+  html:not(.map-tv) .kpis .coverage{grid-column:1/-1!important}
+  .sa-map-card-head{flex-wrap:wrap}
+}
 html.map-tv body{
-  display:flex!important;flex-direction:column;gap:clamp(8px,.7vw,16px);
-  height:100vh!important;height:100dvh!important;min-height:0!important;overflow:hidden!important;
-  margin:0!important;padding:clamp(8px,.8vw,20px)!important;background:#eef4f0;
+  display:grid!important;
+  grid-template-columns:minmax(0,1fr) clamp(230px,19vw,460px);
+  grid-template-rows:auto auto auto minmax(0,1fr);
+  gap:clamp(6px,.65vw,16px);height:100vh!important;height:100dvh!important;
+  min-height:0!important;overflow:hidden!important;margin:0!important;
+  padding:clamp(6px,.65vw,14px)!important;background:#eef4f0;
 }
+html.map-tv.map-hide-panel body{grid-template-columns:minmax(0,1fr)}
 html.map-tv .top,html.map-tv .foot,html.map-tv #toggleFullMapBtn{display:none!important}
-html.map-tv .filters,html.map-tv .dashboard-status{margin:0!important}
-html.map-tv .dashboard-status{font-size:clamp(13px,1vw,19px)}
+html.map-tv .main{display:contents!important}
+html.map-tv .filters{grid-column:1/-1;grid-row:1;margin:0!important}
+html.map-tv .dashboard-status{grid-column:1/-1;grid-row:2;margin:0!important;font-size:clamp(12px,.85vw,17px)}
 html.map-tv .kpis{
-  display:grid!important;grid-template-columns:repeat(4,minmax(0,1fr))!important;
-  gap:clamp(6px,.7vw,15px)!important;margin:0!important;padding:0!important;
-  overflow:visible!important;flex:none;
+  display:grid!important;grid-column:1;grid-row:3;
+  grid-template-columns:repeat(auto-fit,minmax(min(120px,100%),1fr))!important;
+  gap:clamp(5px,.55vw,12px)!important;margin:0!important;padding:0!important;overflow:visible!important;
 }
-html.map-tv.horeca-map .kpis{grid-template-columns:repeat(3,minmax(0,1fr))!important}
-html.map-tv .kpis .kpi:not(.tv-key-metric){display:none!important}
-html.map-tv .kpis .kpi.tv-key-metric{
+html.map-tv .kpis .kpi{
   width:auto!important;height:auto!important;min-height:0!important;
-  padding:clamp(8px,1vw,20px) clamp(10px,1.3vw,26px)!important;
-  border-radius:12px!important;gap:clamp(8px,1vw,18px)!important;
+  padding:clamp(5px,.6vw,11px)!important;
+  border-radius:10px!important;gap:clamp(4px,.45vw,10px)!important;
 }
-html.map-tv .kpis .kpi .ico{
-  display:grid!important;flex:0 0 auto;width:clamp(27px,3vw,58px);height:clamp(27px,3vw,58px);
-}
-html.map-tv .kpi .ico svg{width:60%;height:60%}
 html.map-tv .kpis .kpi .label{
   white-space:normal!important;text-overflow:clip!important;
-  font-size:clamp(13px,1.25vw,25px)!important;line-height:1.2!important;color:#263e35;
+  font-size:clamp(11px,.9vw,19px)!important;line-height:1.2!important;color:#263e35;
 }
 html.map-tv .kpis .kpi .value{
-  font-size:clamp(24px,2.65vw,56px)!important;line-height:1.05!important;
-  margin-top:4px;white-space:nowrap;font-variant-numeric:tabular-nums;
+  font-size:clamp(19px,1.65vw,35px)!important;line-height:1.1!important;
+  margin-top:3px;white-space:nowrap;font-variant-numeric:tabular-nums;
 }
-html.map-tv .kpis .kpi .value small{font-size:.64em!important}
-html.map-tv .kpi-detail-link{display:none}
-html.map-tv .main{
-  display:grid!important;grid-template-columns:minmax(0,1fr) clamp(240px,24vw,460px);
-  grid-template-rows:minmax(0,1fr);
-  flex:1;min-height:0!important;height:auto!important;gap:clamp(8px,.8vw,18px);margin:0!important;
-}
-html.map-tv .sa-map-card{grid-area:1/1;min-height:0!important;height:auto!important;margin:0}
+html.map-tv .kpis .coverage{grid-column:span 2!important}
+html.map-tv .kpis .coverage .metric{padding:0 2px!important}
+html.map-tv .kpis .coverage .metric b{font-size:clamp(12px,.85vw,18px)!important}
+html.map-tv .kpis .coverage .metric span{font-size:clamp(10px,.75vw,15px)!important}
+html.map-tv.horeca-map .kpis{grid-template-columns:repeat(3,minmax(0,1fr)) minmax(145px,1.5fr)!important}
+html.map-tv.horeca-map .kpis .coverage{grid-column:auto!important}
+html.map-tv .sa-map-card{grid-area:4/1;min-height:0!important;height:auto!important;margin:0}
 html.map-tv .sa-map-stage,html.map-tv .side{min-height:0!important;height:auto!important}
-html.map-tv .side{grid-area:1/2}
-html.map-tv .sa-map-card-head{gap:8px;padding:7px clamp(8px,1vw,18px);flex-wrap:wrap}
-html.map-tv .sa-map-card-title{font-size:clamp(17px,1.5vw,29px)}
+html.map-tv .side{grid-area:3/2/5/3;max-height:none}
+html.map-tv .sa-map-card-head{gap:8px;padding:5px clamp(8px,1vw,18px);flex-wrap:wrap}
+html.map-tv .sa-map-card-title{font-size:clamp(15px,1.25vw,25px)}
 html.map-tv .sa-map-card-title .sa-map-standard-title{display:none}
 html.map-tv .sa-tv-heading{display:inline-flex;align-items:baseline;flex-wrap:wrap;gap:4px 12px}
-html.map-tv .sa-tv-period{font-size:.68em;font-weight:650;color:#465f55}
+html.map-tv .sa-tv-period{font-size:.7em;font-weight:650;color:#465f55}
 html.map-tv .sa-map-card-actions{gap:clamp(4px,.45vw,10px)}
 html.map-tv .sa-map-card-actions button,html.map-tv .sa-live-10s-pill{
-  min-height:34px;font-size:clamp(12px,.95vw,18px);
+  min-height:30px;font-size:clamp(11px,.86vw,17px);
 }
-html.map-tv .sa-map-toolbar,html.map-tv .sa-map-btn,html.map-tv .sa-map-footer{
-  font-size:clamp(11px,.9vw,17px);
-}
-html.map-tv .sa-map-controls button{width:clamp(32px,2.8vw,52px);height:clamp(32px,2.8vw,52px)}
-html.map-tv .sa-emp-list-title,html.map-tv .sa-emp-copy b{font-size:clamp(14px,1.06vw,21px)}
-html.map-tv .sa-emp-list-sub,html.map-tv .sa-emp-copy small,html.map-tv .sa-emp-right{font-size:clamp(12px,.82vw,17px)}
+html.map-tv .sa-map-toolbar,html.map-tv .sa-map-btn,html.map-tv .sa-map-footer{font-size:clamp(11px,.85vw,17px)}
+html.map-tv .sa-map-controls button{width:clamp(32px,2.35vw,48px);height:clamp(32px,2.35vw,48px)}
+html.map-tv .sa-emp-list-title,html.map-tv .sa-emp-copy b{font-size:clamp(13px,1vw,20px)}
+html.map-tv .sa-emp-list-sub,html.map-tv .sa-emp-copy small,html.map-tv .sa-emp-right{font-size:clamp(11px,.8vw,16px)}
 html.map-tv .kml-commune-label span{font-size:clamp(13px,1vw,18px);border-color:#fff}
-@media(max-height:570px){
-  html.map-tv body{gap:6px;padding:8px!important}
-  html.map-tv .kpis .kpi.tv-key-metric{padding-block:6px!important}
-  html.map-tv .sa-map-card-head{padding-block:4px}
-  html.map-tv .sa-map-footer{padding-block:5px}
+@media(min-width:1150px){
+  html.map-tv:not(.horeca-map) .kpis{grid-template-columns:repeat(9,minmax(0,1fr)) minmax(195px,1.8fr)!important}
+  html.map-tv:not(.horeca-map) .kpis .coverage{grid-column:auto!important}
 }
-@media(max-width:690px){
-  html.map-tv .kpis{grid-template-columns:repeat(2,minmax(0,1fr))!important}
-  html.map-tv.horeca-map .kpis{grid-template-columns:repeat(3,minmax(0,1fr))!important}
+@media(min-width:1150px) and (max-width:1500px){
   html.map-tv .kpis .kpi .ico{display:none!important}
-  html.map-tv .main{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) minmax(0,30vh)}
-  html.map-tv.map-hide-panel .main{grid-template-rows:minmax(0,1fr)}
-  html.map-tv .side{grid-area:2/1}
+}
+@media(min-width:2200px){
+  html.map-tv:not(.map-hide-panel) body{grid-template-columns:minmax(0,1fr) clamp(430px,19vw,780px)}
+  html.map-tv .filters .filter{flex:0 0 clamp(145px,6vw,270px);width:clamp(145px,6vw,270px);max-width:none}
+  html.map-tv .filters .filter label{font-size:clamp(15px,.72vw,28px)}
+  html.map-tv .filters .filter :is(input,select,.ss-trigger),html.map-tv .filters .clear-map-filters{
+    height:clamp(38px,1.55vw,64px);min-height:38px;font-size:clamp(15px,.71vw,28px);
+  }
+  html.map-tv .kpis .kpi{padding:clamp(9px,.5vw,20px)!important}
+  html.map-tv .kpis .kpi .label{font-size:clamp(19px,.88vw,34px)!important}
+  html.map-tv .kpis .kpi .value{font-size:clamp(36px,1.62vw,64px)!important}
+  html.map-tv .kpis .coverage .metric b{font-size:clamp(18px,1vw,32px)!important}
+  html.map-tv .kpis .coverage .metric span{font-size:clamp(15px,.72vw,27px)!important}
+  html.map-tv .sa-map-card-title{font-size:clamp(25px,1vw,40px)}
+  html.map-tv .sa-map-card-actions button,html.map-tv .sa-live-10s-pill,
+  html.map-tv .sa-map-toolbar,html.map-tv .sa-map-btn,html.map-tv .sa-map-footer{
+    font-size:clamp(17px,.72vw,27px);
+  }
+  html.map-tv .sa-map-card-actions button,html.map-tv .sa-live-10s-pill{min-height:clamp(36px,1.2vw,52px)}
+  html.map-tv .sa-map-controls button{width:clamp(46px,1.5vw,64px);height:clamp(46px,1.5vw,64px);font-size:clamp(20px,.8vw,32px)}
+  html.map-tv .sa-map-credit,html.map-tv .sa-map-tz{font-size:inherit}
+  html.map-tv .sa-emp-list-title,html.map-tv .sa-emp-copy b{font-size:clamp(21px,.87vw,34px)}
+  html.map-tv .sa-emp-list-sub,html.map-tv .sa-emp-copy small,html.map-tv .sa-emp-right{font-size:clamp(16px,.65vw,25px)}
+  html.map-tv .sa-emp-item{padding-block:clamp(10px,.45vw,18px)}
+  html.map-tv .kml-commune-label span{font-size:clamp(18px,.67vw,28px)}
+}
+@media(max-height:570px){
+  html.map-tv .kpis .kpi{padding-block:4px!important}
+  html.map-tv .sa-map-footer{padding-block:4px}
+}
+@media(max-width:850px){
+  html.map-tv body,html.map-tv.map-hide-panel body{
+    grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto auto minmax(520px,65vh) auto;
+    overflow-y:auto!important;overflow-x:hidden!important;
+  }
+  html.map-tv .kpis .coverage{grid-column:1/-1!important}
+  html.map-tv.horeca-map .kpis{grid-template-columns:repeat(2,minmax(0,1fr))!important}
+  html.map-tv.horeca-map .kpis .coverage{grid-column:auto!important}
+  html.map-tv .side{grid-area:5/1;min-height:220px!important}
 }
 </style></head><body>
 <header class="top"><div class="brand"><img class="brand-logo" src="/static/chip_mong_foodbev.jpg" alt="Chip Mong FoodBev"><div class="title">Sales Live Check-In Tracking</div></div><div><span class="live"><i></i><span id="mode">LIVE</span></span><span id="lastTop">Last refresh: —</span><span class="switch">Real time <b>ON</b></span></div></header>
@@ -505,7 +542,7 @@ html.map-tv .kml-commune-label span{font-size:clamp(13px,1vw,18px);border-color:
   </div>
 </section>
 <div id="dashboardStatus" class="dashboard-status" role="status" aria-live="polite" hidden></div>
-<section class="kpis"><div class="card kpi tv-key-metric"><div class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="10" cy="7" r="4"/><path d="M20 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg></div><div><div class="label">Total All Sale / Checked In</div><div class="value" id="active">0</div></div></div><div class="card kpi tv-key-metric"><div class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/></svg></div><div><div class="label">Total Check-Ins <span class="kpi-detail-link">· Detail ↗</span></div><div class="value" id="total">0</div></div></div><div class="card kpi tv-key-metric gt-map-kpi"><div class="ico orange"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M12 12v4m0 3h.01"/></svg></div><div><div class="label">Missing Reports</div><div class="value" id="missing">0</div></div></div><div class="card kpi gt-map-kpi"><div class="ico orange"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg></div><div><div class="label">Over 10 km</div><div class="value" id="over10">0</div></div></div><div class="card kpi gt-map-kpi"><div class="ico orange"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11Z"/><path d="m9 12 2 2 4-4"/></svg></div><div><div class="label">Actual Plan</div><div class="value" id="actualPlan">—</div></div></div><div class="card kpi gt-map-kpi"><div class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18M9 15l2 2 4-4"/></svg></div><div><div class="label">Annual Leave</div><div class="value" id="al">0</div></div></div><div class="card kpi gt-map-kpi"><div class="ico orange"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></div><div><div class="label">Late Visit</div><div class="value" id="lateVisit">0</div></div></div><div class="card kpi gt-map-kpi"><div class="ico orange"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l-3 2"/></svg></div><div><div class="label" title="Last check-in before 5:00 PM ICT">Early Finish</div><div class="value" id="earlyFinish">0</div></div></div><div class="card kpi tv-key-metric"><div class="ico orange"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 9v4m0 4h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg></div><div><div class="label">Wrong Plan</div><div class="value" id="wrongPlan">0</div></div></div><div class="card kpi coverage"><div class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1 4-10 15.3 15.3 0 0 1 4-10Z"/></svg></div><div class="metric"><b id="pcover">0</b><span>Provinces</span></div><div class="metric"><b id="dcover">0</b><span>Districts</span></div><div class="metric"><b id="ccover">0</b><span>Communes</span></div></div></section>
+<section class="kpis"><div class="card kpi"><div class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="10" cy="7" r="4"/><path d="M20 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg></div><div><div class="label">Total All Sale / Checked In</div><div class="value" id="active">0</div></div></div><div class="card kpi"><div class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/></svg></div><div><div class="label">Total Check-Ins <span class="kpi-detail-link">· Detail ↗</span></div><div class="value" id="total">0</div></div></div><div class="card kpi gt-map-kpi"><div class="ico orange"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M12 12v4m0 3h.01"/></svg></div><div><div class="label">Missing Reports</div><div class="value" id="missing">0</div></div></div><div class="card kpi gt-map-kpi"><div class="ico orange"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg></div><div><div class="label">Over 10 km</div><div class="value" id="over10">0</div></div></div><div class="card kpi gt-map-kpi"><div class="ico orange"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11Z"/><path d="m9 12 2 2 4-4"/></svg></div><div><div class="label">Actual Plan</div><div class="value" id="actualPlan">—</div></div></div><div class="card kpi gt-map-kpi"><div class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18M9 15l2 2 4-4"/></svg></div><div><div class="label">Annual Leave</div><div class="value" id="al">0</div></div></div><div class="card kpi gt-map-kpi"><div class="ico orange"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></div><div><div class="label">Late Visit</div><div class="value" id="lateVisit">0</div></div></div><div class="card kpi gt-map-kpi"><div class="ico orange"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l-3 2"/></svg></div><div><div class="label" title="Last check-in before 5:00 PM ICT">Early Finish</div><div class="value" id="earlyFinish">0</div></div></div><div class="card kpi"><div class="ico orange"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 9v4m0 4h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg></div><div><div class="label">Wrong Plan</div><div class="value" id="wrongPlan">0</div></div></div><div class="card kpi coverage"><div class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1 4-10 15.3 15.3 0 0 1 4-10Z"/></svg></div><div class="metric"><b id="pcover">0</b><span>Provinces</span></div><div class="metric"><b id="dcover">0</b><span>Districts</span></div><div class="metric"><b id="ccover">0</b><span>Communes</span></div></div></section>
 <dialog class="kpi-modal" id="kpiModal"><div class="kpi-modal-head"><div><div class="kpi-modal-eyebrow" id="kpiModalEyebrow"></div><h3 id="kpiModalTitle">Details</h3></div><div class="kpi-modal-actions"><input type="search" id="kpiModalSearch" class="kpi-modal-search" placeholder="Search group, outlet, name, location…" hidden><button type="button" id="kpiModalExport" class="kpi-modal-export" hidden>↓ Export CSV</button><button type="button" id="kpiModalClose" class="kpi-modal-close">✕</button></div></div><div class="kpi-modal-body" id="kpiModalBody"></div></dialog>
 <main class="main"><div class="mapwrap sa-map-card"><div class="sa-map-card-head"><div class="sa-map-card-title"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#156454" stroke-width="2" aria-hidden="true"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/></svg><span class="sa-map-standard-title">Check-in map</span><span class="sa-tv-heading"><span id="tvMapTitle"></span><span id="tvMapPeriod" class="sa-tv-period"></span></span></div><div class="sa-map-card-actions"><button type="button" class="sa-map-toggle-btn" id="toggleFiltersBtn">Hide Filters</button><button type="button" class="sa-map-toggle-btn" id="togglePanelBtn">Hide Panel</button><button type="button" class="sa-map-toggle-btn" id="toggleFullMapBtn">⛶ Full Map</button><button type="button" class="sa-map-toggle-btn tv-toggle" id="toggleTvViewBtn" aria-pressed="false">TV View</button><span class="sa-live-10s-pill" id="liveBadge"><i aria-hidden="true"></i><span id="liveBadgeText">Live · 30s</span></span><button type="button" class="sa-refresh-icon-btn" id="refreshNowBtn" title="Refresh check-ins" aria-label="Refresh check-ins">⟳</button></div></div><div class="sa-map-stage"><div id="map"></div><div class="sa-map-toolbar" id="saMapBar" role="group" aria-label="Map type"><span class="sa-layers-icon" aria-hidden="true">◫</span><button type="button" class="sa-map-btn" data-basemap="street" aria-pressed="false">Street</button><button type="button" class="sa-map-btn active" data-basemap="satellite" aria-pressed="true">Satellite</button><button type="button" class="sa-map-btn" data-basemap="areas" aria-pressed="false">Areas</button><label class="sa-dealer-toggle"><input type="checkbox" id="toggleDealers" checked><span>Dealers</span></label><label class="sa-dealer-toggle"><input type="checkbox" id="toggleBoundary" checked><span>Boundary</span></label></div><div class="sa-map-controls" aria-label="Map zoom and fit"><button type="button" id="zoomInBtn" title="Zoom in" aria-label="Zoom in">+</button><button type="button" id="zoomOutBtn" title="Zoom out" aria-label="Zoom out">−</button><button type="button" id="recenterMapBtn" title="Fit visible locations" aria-label="Fit visible locations">⌖</button></div></div><div class="sa-map-footer"><div class="sa-map-legend" aria-label="Map legend"><span><i class="legend-stop"></i>Outlet check-in</span><span><i class="legend-wrong"></i>Wrong plan</span><span><i class="legend-dealer"></i>Dealer origin</span></div><span class="sa-map-credit" id="mapCredit">Esri World Imagery</span><span class="sa-map-tz">Asia/Phnom_Penh</span></div></div><aside class="side"><section class="card panel journey-panel"><div id="employeesListWrap" class="sa-employees-wrap"></div><div id="employeeDetailWrap" hidden><div class="sa-route-top-bar"><button type="button" id="backToEmployeesBtn" class="sa-back-link">← All employees</button></div><div id="employeeProfile" class="sa-route-head-block"></div><section id="employeeReasons" class="sa-written-reasons" aria-live="polite"></section><div id="journeys" class="sa-timeline-wrap"></div><div class="sa-route-foot">Road distances between pins</div></div></section></aside></main>
 <footer class="foot"><span>⟳ Live auto-refresh every 10s</span><span>● Data quality: <b id="dq">Loading</b></span><span>▰ Last successful warehouse sync: <b id="wh">—</b></span><span id="rows">0 rows</span></footer>
@@ -539,18 +576,23 @@ $('zoomOutBtn')?.addEventListener('click',()=>map.zoomOut());
    if(refit)fitLiveMap(false);
   },100);
  }
- function setTvView(active){
+ function setTvView(active,notify=false){
+  if(tvView===active)return;
   if(active){
    previousLayout={hideFilters,hidePanel,fullMap};
-   hideFilters=true;hidePanel=true;
+   hideFilters=false;hidePanel=false;fullMap=false;
   }else{
    ({hideFilters,hidePanel,fullMap}=previousLayout);
   }
   tvView=active;
-  try{if(active)localStorage.setItem(tvPreference,'1');else localStorage.removeItem(tvPreference);}catch{}
+  if(notify){
+   if(window.parent!==window)window.parent.postMessage({type:'sa-tv-view',active},location.origin);
+   try{if(active)localStorage.setItem(tvPreference,'1');else localStorage.removeItem(tvPreference);}catch{}
+  }
   syncBigMapUi(true);
+  if(active){document.body.scrollTop=0;window.scrollTo(0,0);}
  }
- tv.addEventListener('click',()=>setTvView(!tvView));
+ tv.addEventListener('click',()=>setTvView(!tvView,true));
  fb?.addEventListener('click',()=>{hideFilters=!hideFilters;syncBigMapUi(tvView)});
  pb?.addEventListener('click',()=>{hidePanel=!hidePanel;syncBigMapUi(tvView)});
  mb?.addEventListener('click',()=>{
@@ -560,11 +602,13 @@ $('zoomOutBtn')?.addEventListener('click',()=>map.zoomOut());
  });
  document.addEventListener('keydown',e=>{
   if(e.key!=='Escape'||e.defaultPrevented||$('kpiModal').open)return;
-  if(tvView)setTvView(false);
+  if(tvView)setTvView(false,true);
   else if(fullMap){fullMap=false;hideFilters=false;hidePanel=false;syncBigMapUi();}
  });
  if(typeof ResizeObserver==='function')new ResizeObserver(()=>map.invalidateSize({animate:false})).observe($('map'));
- try{if(localStorage.getItem(tvPreference)==='1')setTvView(true);}catch{}
+ const initialView=pageParams.get('view');
+ if(initialView==='tv')setTvView(true);
+ else if(initialView===null){try{if(localStorage.getItem(tvPreference)==='1')setTvView(true);}catch{}}
 })();
 $('saMapBar')?.addEventListener('click',e=>{const btn=e.target.closest('[data-basemap]');if(btn)setBasemap(btn.dataset.basemap)});
 $('toggleDealers')?.addEventListener('change',e=>{if(e.target.checked){if(!map.hasLayer(dealerLayer))dealerLayer.addTo(map)}else{if(map.hasLayer(dealerLayer))map.removeLayer(dealerLayer)}});

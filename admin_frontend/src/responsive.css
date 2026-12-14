@@ -44,6 +44,13 @@ body{overflow-x:hidden}button,a,input,select,textarea{-webkit-tap-highlight-colo
 @media(max-width:380px){.sa-filter-bar{grid-template-columns:minmax(0,1fr)}}
 @media(pointer:coarse){.sa-filter-bar input,.sa-filter-bar select,.sa-modal input,.sa-modal select{font-size:16px;min-height:44px}}
 
+.workspace-page:has(.live-map-shell.is-full-map){transform:none!important}
+.live-map-shell.is-full-map{
+ position:fixed;inset:0;z-index:9999;width:100%;height:100vh;height:100dvh;
+ min-height:0;margin:0;border:0;border-radius:0;
+}
+.live-map-shell.is-full-map iframe{display:block;width:100%;height:100%;border:0;border-radius:0}
+
 .telegram-connections{margin-bottom:18px;padding:0 16px 16px;min-width:0}
 .telegram-connections .panel-head{padding-left:0;padding-right:0}
 .connection-counts{display:flex;flex-wrap:wrap;gap:10px 24px;padding:12px 0}
