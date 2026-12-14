@@ -282,10 +282,10 @@ html.embedded .journey-panel h3{justify-content:space-between}
   .filters .ss-wrap :is(.ss-trigger,.ss-opt,.ss-footer button){min-height:42px}
   .filters .ss-wrap .ss-search{font-size:16px}
 }
-/* Force all KPI cards + Provinces/Districts/Communes onto ONE single clean line */
+/* Force all KPI cards + Provinces/Districts/Communes onto ONE single clean line without wrapping or clipping */
 html.embedded .kpis, .kpis {
   display: grid !important;
-  grid-template-columns: repeat(9, minmax(0, 1fr)) minmax(195px, 2.25fr) !important;
+  grid-template-columns: 1.35fr repeat(8, minmax(0, 1fr)) minmax(205px, 2.35fr) !important;
   gap: 6px !important;
   margin: 0 0 10px !important;
   align-items: stretch !important;
@@ -319,10 +319,17 @@ html.embedded .kpis .kpi .label, .kpis .kpi .label {
   text-overflow: ellipsis !important;
 }
 html.embedded .kpis .kpi .value, .kpis .kpi .value {
-  font-size: 16px !important;
+  font-size: clamp(13px, 1.05vw, 17px) !important;
   line-height: 1.15 !important;
   margin-top: 2px !important;
   white-space: nowrap !important;
+  display: inline-flex !important;
+  align-items: baseline !important;
+  font-variant-numeric: tabular-nums !important;
+}
+@media(max-width:1480px){
+  html.embedded:not(.map-tv) .kpis .kpi .ico, html:not(.map-tv) .kpis .kpi .ico { display: none !important; }
+  html.embedded:not(.map-tv) .kpis .kpi, html:not(.map-tv) .kpis .kpi { padding: 6px 7px !important; }
 }
 html.embedded .kpis .coverage, .kpis .coverage {
   grid-column: auto !important;
@@ -441,64 +448,68 @@ html.map-tv .filters{grid-column:1/-1;grid-row:1;margin:0!important}
 html.map-tv .dashboard-status{grid-column:1/-1;grid-row:2;margin:0!important;font-size:clamp(12px,.85vw,17px)}
 html.map-tv .kpis{
   display:grid!important;grid-column:1;grid-row:3;
-  grid-template-columns:repeat(auto-fit,minmax(min(120px,100%),1fr))!important;
-  gap:clamp(5px,.55vw,12px)!important;margin:0!important;padding:0!important;overflow:visible!important;
+  grid-template-columns:repeat(6,minmax(0,1fr))!important;
+  gap:clamp(6px,.55vw,12px)!important;margin:0!important;padding:0!important;overflow:visible!important;
 }
 html.map-tv .kpis .kpi{
   width:auto!important;height:auto!important;min-height:0!important;
-  padding:clamp(5px,.6vw,11px)!important;
-  border-radius:10px!important;gap:clamp(4px,.45vw,10px)!important;
+  padding:clamp(6px,.6vw,14px) clamp(8px,.7vw,16px)!important;
+  border-radius:11px!important;gap:clamp(6px,.5vw,12px)!important;
 }
 html.map-tv .kpis .kpi .label{
-  white-space:normal!important;text-overflow:clip!important;
-  font-size:clamp(11px,.9vw,19px)!important;line-height:1.2!important;color:#263e35;
+  white-space:nowrap!important;text-overflow:ellipsis!important;overflow:hidden!important;
+  font-size:clamp(11px,.8vw,20px)!important;line-height:1.2!important;color:#263e35;
 }
 html.map-tv .kpis .kpi .value{
-  font-size:clamp(19px,1.65vw,35px)!important;line-height:1.1!important;
-  margin-top:3px;white-space:nowrap;font-variant-numeric:tabular-nums;
+  font-size:clamp(18px,1.45vw,38px)!important;line-height:1.1!important;
+  margin-top:3px!important;white-space:nowrap!important;display:inline-flex!important;align-items:baseline!important;font-variant-numeric:tabular-nums!important;
 }
-html.map-tv .kpis .coverage{grid-column:span 2!important}
-html.map-tv .kpis .coverage .metric{padding:0 2px!important}
-html.map-tv .kpis .coverage .metric b{font-size:clamp(12px,.85vw,18px)!important}
-html.map-tv .kpis .coverage .metric span{font-size:clamp(10px,.75vw,15px)!important}
+html.map-tv .kpis .coverage{grid-column:span 3!important}
+html.map-tv .kpis .coverage .metric{padding:0 4px!important}
+html.map-tv .kpis .coverage .metric b{font-size:clamp(14px,.95vw,24px)!important;white-space:nowrap!important}
+html.map-tv .kpis .coverage .metric span{font-size:clamp(10px,.72vw,17px)!important}
 html.map-tv.horeca-map .kpis{grid-template-columns:repeat(3,minmax(0,1fr)) minmax(145px,1.5fr)!important}
 html.map-tv.horeca-map .kpis .coverage{grid-column:auto!important}
 html.map-tv .sa-map-card{grid-area:4/1;min-height:0!important;height:auto!important;margin:0}
 html.map-tv .sa-map-stage,html.map-tv .side{min-height:0!important;height:auto!important}
 html.map-tv .side{grid-area:3/2/5/3;max-height:none}
-html.map-tv .sa-map-card-head{gap:8px;padding:5px clamp(8px,1vw,18px);flex-wrap:wrap}
-html.map-tv .sa-map-card-title{font-size:clamp(15px,1.25vw,25px)}
+html.map-tv .sa-map-card-head{gap:8px;padding:6px clamp(10px,1vw,20px);flex-wrap:wrap}
+html.map-tv .sa-map-card-title{font-size:clamp(16px,1.25vw,28px)}
 html.map-tv .sa-map-card-title .sa-map-standard-title{display:none}
 html.map-tv .sa-tv-heading{display:inline-flex;align-items:baseline;flex-wrap:wrap;gap:4px 12px}
 html.map-tv .sa-tv-period{font-size:.7em;font-weight:650;color:#465f55}
-html.map-tv .sa-map-card-actions{gap:clamp(4px,.45vw,10px)}
+html.map-tv .sa-map-card-actions{gap:clamp(5px,.45vw,10px)}
 html.map-tv .sa-map-card-actions button,html.map-tv .sa-live-10s-pill{
-  min-height:30px;font-size:clamp(11px,.86vw,17px);
+  min-height:32px;font-size:clamp(11px,.82vw,18px);
 }
-html.map-tv .sa-map-toolbar,html.map-tv .sa-map-btn,html.map-tv .sa-map-footer{font-size:clamp(11px,.85vw,17px)}
-html.map-tv .sa-map-controls button{width:clamp(32px,2.35vw,48px);height:clamp(32px,2.35vw,48px)}
-html.map-tv .sa-emp-list-title,html.map-tv .sa-emp-copy b{font-size:clamp(13px,1vw,20px)}
-html.map-tv .sa-emp-list-sub,html.map-tv .sa-emp-copy small,html.map-tv .sa-emp-right{font-size:clamp(11px,.8vw,16px)}
-html.map-tv .kml-commune-label span{font-size:clamp(13px,1vw,18px);border-color:#fff}
-@media(min-width:1150px){
-  html.map-tv:not(.horeca-map) .kpis{grid-template-columns:repeat(9,minmax(0,1fr)) minmax(195px,1.8fr)!important}
+html.map-tv .sa-map-toolbar,html.map-tv .sa-map-btn,html.map-tv .sa-map-footer{font-size:clamp(12px,.82vw,18px)}
+html.map-tv .sa-map-controls button{width:clamp(34px,2.35vw,52px);height:clamp(34px,2.35vw,52px)}
+html.map-tv .sa-emp-list-title,html.map-tv .sa-emp-copy b{font-size:clamp(14px,.98vw,24px)}
+html.map-tv .sa-emp-list-sub,html.map-tv .sa-emp-copy small,html.map-tv .sa-emp-right{font-size:clamp(11px,.78vw,18px)}
+html.map-tv .kml-commune-label span{font-size:clamp(13px,1vw,20px);border-color:#fff}
+@media(min-width:1650px){
+  html.map-tv:not(.map-hide-panel) body{grid-template-columns:minmax(0,1fr) clamp(310px,20vw,640px)}
+  html.map-tv:not(.horeca-map) .kpis{grid-template-columns:1.35fr repeat(8,minmax(0,1fr)) minmax(230px,2.2fr)!important}
   html.map-tv:not(.horeca-map) .kpis .coverage{grid-column:auto!important}
-}
-@media(min-width:1150px) and (max-width:1500px){
-  html.map-tv .kpis .kpi .ico{display:none!important}
+  html.map-tv .kpis .kpi .ico{display:grid!important}
+  html.map-tv .kpis .kpi{padding:clamp(7px,.5vw,16px) clamp(8px,.55vw,16px)!important}
+  html.map-tv .kpis .kpi .label{font-size:clamp(11.5px,.72vw,22px)!important}
+  html.map-tv .kpis .kpi .value{font-size:clamp(19px,1.32vw,44px)!important}
+  html.map-tv .kpis .coverage .metric b{font-size:clamp(15px,.88vw,28px)!important}
+  html.map-tv .kpis .coverage .metric span{font-size:clamp(10.5px,.66vw,20px)!important}
 }
 @media(min-width:2200px){
-  html.map-tv:not(.map-hide-panel) body{grid-template-columns:minmax(0,1fr) clamp(430px,19vw,780px)}
+  html.map-tv:not(.map-hide-panel) body{grid-template-columns:minmax(0,1fr) clamp(430px,20vw,780px)}
   html.map-tv .filters .filter{flex:0 0 clamp(145px,6vw,270px);width:clamp(145px,6vw,270px);max-width:none}
   html.map-tv .filters .filter label{font-size:clamp(15px,.72vw,28px)}
-  html.map-tv .filters .filter :is(input,select,.ss-trigger),html.map-tv .filters .clear-map-filters{
+  html.map-tv .filters .filter input,html.map-tv .filters .filter select,html.map-tv .filters .filter .ss-trigger,html.map-tv .filters .clear-map-filters{
     height:clamp(38px,1.55vw,64px);min-height:38px;font-size:clamp(15px,.71vw,28px);
   }
-  html.map-tv .kpis .kpi{padding:clamp(9px,.5vw,20px)!important}
-  html.map-tv .kpis .kpi .label{font-size:clamp(19px,.88vw,34px)!important}
-  html.map-tv .kpis .kpi .value{font-size:clamp(36px,1.62vw,64px)!important}
+  html.map-tv .kpis .kpi{padding:clamp(10px,.55vw,22px)!important}
+  html.map-tv .kpis .kpi .label{font-size:clamp(18px,.84vw,32px)!important}
+  html.map-tv .kpis .kpi .value{font-size:clamp(32px,1.55vw,60px)!important}
   html.map-tv .kpis .coverage .metric b{font-size:clamp(18px,1vw,32px)!important}
-  html.map-tv .kpis .coverage .metric span{font-size:clamp(15px,.72vw,27px)!important}
+  html.map-tv .kpis .coverage .metric span{font-size:clamp(14px,.7vw,26px)!important}
   html.map-tv .sa-map-card-title{font-size:clamp(25px,1vw,40px)}
   html.map-tv .sa-map-card-actions button,html.map-tv .sa-live-10s-pill,
   html.map-tv .sa-map-toolbar,html.map-tv .sa-map-btn,html.map-tv .sa-map-footer{
@@ -576,18 +587,31 @@ $('zoomOutBtn')?.addEventListener('click',()=>map.zoomOut());
    if(refit)fitLiveMap(false);
   },100);
  }
+ let wakeLock=null;
+ async function syncWakeLock(on){
+  try{
+   if(on&&'wakeLock'in navigator&&!wakeLock){
+    wakeLock=await navigator.wakeLock.request('screen');
+    wakeLock.addEventListener?.('release',()=>{wakeLock=null;});
+   }else if(!on&&wakeLock){
+    await wakeLock.release();wakeLock=null;
+   }
+  }catch{}
+ }
+ document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&tvView)syncWakeLock(true);});
  function setTvView(active,notify=false){
   if(tvView===active)return;
   if(active){
    previousLayout={hideFilters,hidePanel,fullMap};
    hideFilters=false;hidePanel=false;fullMap=false;
   }else{
-   ({hideFilters,hidePanel,fullMap}=previousLayout);
+   ({hideFilters,hidePanel,fullMap}=previousLayout||{hideFilters:false,hidePanel:false,fullMap:false});
   }
   tvView=active;
+  syncWakeLock(active);
   if(notify){
    if(window.parent!==window)window.parent.postMessage({type:'sa-tv-view',active},location.origin);
-   try{if(active)localStorage.setItem(tvPreference,'1');else localStorage.removeItem(tvPreference);}catch{}
+   try{localStorage.setItem(tvPreference,active?'1':'0');}catch{}
   }
   syncBigMapUi(true);
   if(active){document.body.scrollTop=0;window.scrollTo(0,0);}
@@ -607,8 +631,12 @@ $('zoomOutBtn')?.addEventListener('click',()=>map.zoomOut());
  });
  if(typeof ResizeObserver==='function')new ResizeObserver(()=>map.invalidateSize({animate:false})).observe($('map'));
  const initialView=pageParams.get('view');
- if(initialView==='tv')setTvView(true);
- else if(initialView===null){try{if(localStorage.getItem(tvPreference)==='1')setTvView(true);}catch{}}
+ const isLgSmartTv=/web0s|webos|lg\s*browser|smarttv|netcast/i.test(navigator.userAgent||'');
+ if(initialView==='tv'||pageParams.get('tv')==='1')setTvView(true);
+ else if(initialView!=='workspace'){
+  let savedTv=null;try{savedTv=localStorage.getItem(tvPreference);}catch{}
+  if(savedTv==='1'||(savedTv===null&&isLgSmartTv))setTvView(true);
+ }
 })();
 $('saMapBar')?.addEventListener('click',e=>{const btn=e.target.closest('[data-basemap]');if(btn)setBasemap(btn.dataset.basemap)});
 $('toggleDealers')?.addEventListener('change',e=>{if(e.target.checked){if(!map.hasLayer(dealerLayer))dealerLayer.addTo(map)}else{if(map.hasLayer(dealerLayer))map.removeLayer(dealerLayer)}});
@@ -1225,7 +1253,7 @@ function drawRoadRoute(waypoints,hasDealer,journeyList){
 
 function render(){
  const previouslyOpen=lastOpenOutletPin,inSalesScope=salesFilter(),data=filtered(inSalesScope);
- setDashboardState('');const selectedPaths=new Set(data.map(x=>x.path_id)),routeByPin={},distanceFallback={};layers.clearLayers();roadLayer.clearLayers();dealerLayer.clearLayers();markerByPin.clear();(raw.routes||[]).filter(x=>selectedPaths.has(x.path_id)).forEach(x=>{if(x.is_checkin)routeByPin[x.pin_id]=x});const fallbackPaths={};data.forEach(x=>(fallbackPaths[x.path_id]??=[]).push(x));Object.values(fallbackPaths).forEach(points=>{points.sort((a,b)=>Number(a.point_order)-Number(b.point_order));let previous=raw.dealers.find(d=>d.dealer===points[0]?.dealer&&(!points[0]?.region||d.region===points[0].region))||null;points.forEach(point=>{distanceFallback[point.pin_id]=geoKm(previous,point);if(point.road_distance_km==null&&distanceFallback[point.pin_id]!=null)point._distance_km=distanceFallback[point.pin_id];previous=point})});const empQ0=$('employee').value.trim().toLowerCase(),checkedInCount=new Set(data.map(x=>String(x.telegram_id||x.employee_id))).size,totalAllSaleCount=new Set((raw.roster||[]).filter(x=>inSalesScope(x)&&(!empQ0||`${x.employee_id||''} ${x.real_name||''} ${x.telegram_id||''}`.toLowerCase().includes(empQ0))).map(x=>String(x.employee_id||x.telegram_id))).size;$('active').innerHTML=`${totalAllSaleCount}<span style="color:#94a3b8;font-weight:500;margin:0 2px;">/</span><span style="color:#0f766e;">${checkedInCount}</span>`;$('total').textContent=data.length;renderActualPlan(data,inSalesScope);const missingQuery=$('employee').value.trim().toLowerCase(),scopedMissing=(raw.missing_rows||[]).filter(x=>inSalesScope(x)&&(!missingQuery||`${x.employee_id||''} ${x.real_name||''} ${x.telegram_id||''}`.toLowerCase().includes(missingQuery)));$('missing').textContent=raw.missing_rows?scopedMissing.length:(raw.missing_count??0);$('over10').textContent=data.filter(x=>Number(routeByPin[x.pin_id]?.road_distance_km??x.road_distance_km??distanceFallback[x.pin_id])>10).length;const employeeQuery=$('employee').value.trim().toLowerCase(),leaveRows=(raw.leaves||[]).filter(x=>inSalesScope(x)&&(!employeeQuery||`${x.employee_id} ${x.real_name} ${x.telegram_id}`.toLowerCase().includes(employeeQuery))),leaveIds=new Set(leaveRows.map(x=>String(x.employee_id||x.telegram_id)));$('al').textContent=leaveIds.size;const timingStats=computeDailyTimingStats(data);if($('lateVisit'))$('lateVisit').textContent=timingStats.late.length;if($('earlyFinish'))$('earlyFinish').textContent=timingStats.early.length;if($('wrongPlan'))$('wrongPlan').textContent=data.filter(x=>resolvePlanCheck(x)==='Incorrect').length;const actual={provinces:new Set(data.map(x=>canonicalProvince(x.province,x.commune_code)).filter(Boolean)).size,districts:new Set(data.map(x=>x.district).filter(Boolean)).size,communes:new Set(data.map(x=>x.commune_code||x.commune).filter(Boolean)).size},master={provinces:25,districts:210,communes:1652};$('pcover').innerHTML=`${master.provinces}<span class="slash">/</span><span class="actual">${actual.provinces}</span>`;$('dcover').innerHTML=`${master.districts}<span class="slash">/</span><span class="actual">${actual.districts}</span>`;$('ccover').innerHTML=`${master.communes}<span class="slash">/</span><span class="actual">${actual.communes}</span>`;const bounds=[];
+ setDashboardState('');const selectedPaths=new Set(data.map(x=>x.path_id)),routeByPin={},distanceFallback={};layers.clearLayers();roadLayer.clearLayers();dealerLayer.clearLayers();markerByPin.clear();(raw.routes||[]).filter(x=>selectedPaths.has(x.path_id)).forEach(x=>{if(x.is_checkin)routeByPin[x.pin_id]=x});const fallbackPaths={};data.forEach(x=>(fallbackPaths[x.path_id]??=[]).push(x));Object.values(fallbackPaths).forEach(points=>{points.sort((a,b)=>Number(a.point_order)-Number(b.point_order));let previous=raw.dealers.find(d=>d.dealer===points[0]?.dealer&&(!points[0]?.region||d.region===points[0].region))||null;points.forEach(point=>{distanceFallback[point.pin_id]=geoKm(previous,point);if(point.road_distance_km==null&&distanceFallback[point.pin_id]!=null)point._distance_km=distanceFallback[point.pin_id];previous=point})});const empQ0=$('employee').value.trim().toLowerCase(),checkedInCount=new Set(data.map(x=>String(x.telegram_id||x.employee_id))).size,totalAllSaleCount=new Set((raw.roster||[]).filter(x=>inSalesScope(x)&&(!empQ0||`${x.employee_id||''} ${x.real_name||''} ${x.telegram_id||''}`.toLowerCase().includes(empQ0))).map(x=>String(x.employee_id||x.telegram_id))).size;$('active').innerHTML=`<span>${totalAllSaleCount}</span><span style="color:#94a3b8;font-weight:500;">/</span><span style="color:#0f766e;">${checkedInCount}</span>`;$('total').textContent=data.length;renderActualPlan(data,inSalesScope);const missingQuery=$('employee').value.trim().toLowerCase(),scopedMissing=(raw.missing_rows||[]).filter(x=>inSalesScope(x)&&(!missingQuery||`${x.employee_id||''} ${x.real_name||''} ${x.telegram_id||''}`.toLowerCase().includes(missingQuery)));$('missing').textContent=raw.missing_rows?scopedMissing.length:(raw.missing_count??0);$('over10').textContent=data.filter(x=>Number(routeByPin[x.pin_id]?.road_distance_km??x.road_distance_km??distanceFallback[x.pin_id])>10).length;const employeeQuery=$('employee').value.trim().toLowerCase(),leaveRows=(raw.leaves||[]).filter(x=>inSalesScope(x)&&(!employeeQuery||`${x.employee_id} ${x.real_name} ${x.telegram_id}`.toLowerCase().includes(employeeQuery))),leaveIds=new Set(leaveRows.map(x=>String(x.employee_id||x.telegram_id)));$('al').textContent=leaveIds.size;const timingStats=computeDailyTimingStats(data);if($('lateVisit'))$('lateVisit').textContent=timingStats.late.length;if($('earlyFinish'))$('earlyFinish').textContent=timingStats.early.length;if($('wrongPlan'))$('wrongPlan').textContent=data.filter(x=>resolvePlanCheck(x)==='Incorrect').length;const actual={provinces:new Set(data.map(x=>canonicalProvince(x.province,x.commune_code)).filter(Boolean)).size,districts:new Set(data.map(x=>x.district).filter(Boolean)).size,communes:new Set(data.map(x=>x.commune_code||x.commune).filter(Boolean)).size},master={provinces:25,districts:210,communes:1652};$('pcover').innerHTML=`${master.provinces}<span class="slash">/</span><span class="actual">${actual.provinces}</span>`;$('dcover').innerHTML=`${master.districts}<span class="slash">/</span><span class="actual">${actual.districts}</span>`;$('ccover').innerHTML=`${master.communes}<span class="slash">/</span><span class="actual">${actual.communes}</span>`;const bounds=[];
  const rg={};(raw.routes||[]).filter(x=>selectedPaths.has(x.path_id)).forEach(x=>(rg[x.path_id]??=[]).push(x));Object.values(rg).forEach(points=>{points.sort((a,b)=>a.point_order-b.point_order);const xy=points.map(p=>[p.latitude,p.longitude]);if(xy.length>1)L.polyline(xy,{color:'#167554',weight:3.5,opacity:.92}).addTo(layers);bounds.push(...xy)});
  const checkinPaths={};data.forEach(x=>(checkinPaths[x.path_id]??=[]).push(x));Object.entries(checkinPaths).forEach(([path,points])=>{points.sort((a,b)=>a.point_order-b.point_order);const station=raw.dealers.find(d=>d.dealer===points[0]?.dealer&&(!points[0]?.region||d.region===points[0].region));let previous=station||null;points.forEach(p=>{distanceFallback[p.pin_id]=geoKm(previous,p);previous=p});if(rg[path]?.length)return;if(station)bounds.push([station.latitude,station.longitude]);bounds.push(...points.map(p=>[p.latitude,p.longitude]))});
  const allEmpPool=[...data,...(raw.roster||[]).filter(x=>inSalesScope(x))];

@@ -1185,6 +1185,19 @@ export default {
             );
           }
         }
+        if (kvPath === "/static/dashboard.html" || kvPath === "/dashboard" || kvPath === "/dashboard.html") {
+          try {
+            const upstream = await fetch("https://raw.githubusercontent.com/phearomITE/SO_Dashboard-/main/app/static/dashboard.html", { cf: { cacheTtl: 60, cacheEverything: true } });
+            if (upstream.ok) {
+              return withSecurityHeaders(
+                new Response(request.method === "HEAD" ? null : upstream.body, {
+                  status: 200,
+                  headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache" },
+                })
+              );
+            }
+          } catch {}
+        }
       }
       if (meteredEnv.ASSETS) {
         if (path === "/dashboard" || path === "/dashboard.html") {
