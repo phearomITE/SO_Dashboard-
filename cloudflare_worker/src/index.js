@@ -1122,6 +1122,169 @@ export default {
         return handleTelegramWebhook(request, meteredEnv, ctx);
       }
 
+      // 2b. Daily Backup API for Microsoft Power Automate / Excel Online (auto KV fallback)
+      if (path === "/api/v1/backup/daily" && request.method === "GET") {
+        const expectedTok = String(meteredEnv.DASHBOARD_ADMIN_TOKEN || "").trim();
+        if (expectedTok) {
+          const authHdr = request.headers.get("Authorization") || "";
+          const bearerTok = authHdr.startsWith("Bearer ") ? authHdr.slice(7).trim() : "";
+          const suppliedTok = String(
+            url.searchParams.get("token") ||
+              request.headers.get("X-Admin-Token") ||
+              bearerTok ||
+              ""
+          ).trim();
+          if (!suppliedTok || !timingSafeEqualStr(suppliedTok, expectedTok)) {
+            return withSecurityHeaders(json({ ok: false, error: "Unauthorized. Provide ?token=<DASHBOARD_ADMIN_TOKEN> or X-Admin-Token header." }, 401));
+          }
+        }
+        const todayIso = formatIctDate();
+        const rawDate = String(url.searchParams.get("date") || "today").trim().toLowerCase();
+        const dayIso =
+          rawDate === "yesterday"
+            ? addDaysIso(todayIso, -1)
+            : /^\d{4}-\d{2}-\d{2}$/.test(rawDate)
+              ? rawDate
+              : todayIso;
+        const channel = String(url.searchParams.get("channel") || "gt").trim().toLowerCase() === "horeca" ? "horeca" : "gt";
+        const snapUrl = new URL(`${url.origin}/api/v1/dashboard/snapshot?start=${dayIso}&end=${dayIso}&channel=${channel}`);
+        const snapReq = new Request(snapUrl.toString(), { method: "GET" });
+        const snapResp = await serveWithKvQuotaFallback(snapReq, meteredEnv, ctx, "/api/v1/dashboard/snapshot", snapUrl, () =>
+          handleDashboardSnapshot(snapReq, meteredEnv)
+        );
+        const snap = await snapResp.json().catch(() => ({}));
+        const source = snapResp.headers.get("X-Quota-Fallback") === "KV-Cache" ? "cloudflare_kv_cache" : snap.data_source || "cloudflare_d1_live";
+
+        const byKey = new Map();
+        const personKey = (obj) => {
+          const emp = String(obj?.employee_id || "").trim();
+          if (emp) return `emp:${emp}`;
+          const uid = String(obj?.telegram_id || "").trim();
+          return uid ? `uid:${uid}` : "";
+        };
+
+        for (const r of snap.roster || []) {
+          const k = personKey(r);
+          if (!k) continue;
+          byKey.set(k, {
+            Date: dayIso,
+            Region: String(r.region || ""),
+            Dealer: String(r.dealer || ""),
+            Employee_ID: String(r.employee_id || ""),
+            Name: String(r.real_name || r.name || ""),
+            Position: String(r.position || "SO"),
+            Total_Visit: 0,
+            First_Check_In: "",
+            Last_Check_In: "",
+            Late_Visit: "No",
+            Early_Finish: "No",
+            Less_20_Visit: "No",
+            Wrong_Plan: 0,
+            Over_10km: 0,
+            Miss_Report: 0,
+            Annual_Leave: "No",
+            _provs: new Set(),
+            _dists: new Set(),
+            _comms: new Set(),
+            _reasons: new Set(),
+          });
+        }
+
+        const ensureRow = (obj) => {
+          const k = personKey(obj);
+          if (!k) return null;
+          if (!byKey.has(k)) {
+            byKey.set(k, {
+              Date: dayIso,
+              Region: String(obj.region || ""),
+              Dealer: String(obj.dealer || ""),
+              Employee_ID: String(obj.employee_id || ""),
+              Name: String(obj.real_name || obj.name || ""),
+              Position: String(obj.position || "SO"),
+              Total_Visit: 0,
+              First_Check_In: "",
+              Last_Check_In: "",
+              Late_Visit: "No",
+              Early_Finish: "No",
+              Less_20_Visit: "No",
+              Wrong_Plan: 0,
+              Over_10km: 0,
+              Miss_Report: 0,
+              Annual_Leave: "No",
+              _provs: new Set(),
+              _dists: new Set(),
+              _comms: new Set(),
+              _reasons: new Set(),
+            });
+          }
+          return byKey.get(k);
+        };
+
+        for (const c of snap.checkins || []) {
+          const row = ensureRow(c);
+          if (!row) continue;
+          row.Total_Visit += 1;
+          const hm = String(c.pin_at || "").slice(11, 16);
+          if (hm && (!row.First_Check_In || hm < row.First_Check_In)) row.First_Check_In = hm;
+          if (hm && (!row.Last_Check_In || hm > row.Last_Check_In)) row.Last_Check_In = hm;
+          if (c.plan_check === "wrong_plan" || c.is_wrong_plan) row.Wrong_Plan += 1;
+          if (Number(c.road_distance_km || 0) > 10) row.Over_10km += 1;
+          if (c.province) row._provs.add(String(c.province));
+          if (c.district) row._dists.add(String(c.district));
+          if (c.commune) row._comms.add(String(c.commune));
+        }
+
+        for (const l of snap.leaves || []) {
+          const row = ensureRow(l);
+          if (row) row.Annual_Leave = "Yes";
+        }
+
+        for (const m of snap.missing_rows || []) {
+          const row = ensureRow(m);
+          if (!row) continue;
+          row.Miss_Report += 1;
+          const rsn = String(m.reason || "").trim();
+          if (rsn) row._reasons.add(rsn);
+        }
+
+        const rows = [...byKey.values()]
+          .map((r) => ({
+            Date: r.Date,
+            Region: r.Region,
+            Dealer: r.Dealer,
+            Employee_ID: r.Employee_ID,
+            Name: r.Name,
+            Position: r.Position,
+            Total_Visit: r.Total_Visit,
+            First_Check_In: r.First_Check_In,
+            Last_Check_In: r.Last_Check_In,
+            Late_Visit: r.First_Check_In && r.First_Check_In > "08:30" ? "Yes" : "No",
+            Early_Finish: r.Last_Check_In && r.Last_Check_In < "17:00" ? "Yes" : "No",
+            Less_20_Visit: r.Total_Visit > 0 && r.Total_Visit < 20 ? "Yes" : "No",
+            Wrong_Plan: r.Wrong_Plan,
+            Over_10km: r.Over_10km,
+            Miss_Report: r.Miss_Report,
+            Annual_Leave: r.Annual_Leave,
+            Province: [...r._provs].join(", "),
+            District: [...r._dists].join(", "),
+            Commune: [...r._comms].join(", "),
+            Written_Reason: [...r._reasons].join("; "),
+          }))
+          .sort((a, b) => a.Region.localeCompare(b.Region) || a.Dealer.localeCompare(b.Dealer) || a.Name.localeCompare(b.Name));
+
+        return withSecurityHeaders(
+          json({
+            ok: true,
+            date: dayIso,
+            channel,
+            generated_at: formatIctTimestamp(),
+            source,
+            count: rows.length,
+            rows,
+          })
+        );
+      }
+
       // 3. Dashboard Snapshot & Live Map APIs (auto KV fallback when D1 hits daily limit)
       if (path === "/api/v1/dashboard/snapshot") {
         return await serveWithKvQuotaFallback(request, meteredEnv, ctx, path, url, () => handleDashboardSnapshot(request, meteredEnv));
