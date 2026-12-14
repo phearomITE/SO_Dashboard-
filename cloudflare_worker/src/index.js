@@ -159,7 +159,8 @@ function checkEdgeDdosShield(request, env, ctx, path, url) {
   }
 
   if (path.startsWith("/api/v1/auth/")) {
-    const authHit = bumpRateCounter(`${ip}:auth`, now, 25);
+    const authLimit = path === "/api/v1/auth/session" && method === "GET" ? 240 : 25;
+    const authHit = bumpRateCounter(`${ip}:auth:${authLimit}`, now, authLimit);
     if (authHit) {
       DDOS_BANS.set(ip, { until: now + DDOS_BAN_MS, reason: `auth_flood (${authHit}/60s)` });
       notifyDdosAlert(env, ctx, ip, `Auth Flood (${authHit} req/60s)`, path);
@@ -757,10 +758,11 @@ function emptyQuotaFallbackPayload(path, url) {
 }
 
 async function serveWithKvQuotaFallback(request, env, ctx, path, url, handler) {
-  const { exactKey } = buildQuotaFallbackKeys(path, url);
+  const { exactKey, baseKey } = buildQuotaFallbackKeys(path, url);
   const kv = env.SO_CACHE;
   const isGet = request.method.toUpperCase() === "GET";
   const channel = requestSalesChannel(request);
+  const channelBaseKey = channel === HORECA ? `${baseKey}:horeca` : baseKey;
 
   const tryServeKv = async (reason) => {
     if (kv && isGet) {
@@ -781,6 +783,10 @@ async function serveWithKvQuotaFallback(request, env, ctx, path, url, handler) {
             if (cached) sourceTag = "kv-snap-hist";
           }
         }
+      }
+      if (!cached && channelBaseKey !== exactKey) {
+        cached = await kv.get(channelBaseKey).catch(() => null);
+        if (cached) sourceTag = "kv-base";
       }
       if (!cached && channel !== HORECA && path === "/api/v1/admin/roster") {
         const kvRoster = await kv.get("asset:/static/master-so-roster.json").catch(() => null);
@@ -847,8 +853,8 @@ async function serveWithKvQuotaFallback(request, env, ctx, path, url, handler) {
     ) {
       const nowMs = Date.now();
       const lastW = KV_FB_LAST_WRITE.get(exactKey) || 0;
-      const fromKv = Boolean(resp.headers.get("X-Quota-Fallback") || resp.headers.get("X-Snapshot-Cache") === "HIT-KV" || resp.headers.get("X-Perf-Cache") === "HIT-KV");
-      if (!fromKv && nowMs - lastW > 20 * 60 * 1000) {
+      const fromFallback = Boolean(resp.headers.get("X-Quota-Fallback"));
+      if (!fromFallback && nowMs - lastW > 20 * 60 * 1000) {
         if (KV_FB_LAST_WRITE.size > 200) KV_FB_LAST_WRITE.clear();
         KV_FB_LAST_WRITE.set(exactKey, nowMs);
         const clone = resp.clone();
@@ -856,7 +862,12 @@ async function serveWithKvQuotaFallback(request, env, ctx, path, url, handler) {
           .text()
           .then((txt) => {
             if (txt && txt.length > 2 && txt.length < 20_000_000) {
-              return kv.put(exactKey, txt, { expirationTtl: 7 * 86400 }).catch(() => {});
+              const p1 = kv.put(exactKey, txt, { expirationTtl: 7 * 86400 }).catch(() => {});
+              const p2 =
+                channelBaseKey !== exactKey && txt.length < 12_000_000
+                  ? kv.put(channelBaseKey, txt, { expirationTtl: 7 * 86400 }).catch(() => {})
+                  : Promise.resolve();
+              return Promise.all([p1, p2]);
             }
           })
           .catch(() => {});
