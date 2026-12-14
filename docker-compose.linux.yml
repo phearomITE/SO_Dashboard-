@@ -1,4 +1,35 @@
+# Production Docker Compose for Company Linux Server: KHB-KOBO-PRD01 (172.17.1.220)
+# Hardware Profile: 2 vCPU / 8 GB RAM / 100 GB HDD + Host-Managed PostgreSQL 17 (KOBOKHBPRD)
+
 services:
+  redis:
+    image: redis:7.4-alpine
+    container_name: so-redis
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:6379:6379"
+    command:
+      - redis-server
+      - --save
+      - ""
+      - --appendonly
+      - "no"
+      - --maxmemory
+      - 128mb
+      - --maxmemory-policy
+      - allkeys-lru
+    mem_limit: 192m
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
   so-dashboard:
     build:
       context: .
@@ -6,15 +37,23 @@ services:
     container_name: so-dashboard
     restart: unless-stopped
     # Host network lets the container connect directly to PostgreSQL 17 on 127.0.0.1:5432
-    # and listen on 0.0.0.0:${PORT:-8001} behind Nginx.
+    # and Redis on 127.0.0.1:6379, and listen on 0.0.0.0:${PORT:-8001} behind Nginx.
     network_mode: host
+    depends_on:
+      redis:
+        condition: service_healthy
     env_file:
       - .env
     environment:
       - TZ=Asia/Phnom_Penh
       - PORT=${PORT:-8001}
+      - REDIS_URL=${REDIS_URL:-redis://127.0.0.1:6379/0}
+    mem_limit: 2g
+    cpus: "1.5"
     volumes:
       - ./data:/app/data
+      - ./logs:/app/logs
+      - ./scripts:/app/scripts:ro
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:${PORT:-8001}/health', timeout=5)"]
       interval: 30s
