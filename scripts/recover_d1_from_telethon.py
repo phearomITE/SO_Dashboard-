@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 import json
 import math
 import os
@@ -487,7 +488,19 @@ def upload_events(events: list[dict[str, Any]], base_url: str) -> int:
         payload = {"events": batch}
         if i + len(batch) == len(events):
             payload.update(complete=True, received=len(events))
-        resp = http_json(backfill_url, payload, bearer=bearer if has_forwarded else "")
+        try:
+            resp = http_json(backfill_url, payload, bearer=bearer if has_forwarded else "")
+        except HTTPError as exc:
+            if exc.code == 403 and bearer and has_forwarded:
+                try:
+                    detail = json.loads(exc.read(4096)).get("detail", "")
+                except (ValueError, AttributeError):
+                    detail = ""
+                encoded = bearer.split(".")[1]
+                claims = json.loads(base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)))
+                print("Correction authorization rejected by", "the recovery endpoint" if "require the recovery workflow" in detail else "the HTTP gateway")
+                print("GitHub workflow identity:", {key: claims.get(key) for key in ("iss", "aud", "workflow_ref", "ref", "event_name")})
+            raise
         if not resp.get("ok") or resp.get("total") != len(batch):
             raise RuntimeError(f"Backfill did not acknowledge all {len(batch)} events at offset {i}.")
         total_inserted += int(resp.get("inserted") or 0)
