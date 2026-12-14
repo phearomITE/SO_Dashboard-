@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import base64
 import json
 import math
 import os
@@ -174,6 +173,11 @@ async def run_recovery(day_str: str, from_hm: str, to_hm: str, base_url: str, ou
     end_dt = datetime.strptime(f"{day_str} {to_hm}:00", "%Y-%m-%d %H:%M:%S").replace(tzinfo=ICT) + timedelta(minutes=1)
     if start_dt >= end_dt:
         raise ValueError("Recovery start time must be at or before the end time.")
+
+    if do_upload and os.getenv("ACTIONS_ID_TOKEN_REQUEST_URL") and base_url == BASE_URL:
+        backfill_url = f"{base_url}/api/v1/admin/history-recovery/backfill"
+        # Check workflow identity before downloading Telegram photos.
+        send_backfill(backfill_url, {"events": [{"data": {"forwarded_at": "probe"}}]}, workflow_token(backfill_url))
 
     print(f"[1/4] Fetching active groups, roster, dealers from {base_url} ...")
     tg_resp = http_json(f"{base_url}/api/v1/admin/telegram")
@@ -460,6 +464,27 @@ async def run_recovery(day_str: str, from_hm: str, to_hm: str, base_url: str, ou
         upload_events(recovered, base_url)
 
 
+def workflow_token(audience: str) -> str:
+    url = os.environ["ACTIONS_ID_TOKEN_REQUEST_URL"]
+    separator = "&" if "?" in url else "?"
+    return http_json(url + separator + urlencode({"audience": audience}),
+                     bearer=os.environ["ACTIONS_ID_TOKEN_REQUEST_TOKEN"])["value"]
+
+
+def send_backfill(url: str, payload: dict, bearer: str = "") -> Any:
+    try:
+        return http_json(url, payload, bearer=bearer)
+    except HTTPError as exc:
+        if exc.code == 403 and bearer:
+            try:
+                detail = json.loads(exc.read(4096)).get("detail", "")
+            except (ValueError, AttributeError):
+                detail = ""
+            if "require the recovery workflow" in detail:
+                raise RuntimeError(detail[:200]) from None
+        raise
+
+
 def upload_events(events: list[dict[str, Any]], base_url: str) -> int:
     # First trigger Cloudflare KV queue replay (non-fatal if endpoint not yet deployed)
     try:
@@ -479,8 +504,7 @@ def upload_events(events: list[dict[str, Any]], base_url: str) -> int:
         has_forwarded = any(ev["data"].get("forwarded_at") for ev in batch)
         if has_forwarded and oidc_url and oidc_token and base_url == BASE_URL:
             if time.monotonic() >= expires:
-                separator = "&" if "?" in oidc_url else "?"
-                bearer = http_json(oidc_url + separator + urlencode({"audience": backfill_url}), bearer=oidc_token)["value"]
+                bearer = workflow_token(backfill_url)
                 expires = time.monotonic() + 180
         elif has_forwarded:
             # Local recovery can still insert missing records using Telegram origin metadata.
@@ -488,19 +512,7 @@ def upload_events(events: list[dict[str, Any]], base_url: str) -> int:
         payload = {"events": batch}
         if i + len(batch) == len(events):
             payload.update(complete=True, received=len(events))
-        try:
-            resp = http_json(backfill_url, payload, bearer=bearer if has_forwarded else "")
-        except HTTPError as exc:
-            if exc.code == 403 and bearer and has_forwarded:
-                try:
-                    detail = json.loads(exc.read(4096)).get("detail", "")
-                except (ValueError, AttributeError):
-                    detail = ""
-                encoded = bearer.split(".")[1]
-                claims = json.loads(base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)))
-                print("Correction authorization rejected by", "the recovery endpoint" if "require the recovery workflow" in detail else "the HTTP gateway")
-                print("GitHub workflow identity:", {key: claims.get(key) for key in ("iss", "aud", "workflow_ref", "ref", "event_name")})
-            raise
+        resp = send_backfill(backfill_url, payload, bearer=bearer if has_forwarded else "")
         if not resp.get("ok") or resp.get("total") != len(batch):
             raise RuntimeError(f"Backfill did not acknowledge all {len(batch)} events at offset {i}.")
         total_inserted += int(resp.get("inserted") or 0)

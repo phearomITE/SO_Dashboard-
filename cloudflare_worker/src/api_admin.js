@@ -39,7 +39,7 @@ import { clearSnapshotCache, loadDealers } from "./api_dashboard.js";
 import { getD1StorageReport, purgeOldD1Logs } from "./cron.js";
 import { clearHorecaRosterCache, clearTelegramPlanCache, evaluatePinPlan, tgCall } from "./telegram.js";
 import { latestBackupFailure, telegramDeliveryStatus } from "./recovery_diagnostics.js";
-import { isRecoveryWorkflow } from "./recovery_identity.js";
+import { recoveryWorkflowError } from "./recovery_identity.js";
 import { eventSalesChannel, GT, HORECA, horecaGroupInfo, HORECA_GROUP_PREFIX, loadHorecaRoster, prepareHorecaGroupFromEvent, renameHorecaRosterItem, requestSalesChannel, storeHorecaRosterEdit } from "./sales_channel.js";
 import { buildPlanDayRows, isPlanDate, isScheduledPlanMark, planKeys, readPlanDays, readPlanTargetsForDate, savePlanCellEdits, savePlanUpload, validatePlanUpload } from "./plan_store.js";
 
@@ -2927,8 +2927,9 @@ export async function handleAdminRoutes(request, env, path) {
     })) : [];
     if (!events.length) return jsonResp({ ok: true, inserted: 0, total: 0 });
     if (events.length > 200) return errResp("Max 200 events per batch.", 400);
-    if (events.some(ev => ev?.data?.forwarded_at) && !(await isRecoveryWorkflow(request))) {
-      return errResp("Forwarded visit corrections require the recovery workflow.", 403);
+    if (events.some(ev => ev.data?.forwarded_at)) {
+      const error = await recoveryWorkflowError(request);
+      if (error) return errResp(`Forwarded visit corrections require the recovery workflow (${error}).`, 403);
     }
     const stmts = [];
     const groups = new Map();
