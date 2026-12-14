@@ -1,5 +1,5 @@
 // Hybrid Khmer + English Telegram Voice-to-Text (STT) for Written Reasons.
-// Primary: Google Gemini 2.5 Flash (when GEMINI_API_KEY secret is set) — best for Khmer + English code-switching & outdoor noise.
+// Primary: Google Gemini 3.5 Flash Lite (when GEMINI_API_KEY secret is set) — best for Khmer + English code-switching & outdoor noise.
 // Fallback: Cloudflare Workers AI (@cf/openai/whisper-large-v3-turbo, then @cf/openai/whisper) — built-in $0 free tier, no external API key needed.
 
 const MAX_VOICE_DURATION_SEC = 120;
@@ -94,7 +94,7 @@ async function downloadTelegramAudio(env, voiceInfo) {
 async function transcribeWithGemini(env, base64Audio, mimeType) {
   const apiKey = String(env.GEMINI_API_KEY || "").trim();
   if (!apiKey) return null;
-  const model = String(env.GEMINI_STT_MODEL || "gemini-2.5-flash").trim();
+  const model = String(env.GEMINI_STT_MODEL || "gemini-3.5-flash-lite").trim();
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
   const prompt =
