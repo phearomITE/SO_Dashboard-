@@ -444,82 +444,121 @@ html.map-tv body{
 html.map-tv.map-hide-panel body{grid-template-columns:minmax(0,1fr)}
 html.map-tv .top,html.map-tv .foot,html.map-tv #toggleFullMapBtn{display:none!important}
 html.map-tv .main{display:contents!important}
-html.map-tv .filters{grid-column:1/-1;grid-row:1;margin:0!important}
+html.map-tv .filters{
+  grid-column:1/-1;grid-row:1;margin:0!important;
+  display:grid!important;
+  grid-template-columns:repeat(2,minmax(120px,1fr)) repeat(2,minmax(115px,1fr)) minmax(175px,1.5fr) repeat(3,minmax(115px,1fr)) auto!important;
+  align-items:end!important;gap:8px!important;padding:8px 12px!important;
+  border-radius:12px!important;
+}
+html.map-tv .filters .filter,html.map-tv .filters .employee-filter{
+  flex:none!important;width:auto!important;min-width:0!important;max-width:none!important;margin:0!important;
+}
+html.map-tv .filters .filter label{
+  font-size:10.5px!important;font-weight:700!important;color:#475569!important;margin:0 0 4px!important;line-height:1.1!important;
+}
+html.map-tv .filters .filter input,
+html.map-tv .filters .filter select,
+html.map-tv .filters .filter .ss-trigger,
+html.map-tv .filters .clear-map-filters{
+  height:34px!important;min-height:34px!important;margin:0!important;box-sizing:border-box!important;
+  font-size:12.5px!important;border-radius:8px!important;
+}
+html.map-tv .filters .sa-live-controls{display:flex!important;align-items:flex-end!important;margin:0!important}
 html.map-tv .dashboard-status{grid-column:1/-1;grid-row:2;margin:0!important;font-size:clamp(12px,.85vw,17px)}
 html.map-tv .kpis{
   display:grid!important;grid-column:1;grid-row:3;
   grid-template-columns:repeat(6,minmax(0,1fr))!important;
-  gap:clamp(6px,.55vw,12px)!important;margin:0!important;padding:0!important;overflow:visible!important;
+  gap:clamp(6px,.5vw,11px)!important;margin:0!important;padding:0!important;overflow:visible!important;
 }
 html.map-tv .kpis .kpi{
-  width:auto!important;height:auto!important;min-height:0!important;
-  padding:clamp(6px,.6vw,14px) clamp(8px,.7vw,16px)!important;
-  border-radius:11px!important;gap:clamp(6px,.5vw,12px)!important;
+  width:auto!important;height:auto!important;min-height:66px!important;
+  display:flex!important;flex-direction:column!important;justify-content:space-between!important;align-items:flex-start!important;
+  padding:8px 10px!important;border-radius:11px!important;gap:2px!important;
+  border:1px solid #dbe7e1!important;border-top:3px solid #156454!important;
+  background:#ffffff!important;box-shadow:0 2px 6px rgba(15,43,35,.04)!important;
 }
+html.map-tv .kpis .kpi:nth-child(3),
+html.map-tv .kpis .kpi:nth-child(4),
+html.map-tv .kpis .kpi:nth-child(7),
+html.map-tv .kpis .kpi:nth-child(8),
+html.map-tv .kpis .kpi:nth-child(9){border-top-color:#ea580c!important}
+html.map-tv .kpis .kpi:nth-child(6){border-top-color:#6366f1!important}
+html.map-tv .kpis .kpi > div:not(.ico):not(.metric){width:100%!important;display:flex!important;flex-direction:column!important;justify-content:space-between!important;height:100%!important}
+html.map-tv .kpis .kpi .ico,html.map-tv .kpis .coverage .ico{display:none!important}
 html.map-tv .kpis .kpi .label{
-  white-space:nowrap!important;text-overflow:ellipsis!important;overflow:hidden!important;
-  font-size:clamp(11px,.8vw,20px)!important;line-height:1.2!important;color:#263e35;
+  white-space:normal!important;text-overflow:clip!important;overflow:visible!important;
+  font-size:clamp(10.5px,.68vw,17px)!important;font-weight:700!important;line-height:1.2!important;color:#475569!important;
 }
+html.map-tv .kpis .kpi .kpi-detail-link{display:none!important}
 html.map-tv .kpis .kpi .value{
-  font-size:clamp(18px,1.45vw,38px)!important;line-height:1.1!important;
-  margin-top:3px!important;white-space:nowrap!important;display:inline-flex!important;align-items:baseline!important;font-variant-numeric:tabular-nums!important;
+  font-size:clamp(19px,1.42vw,40px)!important;font-weight:800!important;line-height:1.08!important;
+  margin-top:4px!important;white-space:nowrap!important;display:inline-flex!important;align-items:baseline!important;
+  font-variant-numeric:tabular-nums!important;color:#0f3d33!important;letter-spacing:-.02em!important;
 }
-html.map-tv .kpis .coverage{grid-column:span 3!important}
-html.map-tv .kpis .coverage .metric{padding:0 4px!important}
-html.map-tv .kpis .coverage .metric b{font-size:clamp(14px,.95vw,24px)!important;white-space:nowrap!important}
-html.map-tv .kpis .coverage .metric span{font-size:clamp(10px,.72vw,17px)!important}
-html.map-tv.horeca-map .kpis{grid-template-columns:repeat(3,minmax(0,1fr)) minmax(145px,1.5fr)!important}
+html.map-tv .kpis .coverage{
+  grid-column:span 3!important;
+  display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr))!important;
+  flex-direction:unset!important;align-items:center!important;justify-content:stretch!important;
+  padding:6px 6px!important;border-top-color:#0284c7!important;gap:0!important;
+}
+html.map-tv .kpis .coverage .metric{
+  display:flex!important;flex-direction:column!important;align-items:center!important;justify-content:center!important;
+  gap:3px!important;padding:0 5px!important;height:100%!important;border-left:1px solid #e2e8f0!important;
+}
+html.map-tv .kpis .coverage .metric:first-of-type{border-left:0!important}
+html.map-tv .kpis .coverage .metric b{font-size:clamp(13.5px,.9vw,24px)!important;font-weight:800!important;color:#0f3d33!important;white-space:nowrap!important}
+html.map-tv .kpis .coverage .metric span{font-size:clamp(10px,.65vw,16px)!important;font-weight:600!important;color:#64748b!important}
+html.map-tv.horeca-map .kpis{grid-template-columns:repeat(3,minmax(0,1fr)) minmax(180px,1.7fr)!important}
 html.map-tv.horeca-map .kpis .coverage{grid-column:auto!important}
 html.map-tv .sa-map-card{grid-area:4/1;min-height:0!important;height:auto!important;margin:0}
 html.map-tv .sa-map-stage,html.map-tv .side{min-height:0!important;height:auto!important}
 html.map-tv .side{grid-area:3/2/5/3;max-height:none}
-html.map-tv .sa-map-card-head{gap:8px;padding:6px clamp(10px,1vw,20px);flex-wrap:wrap}
-html.map-tv .sa-map-card-title{font-size:clamp(16px,1.25vw,28px)}
+html.map-tv .sa-map-card-head{gap:8px;padding:7px clamp(10px,1vw,20px);flex-wrap:wrap}
+html.map-tv .sa-map-card-title{font-size:clamp(16px,1.2vw,26px);font-weight:800}
 html.map-tv .sa-map-card-title .sa-map-standard-title{display:none}
-html.map-tv .sa-tv-heading{display:inline-flex;align-items:baseline;flex-wrap:wrap;gap:4px 12px}
-html.map-tv .sa-tv-period{font-size:.7em;font-weight:650;color:#465f55}
+html.map-tv .sa-tv-heading{display:inline-flex;align-items:center;flex-wrap:wrap;gap:6px 10px}
+html.map-tv .sa-tv-period{font-size:.66em;font-weight:700;color:#0f5143;background:#e6f4ee;padding:3px 10px;border-radius:999px}
 html.map-tv .sa-map-card-actions{gap:clamp(5px,.45vw,10px)}
 html.map-tv .sa-map-card-actions button,html.map-tv .sa-live-10s-pill{
-  min-height:32px;font-size:clamp(11px,.82vw,18px);
+  min-height:32px;font-size:clamp(11px,.78vw,17px);
 }
-html.map-tv .sa-map-toolbar,html.map-tv .sa-map-btn,html.map-tv .sa-map-footer{font-size:clamp(12px,.82vw,18px)}
-html.map-tv .sa-map-controls button{width:clamp(34px,2.35vw,52px);height:clamp(34px,2.35vw,52px)}
-html.map-tv .sa-emp-list-title,html.map-tv .sa-emp-copy b{font-size:clamp(14px,.98vw,24px)}
-html.map-tv .sa-emp-list-sub,html.map-tv .sa-emp-copy small,html.map-tv .sa-emp-right{font-size:clamp(11px,.78vw,18px)}
+html.map-tv .sa-map-toolbar,html.map-tv .sa-map-btn,html.map-tv .sa-map-footer{font-size:clamp(12px,.78vw,17px)}
+html.map-tv .sa-map-controls button{width:clamp(34px,2.2vw,50px);height:clamp(34px,2.2vw,50px)}
+html.map-tv .sa-emp-list-title,html.map-tv .sa-emp-copy b{font-size:clamp(13.5px,.92vw,22px)}
+html.map-tv .sa-emp-list-sub,html.map-tv .sa-emp-copy small,html.map-tv .sa-emp-right{font-size:clamp(11px,.74vw,17px)}
 html.map-tv .kml-commune-label span{font-size:clamp(13px,1vw,20px);border-color:#fff}
 @media(min-width:1650px){
-  html.map-tv:not(.map-hide-panel) body{grid-template-columns:minmax(0,1fr) clamp(310px,20vw,640px)}
-  html.map-tv:not(.horeca-map) .kpis{grid-template-columns:1.35fr repeat(8,minmax(0,1fr)) minmax(230px,2.2fr)!important}
+  html.map-tv:not(.map-hide-panel) body{grid-template-columns:minmax(0,1fr) clamp(300px,19.5vw,600px)}
+  html.map-tv:not(.horeca-map) .kpis{grid-template-columns:1.28fr repeat(8,minmax(0,1fr)) minmax(235px,2.25fr)!important}
   html.map-tv:not(.horeca-map) .kpis .coverage{grid-column:auto!important}
-  html.map-tv .kpis .kpi .ico{display:grid!important}
-  html.map-tv .kpis .kpi{padding:clamp(7px,.5vw,16px) clamp(8px,.55vw,16px)!important}
-  html.map-tv .kpis .kpi .label{font-size:clamp(11.5px,.72vw,22px)!important}
-  html.map-tv .kpis .kpi .value{font-size:clamp(19px,1.32vw,44px)!important}
-  html.map-tv .kpis .coverage .metric b{font-size:clamp(15px,.88vw,28px)!important}
-  html.map-tv .kpis .coverage .metric span{font-size:clamp(10.5px,.66vw,20px)!important}
+  html.map-tv .kpis .kpi{padding:clamp(7px,.5vw,14px) clamp(9px,.6vw,16px)!important;min-height:clamp(66px,4vw,112px)!important}
+  html.map-tv .kpis .kpi .label{font-size:clamp(11px,.66vw,20px)!important}
+  html.map-tv .kpis .kpi .value{font-size:clamp(20px,1.35vw,44px)!important}
+  html.map-tv .kpis .coverage .metric b{font-size:clamp(14px,.88vw,28px)!important}
+  html.map-tv .kpis .coverage .metric span{font-size:clamp(10px,.62vw,19px)!important}
 }
 @media(min-width:2200px){
   html.map-tv:not(.map-hide-panel) body{grid-template-columns:minmax(0,1fr) clamp(430px,20vw,780px)}
-  html.map-tv .filters .filter{flex:0 0 clamp(145px,6vw,270px);width:clamp(145px,6vw,270px);max-width:none}
-  html.map-tv .filters .filter label{font-size:clamp(15px,.72vw,28px)}
+  html.map-tv .filters .filter label{font-size:clamp(14px,.65vw,24px)!important}
   html.map-tv .filters .filter input,html.map-tv .filters .filter select,html.map-tv .filters .filter .ss-trigger,html.map-tv .filters .clear-map-filters{
-    height:clamp(38px,1.55vw,64px);min-height:38px;font-size:clamp(15px,.71vw,28px);
+    height:clamp(38px,1.5vw,58px)!important;min-height:38px!important;font-size:clamp(14px,.68vw,24px)!important;
   }
-  html.map-tv .kpis .kpi{padding:clamp(10px,.55vw,22px)!important}
-  html.map-tv .kpis .kpi .label{font-size:clamp(18px,.84vw,32px)!important}
-  html.map-tv .kpis .kpi .value{font-size:clamp(32px,1.55vw,60px)!important}
-  html.map-tv .kpis .coverage .metric b{font-size:clamp(18px,1vw,32px)!important}
-  html.map-tv .kpis .coverage .metric span{font-size:clamp(14px,.7vw,26px)!important}
-  html.map-tv .sa-map-card-title{font-size:clamp(25px,1vw,40px)}
+  html.map-tv .kpis .kpi{padding:clamp(10px,.55vw,20px)!important}
+  html.map-tv .kpis .kpi .label{font-size:clamp(16px,.74vw,28px)!important}
+  html.map-tv .kpis .kpi .value{font-size:clamp(32px,1.5vw,56px)!important}
+  html.map-tv .kpis .coverage .metric b{font-size:clamp(18px,.95vw,32px)!important}
+  html.map-tv .kpis .coverage .metric span{font-size:clamp(13px,.66vw,24px)!important}
+  html.map-tv .sa-map-card-title{font-size:clamp(24px,1vw,38px)}
   html.map-tv .sa-map-card-actions button,html.map-tv .sa-live-10s-pill,
   html.map-tv .sa-map-toolbar,html.map-tv .sa-map-btn,html.map-tv .sa-map-footer{
-    font-size:clamp(17px,.72vw,27px);
+    font-size:clamp(16px,.7vw,26px);
   }
   html.map-tv .sa-map-card-actions button,html.map-tv .sa-live-10s-pill{min-height:clamp(36px,1.2vw,52px)}
   html.map-tv .sa-map-controls button{width:clamp(46px,1.5vw,64px);height:clamp(46px,1.5vw,64px);font-size:clamp(20px,.8vw,32px)}
   html.map-tv .sa-map-credit,html.map-tv .sa-map-tz{font-size:inherit}
-  html.map-tv .sa-emp-list-title,html.map-tv .sa-emp-copy b{font-size:clamp(21px,.87vw,34px)}
-  html.map-tv .sa-emp-list-sub,html.map-tv .sa-emp-copy small,html.map-tv .sa-emp-right{font-size:clamp(16px,.65vw,25px)}
+  html.map-tv .sa-emp-list-title,html.map-tv .sa-emp-copy b{font-size:clamp(20px,.85vw,32px)}
+  html.map-tv .sa-emp-list-sub,html.map-tv .sa-emp-copy small,html.map-tv .sa-emp-right{font-size:clamp(15px,.64vw,24px)}
   html.map-tv .sa-emp-item{padding-block:clamp(10px,.45vw,18px)}
   html.map-tv .kml-commune-label span{font-size:clamp(18px,.67vw,28px)}
 }
