@@ -37,8 +37,9 @@ import {
 import { DEALER_REGIONS, isCambodiaCoord, isReporter, normalizePosition } from "./rules.js";
 import { clearSnapshotCache, loadDealers } from "./api_dashboard.js";
 import { getD1StorageReport, purgeOldD1Logs } from "./cron.js";
-import { clearHorecaRosterCache, clearTelegramPlanCache, tgCall } from "./telegram.js";
+import { clearHorecaRosterCache, clearTelegramPlanCache, evaluatePinPlan, tgCall } from "./telegram.js";
 import { latestBackupFailure, telegramDeliveryStatus } from "./recovery_diagnostics.js";
+import { isRecoveryWorkflow } from "./recovery_identity.js";
 import { eventSalesChannel, GT, HORECA, horecaGroupInfo, HORECA_GROUP_PREFIX, loadHorecaRoster, prepareHorecaGroupFromEvent, renameHorecaRosterItem, requestSalesChannel, storeHorecaRosterEdit } from "./sales_channel.js";
 import { buildPlanDayRows, isPlanDate, isScheduledPlanMark, planKeys, readPlanDays, readPlanTargetsForDate, savePlanCellEdits, savePlanUpload, validatePlanUpload } from "./plan_store.js";
 
@@ -2921,11 +2922,18 @@ export async function handleAdminRoutes(request, env, path) {
   }
   if (path === "/api/v1/admin/history-recovery/backfill" && method === "POST") {
     const body = await request.json().catch(() => null);
-    const events = Array.isArray(body?.events) ? body.events : [];
+    const events = Array.isArray(body?.events) ? body.events.map(ev => ({ ...ev,
+      data: typeof ev?.data === "string" ? parseJson(ev.data, {}) : ev?.data || {},
+    })) : [];
     if (!events.length) return jsonResp({ ok: true, inserted: 0, total: 0 });
     if (events.length > 200) return errResp("Max 200 events per batch.", 400);
+    if (events.some(ev => ev?.data?.forwarded_at) && !(await isRecoveryWorkflow(request))) {
+      return errResp("Forwarded visit corrections require the recovery workflow.", 403);
+    }
     const stmts = [];
     const groups = new Map();
+    const forwardedDates = new Set();
+    const forwardedIndexes = [];
     for (const ev of events) {
       const chat = Number(ev.chat || 0);
       const mid = Number(ev.mid || 0);
@@ -2933,12 +2941,40 @@ export async function handleAdminRoutes(request, env, path) {
       const at = String(ev.at || "").trim();
       const kind = String(ev.kind || "").trim();
       if (!chat || !mid || !uid || !at || !kind) continue;
-      const data = typeof ev.data === "string" ? parseJson(ev.data, {}) : ev.data || {};
+      const data = ev.data;
+      const forwardedAt = ev.data?.forwarded_at;
+      if (forwardedAt) {
+        const timestamp = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/;
+        if (!timestamp.test(at) || !timestamp.test(forwardedAt) || at > forwardedAt ||
+            !["telegram_original", "photo_stamp"].includes(data.visit_time_source) ||
+            !["pin", "photo", "form"].includes(kind)) return errResp("Invalid forwarded visit.", 400);
+        forwardedDates.add(at.slice(0, 10));
+        forwardedDates.add(forwardedAt.slice(0, 10));
+        forwardedIndexes.push(stmts.length);
+        if (kind === "pin") {
+          const result = await evaluatePinPlan(env, at.slice(0, 10), data.person, data.geo || {},
+            eventSalesChannel(data), data.outlet_name).catch(() => null);
+          data.plan_check = result?.status || null;
+          data.plan_issue = result?.issue || null;
+        }
+      }
       const group = prepareHorecaGroupFromEvent(db, chat, data);
       if (group) groups.set(chat, group);
+      const correction = forwardedAt ? `
+        ON CONFLICT(chat, mid) DO UPDATE SET uid = excluded.uid, at = excluded.at,
+          data = json_patch(json_remove(so_events_v1.data, '$.route'), excluded.data)
+        WHERE so_events_v1.kind = excluded.kind
+          AND (so_events_v1.at = json_extract(excluded.data, '$.forwarded_at')
+            OR json_extract(so_events_v1.data, '$.forwarded_at') = json_extract(excluded.data, '$.forwarded_at')
+            OR (so_events_v1.uid = excluded.uid AND so_events_v1.at = json_extract(excluded.data, '$.original_at')))
+          AND (json_extract(so_events_v1.data, '$.visit_time_source') IS NOT 'photo_stamp'
+            OR json_extract(excluded.data, '$.visit_time_source') = 'photo_stamp')
+          AND (so_events_v1.uid <> excluded.uid OR so_events_v1.at <> excluded.at
+            OR json_extract(so_events_v1.data, '$.visit_time_source') IS NOT json_extract(excluded.data, '$.visit_time_source')
+            OR json_extract(so_events_v1.data, '$.reply') IS NOT json_extract(excluded.data, '$.reply'))` : "";
       stmts.push(
         db
-          .prepare("INSERT OR IGNORE INTO so_events_v1 (chat, mid, uid, at, kind, data) VALUES (?, ?, ?, ?, ?, ?)")
+          .prepare(`INSERT ${forwardedAt ? "" : "OR IGNORE"} INTO so_events_v1 (chat, mid, uid, at, kind, data) VALUES (?, ?, ?, ?, ?, ?)${correction}`)
           .bind(chat, mid, uid, at, kind, JSON.stringify({ ...data, recovery_source: "telethon" }))
       );
     }
@@ -2947,6 +2983,14 @@ export async function handleAdminRoutes(request, env, path) {
     let inserted = 0;
     for (const r of results.slice(0, stmts.length)) {
       inserted += Number(r?.meta?.changes || 0);
+    }
+    const forwardedWritten = forwardedIndexes.reduce((n, index) => n + Number(results[index]?.meta?.changes || 0), 0);
+    if (forwardedDates.size) {
+      const dates = [...forwardedDates];
+      for (let i = 0; i < dates.length; i += 15) {
+        await Promise.allSettled([clearSnapshotCache(env, GT, dates.slice(i, i + 15)),
+          clearSnapshotCache(env, HORECA, dates.slice(i, i + 15))]);
+      }
     }
     if (body.complete === true) {
       const dates = [...new Set(events.map(ev => String(ev.at || "").slice(0, 10)).filter(isPlanDate))];
@@ -2962,7 +3006,7 @@ export async function handleAdminRoutes(request, env, path) {
         ]);
       }
     }
-    return jsonResp({ ok: true, inserted, total: stmts.length });
+    return jsonResp({ ok: true, inserted: inserted - forwardedWritten, forwarded_written: forwardedWritten, total: stmts.length });
   }
 
   // CCTV Master Map Data (0 D1 reads/writes — stored in KV + static asset fallback)

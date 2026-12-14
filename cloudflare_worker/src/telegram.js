@@ -49,6 +49,7 @@ import { GT, HORECA, horecaGroupInfo, HORECA_GROUP_PREFIX, loadHorecaRoster, res
 import { planKeys, readPlanTargetsForDate } from "./plan_store.js";
 import { recordBackupFailure } from "./recovery_diagnostics.js";
 import { saveWrittenReason, writtenReasonText } from "./written_reasons.js";
+import { forwardedVisit } from "./forwarded_visit.js";
 
 const REASON_THANK_YOU = [
   "សូមអរគុណច្រើនចំពោះការឆ្លើយតបបង🙏♥️",
@@ -475,7 +476,7 @@ async function getPlanRowsForDay(env, dayIso, channel) {
   return entry;
 }
 
-async function evaluatePinPlan(env, dayIso, person, geo, channel, outletName) {
+export async function evaluatePinPlan(env, dayIso, person, geo, channel, outletName) {
   const emp = String(person?.employee || "").trim();
   if (!emp || (!geo?.commune && !geo?.commune_code && !outletName)) return { status: "", issue: "", planned: [], filename: "" };
   const { rows, filename } = await getPlanRowsForDay(env, dayIso, channel);
@@ -1166,13 +1167,13 @@ export async function handleTelegramWebhook(request, env, ctx) {
   }
 
   const chatId = Number(msg.chat.id);
-  const uid = Number(msg.from.id);
-  if (msg.from.is_bot || REMOVED_TELEGRAM_IDS.has(uid)) {
+  const senderId = Number(msg.from.id);
+  if (msg.from.is_bot || REMOVED_TELEGRAM_IDS.has(senderId)) {
     return new Response(JSON.stringify({ ok: true }), { headers: { "Content-Type": "application/json" } });
   }
 
   const text = String(msg.text || msg.caption || "");
-  const atTs = msg.date ? unixToIctTimestamp(msg.date) : formatIctTimestamp();
+  const deliveredAt = msg.date ? unixToIctTimestamp(msg.date) : formatIctTimestamp();
   const db = env.DB;
   let horeca = horecaGroupInfo(msg.chat.title);
 
@@ -1184,7 +1185,7 @@ export async function handleTelegramWebhook(request, env, ctx) {
   }
 
   if (text.trim().startsWith("/")) {
-    if (!horeca) ctx.waitUntil(handleCommand(env, msg, text, atTs));
+    if (!horeca && !msg.forward_origin && !msg.forward_date) ctx.waitUntil(handleCommand(env, msg, text, deliveredAt));
     return new Response(JSON.stringify({ ok: true }), { headers: { "Content-Type": "application/json" } });
   }
 
@@ -1201,6 +1202,14 @@ export async function handleTelegramWebhook(request, env, ctx) {
   const loc = msg.location;
   const coords = loc ? [loc.latitude, loc.longitude] : coordinatesFromText(text);
   const validPin = Boolean(coords && isCambodiaCoord(coords[0], coords[1]));
+  const forward = await forwardedVisit(msg);
+  if (forward && (!forward.uid || REMOVED_TELEGRAM_IDS.has(forward.uid))) {
+    return Response.json({ ok: true });
+  }
+  const uid = forward?.uid || senderId;
+  const atTs = forward?.at || deliveredAt;
+  const name = forward ? forward.name : [msg.from.first_name, msg.from.last_name].filter(Boolean).join(" ").trim();
+  const username = forward ? forward.username : msg.from.username || "";
   // Let Telegram retry a collectible update if neither storage path accepted it.
   const persisted = await (async () => {
       try {
@@ -1215,8 +1224,7 @@ export async function handleTelegramWebhook(request, env, ctx) {
           if (!validPin) return;
         }
 
-        const fullName = [msg.from.first_name, msg.from.last_name].filter(Boolean).join(" ").trim();
-        let person = { uid, employee: "", name: fullName, username: msg.from.username || "", region: horeca?.region || "", dealer: horeca?.dealer || "", position: "SO" };
+        let person = { uid, employee: "", name, username, region: horeca?.region || "", dealer: horeca?.dealer || "", position: "SO" };
         try {
           person = horeca ? await resolveHorecaPerson(db, uid, person, horeca) : await resolvePerson(db, uid, person);
         } catch (pErr) {
@@ -1230,7 +1238,7 @@ export async function handleTelegramWebhook(request, env, ctx) {
         }
 
         if (!horeca && isMorningTalk(text)) {
-          await handleMorningTalk(env, msg, uid, text, atTs, group, channel);
+          if (!forward) await handleMorningTalk(env, msg, uid, text, atTs, group, channel);
           return;
         }
 
@@ -1257,6 +1265,7 @@ export async function handleTelegramWebhook(request, env, ctx) {
           ...(horeca ? { telegram_group_title: msg.chat.title || horeca.title } : {}),
           reply: msg.reply_to_message?.message_id || null,
           album: albumId,
+          ...forward?.data,
         };
 
         let pinRoute = null;
@@ -1293,7 +1302,7 @@ export async function handleTelegramWebhook(request, env, ctx) {
         } else if (isForm(text)) {
           kind = "form";
         } else {
-          if (!writtenReasonText(text)) return;
+          if (forward || !writtenReasonText(text)) return;
           const reasonEvent = {
             chat: chatId, mid: Number(msg.message_id), uid, at: atTs, kind: "written_reason",
             data: { ...data, group: group?.title || msg.chat.title || group?.code || "" },
@@ -1316,7 +1325,9 @@ export async function handleTelegramWebhook(request, env, ctx) {
           await db
             .prepare(
               `INSERT INTO so_events_v1 (chat, mid, uid, at, kind, data) VALUES (?, ?, ?, ?, ?, ?)
-               ON CONFLICT(chat, mid) DO UPDATE SET kind = excluded.kind, data = excluded.data`
+               ON CONFLICT(chat, mid) DO UPDATE SET uid = excluded.uid, at = excluded.at,
+                 kind = excluded.kind, data = excluded.data
+               WHERE json_extract(so_events_v1.data, '$.visit_time_source') IS NOT 'photo_stamp'`
             )
             .bind(chatId, Number(msg.message_id), uid, atTs, kind, JSON.stringify(data))
             .run();
@@ -1333,7 +1344,7 @@ export async function handleTelegramWebhook(request, env, ctx) {
             (kind === "pin" && Date.now() - recentParasolTs < 30 * 60 * 1000));
         if (!horeca && (kind === "pin" || shouldCheckForward)) {
           ctx.waitUntil((async () => {
-            if (kind === "pin") {
+            if (kind === "pin" && !forward) {
               await sendPinOperationalAlerts(env, chatId, msg, uid, atTs, person, group, data, pinRoute, pinDealerKey, pinPlanEval)
                 .catch((error) => console.error("Pin operational alert failed:", error?.message));
             }
@@ -1351,13 +1362,16 @@ export async function handleTelegramWebhook(request, env, ctx) {
           if (fallbackKind && msg.message_id && uid) {
             const fbData = {
               text: text.trim(),
-              person: { uid, employee: "", name: [msg.from?.first_name, msg.from?.last_name].filter(Boolean).join(" ").trim(), username: msg.from?.username || "", region: horeca?.region || "", dealer: horeca?.dealer || "", position: "SO" },
+              person: { uid, employee: "", name, username, region: horeca?.region || "", dealer: horeca?.dealer || "", position: "SO" },
               sales_channel: horeca ? HORECA : GT,
               ...(horeca ? { telegram_group_title: msg.chat.title || horeca.title } : {}),
               reply: msg.reply_to_message?.message_id || null,
               album: msg.media_group_id || null,
               queued_reason: "outer_catch_fallback",
+              ...forward?.data,
             };
+            const photo = Array.isArray(msg.photo) ? msg.photo.at(-1) : msg.document;
+            if (fallbackKind === "photo" && photo?.file_id) fbData.file_id = photo.file_id;
             if (validPin) {
               fbData.lat = Number(coords[0]);
               fbData.lon = Number(coords[1]);

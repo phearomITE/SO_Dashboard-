@@ -265,6 +265,11 @@ export async function handleDashboardSnapshot(request, env) {
     let bestOutlet = String(d.outlet_name || ""),
       bestFormDiff = Infinity;
     for (const m of media) {
+      if (d.reply && Number(d.reply) === m.mid && m.kind === "photo") {
+        bestPhotoMid = m.mid;
+        bestOutlet = m.outlet || bestOutlet;
+        break;
+      }
       const diff = Math.abs(m.ms - pinMs);
       if (diff > 1800 * 1000) continue;
       if (m.kind === "photo" && diff < bestPhotoDiff) {
@@ -343,7 +348,7 @@ export async function handleDashboardSnapshot(request, env) {
       point_order: order,
       activity_status: activityStatus,
       open_map: `https://maps.google.com/maps?q=${lat},${lon}`,
-      telegram_user: username ? `https://t.me/${username}` : `tg://user?id=${uid}`,
+      telegram_user: username ? `https://t.me/${username}` : uid > 0 ? `tg://user?id=${uid}` : "",
       open_image: bestPhotoMid && cid < 0 ? `https://t.me/c/${linkCid}/${bestPhotoMid}` : "",
       image_preview: "",
       open_telegram: cid < 0 ? `https://t.me/c/${linkCid}/${ev.mid}` : "",

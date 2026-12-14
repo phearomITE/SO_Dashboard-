@@ -12,17 +12,21 @@ import json
 import math
 import os
 import re
+import shutil
 import time
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from dotenv import load_dotenv
 from telethon import TelegramClient
 from telethon.sessions import StringSession
+
+from forwarded_visit import capture_stamp, forwarded_photo, hidden_forward_id
 
 ICT = timezone(timedelta(hours=7))
 CAMBODIA_BOUNDS = (9.80, 14.75, 102.30, 107.70)
@@ -73,8 +77,15 @@ def is_form_text(text: str) -> bool:
     return hits >= 2 or ("\n" in t and hits >= 1)
 
 
-def http_json(url: str, payload: dict | None = None, timeout: int = 30) -> Any:
+def outlet_from_form(text: str) -> str:
+    match = re.search(r"^\s*outlet\s+name\s*[:៖]\s*([^\r\n]+)", text, re.IGNORECASE | re.MULTILINE)
+    return match[1].strip() if match else ""
+
+
+def http_json(url: str, payload: dict | None = None, timeout: int = 30, bearer: str = "") -> Any:
     headers = {"User-Agent": "SO-Telethon-Recovery/1.0"}
+    if bearer:
+        headers["Authorization"] = f"Bearer {bearer}"
     data = None
     if payload is not None:
         headers["Content-Type"] = "application/json"
@@ -149,7 +160,8 @@ class CommuneLocator:
         return {"province": "", "district": "", "commune": "", "village": "", "commune_code": ""}
 
 
-async def run_recovery(day_str: str, from_hm: str, to_hm: str, base_url: str, out_path: Path | None, do_upload: bool) -> None:
+async def run_recovery(day_str: str, from_hm: str, to_hm: str, base_url: str, out_path: Path | None,
+                       do_upload: bool, group_code: str = "") -> None:
     load_dotenv(".env")
     required = ("TELETHON_API_ID", "TELETHON_API_HASH", "TELETHON_STRING_SESSION")
     missing = [key for key in required if not os.environ.get(key, "").strip()]
@@ -172,7 +184,7 @@ async def run_recovery(day_str: str, from_hm: str, to_hm: str, base_url: str, ou
         code = str(group.get("code") or "").strip().upper()
         title = str(group.get("title") or "").strip().lower()
         chat_id = int(group.get("chat_id") or 0)
-        if (group.get("active", True) and chat_id and chat_id not in EXCLUDED_CHAT_IDS
+        if (group.get("active", True) and chat_id and chat_id not in EXCLUDED_CHAT_IDS and (not group_code or code == group_code)
                 and title != "test_so" and code != "R9" and not code.startswith("R9-")):
             groups.append(group)
     if not groups:
@@ -225,8 +237,11 @@ async def run_recovery(day_str: str, from_hm: str, to_hm: str, base_url: str, ou
         entity_by_id[int(dlg.id)] = dlg.entity
 
     recovered: list[dict[str, Any]] = []
-    stats = {"groups_scanned": 0, "groups_skipped": 0, "pins": 0, "photos": 0, "forms": 0}
-    last_pin_by_actor: dict[tuple[int, int], tuple[float, float]] = {}
+    stats = {"groups_scanned": 0, "groups_skipped": 0, "pins": 0, "photos": 0, "forms": 0,
+             "forwarded": 0, "photo_stamps": 0, "pins_from_photo_stamp": 0}
+    last_pin_by_actor: dict[tuple[int, int, str], tuple[float, float]] = {}
+    has_tesseract = shutil.which("tesseract") is not None
+    original_senders = {}
 
     for g in groups:
         chat_id = int(g["chat_id"])
@@ -260,11 +275,42 @@ async def run_recovery(day_str: str, from_hm: str, to_hm: str, base_url: str, ou
 
         # Process chronologically so route distances are accurate
         group_msgs.sort(key=lambda pair: (pair[0], pair[1].id))
+        forwarded_photos: dict[int, list[dict]] = {}
+        forwarded_pins = []
         for mdt, msg in group_msgs:
             sender_id = int(msg.sender_id or 0)
             if sender_id <= 0 or sender_id in REMOVED_TELEGRAM_IDS or getattr(msg.sender, "bot", False):
                 continue
             text = str(msg.message or "").strip()
+            origin = msg.fwd_from
+            original_at = mdt
+            original_name = ""
+            original_username = ""
+            if origin:
+                original_at = origin.date.astimezone(ICT) if origin.date else mdt
+                sender_id = int(getattr(origin.from_id, "user_id", 0) or 0)
+                if sender_id in REMOVED_TELEGRAM_IDS or original_at > mdt:
+                    continue
+                if sender_id:
+                    roster_person = roster_by_channel.get(channel, {}).get(sender_id)
+                    if not roster_person and sender_id not in original_senders:
+                        try:
+                            author = await msg.forward.get_sender() if msg.forward else None
+                        except (ValueError, OSError):
+                            author = None
+                        original_senders[sender_id] = author
+                    author = original_senders.get(sender_id)
+                    if getattr(author, "bot", False):
+                        continue
+                    original_name = " ".join(filter(None, (getattr(author, "first_name", ""), getattr(author, "last_name", ""))))
+                    original_username = getattr(author, "username", "") or ""
+                elif origin.from_name:
+                    original_name = origin.from_name.strip()
+                    if not original_name:
+                        continue
+                    sender_id = hidden_forward_id(chat_id, original_name)
+                else:
+                    continue
             geo_media = getattr(msg, "geo", None)
             coords: tuple[float, float] | None = None
             pin_source = ""
@@ -279,10 +325,12 @@ async def run_recovery(day_str: str, from_hm: str, to_hm: str, base_url: str, ou
                     coords = c
                     pin_source = "explicit_coordinates"
 
-            has_photo = bool(msg.photo)
+            has_photo = bool(msg.photo or str(getattr(msg.document, "mime_type", "")).startswith("image/"))
             kind = None
             if coords is not None:
                 kind = "pin"
+            elif origin and has_photo:
+                kind = "photo"
             elif channel == "horeca":
                 continue
             elif has_photo and text:
@@ -304,8 +352,8 @@ async def run_recovery(day_str: str, from_hm: str, to_hm: str, base_url: str, ou
                 p = {
                     "uid": sender_id,
                     "employee": "",
-                    "name": "",
-                    "username": "",
+                    "name": original_name,
+                    "username": original_username,
                     "region": reg,
                     "dealer": dlr,
                     "position": "SO",
@@ -321,15 +369,37 @@ async def run_recovery(day_str: str, from_hm: str, to_hm: str, base_url: str, ou
             }
             if channel == "horeca":
                 data["telegram_group_title"] = str(g.get("title") or getattr(entity, "title", ""))
+            event_at = original_at
+            if origin:
+                data.update(forwarded_at=mdt.strftime("%Y-%m-%d %H:%M:%S"),
+                            original_at=original_at.strftime("%Y-%m-%d %H:%M:%S"), visit_time_source="telegram_original")
+                if kind == "photo":
+                    captured = await capture_stamp(client, msg, original_at, mdt) if has_tesseract else None
+                    if captured:
+                        stats["photo_stamps"] += 1
+                        event_at = captured
+                        data["visit_time_source"] = "photo_stamp"
+                    forwarded_photos.setdefault(sender_id, []).append({
+                        "mid": int(msg.id), "source_mid": origin.saved_from_msg_id,
+                        "at": event_at, "original": original_at,
+                        "stamp": captured, "outlet": outlet_from_form(text),
+                    })
+                    if channel == "horeca":
+                        continue
             if kind == "pin" and coords is not None:
                 lat, lon = coords
                 data["lat"] = lat
                 data["lon"] = lon
                 data["pin_source"] = pin_source
                 data["geo"] = locator.locate(lat, lon)
-                prev = last_pin_by_actor.get((chat_id, sender_id))
-                last_pin_by_actor[(chat_id, sender_id)] = (lat, lon)
-                if prev is not None:
+                scope = (chat_id, sender_id, event_at.date().isoformat())
+                prev = last_pin_by_actor.get(scope)
+                if not origin:
+                    last_pin_by_actor[scope] = (lat, lon)
+                if origin:
+                    forwarded_pins.append({"uid": sender_id, "reply": msg.reply_to_msg_id,
+                                           "original": original_at, "delivered": mdt})
+                elif prev is not None:
                     hv = haversine_km(prev[0], prev[1], lat, lon)
                     km = max(0.01, round(hv if hv < 0.1 else hv * 1.18, 2))
                     data["route"] = {"kind": "outlet_to_outlet", "distance_km": km}
@@ -351,16 +421,27 @@ async def run_recovery(day_str: str, from_hm: str, to_hm: str, base_url: str, ou
             else:
                 stats["forms"] += 1
 
-            recovered.append(
-                {
-                    "chat": chat_id,
-                    "mid": int(msg.id),
-                    "uid": sender_id,
-                    "at": mdt.strftime("%Y-%m-%d %H:%M:%S"),
-                    "kind": kind,
-                    "data": data,
-                }
-            )
+            event = {
+                "chat": chat_id, "mid": int(msg.id), "uid": sender_id,
+                "at": event_at.strftime("%Y-%m-%d %H:%M:%S"), "kind": kind, "data": data,
+            }
+            if origin:
+                stats["forwarded"] += 1
+                if kind == "pin":
+                    forwarded_pins[-1]["event"] = event
+            recovered.append(event)
+        for pin in forwarded_pins:
+            photo = forwarded_photo(pin, forwarded_photos.get(pin["uid"], []))
+            if photo:
+                data = pin["event"]["data"]
+                if channel != "horeca":
+                    data["reply"] = photo["mid"]
+                if photo["outlet"]:
+                    data["outlet_name"] = photo["outlet"]
+                if photo["stamp"] and photo["at"] <= pin["delivered"]:
+                    pin["event"]["at"] = photo["at"].strftime("%Y-%m-%d %H:%M:%S")
+                    data["visit_time_source"] = "photo_stamp"
+                    stats["pins_from_photo_stamp"] += 1
 
     await client.disconnect()
     print(f"[3/4] Scan complete: {stats} | Total events={len(recovered)}")
@@ -387,18 +468,34 @@ def upload_events(events: list[dict[str, Any]], base_url: str) -> int:
         print(f"[KV Replay] Deferred: {exc}")
     print(f"[4/4] Uploading {len(events)} events in batches of 50 to {base_url}/api/v1/admin/history-recovery/backfill ...")
     total_inserted = 0
+    total_forwarded = 0
+    backfill_url = f"{base_url}/api/v1/admin/history-recovery/backfill"
+    oidc_url = os.getenv("ACTIONS_ID_TOKEN_REQUEST_URL", "")
+    oidc_token = os.getenv("ACTIONS_ID_TOKEN_REQUEST_TOKEN", "")
+    bearer, expires = "", 0.0
     for i in range(0, len(events), 50):
         batch = events[i : i + 50]
+        has_forwarded = any(ev["data"].get("forwarded_at") for ev in batch)
+        if has_forwarded and oidc_url and oidc_token and base_url == BASE_URL:
+            if time.monotonic() >= expires:
+                separator = "&" if "?" in oidc_url else "?"
+                bearer = http_json(oidc_url + separator + urlencode({"audience": backfill_url}), bearer=oidc_token)["value"]
+                expires = time.monotonic() + 180
+        elif has_forwarded:
+            # Local recovery can still insert missing records using Telegram origin metadata.
+            batch = [{**ev, "data": {k: v for k, v in ev["data"].items() if k != "forwarded_at"}} for ev in batch]
         payload = {"events": batch}
         if i + len(batch) == len(events):
             payload.update(complete=True, received=len(events))
-        resp = http_json(f"{base_url}/api/v1/admin/history-recovery/backfill", payload)
+        resp = http_json(backfill_url, payload, bearer=bearer if has_forwarded else "")
         if not resp.get("ok") or resp.get("total") != len(batch):
             raise RuntimeError(f"Backfill did not acknowledge all {len(batch)} events at offset {i}.")
         total_inserted += int(resp.get("inserted") or 0)
+        total_forwarded += int(resp.get("forwarded_written") or 0)
         if (i // 50) % 10 == 0 or i + 50 >= len(events):
             print(f"      Batch {i + len(batch)}/{len(events)} -> inserted={total_inserted}")
     print(f"DONE! Total newly inserted into D1: {total_inserted}")
+    print(f"Forwarded records inserted or corrected: {total_forwarded}")
     return total_inserted
 
 
@@ -413,10 +510,13 @@ def run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> No
     if not args.spool_dir:
         if args.catch_up_days:
             parser.error("--catch-up-days needs --spool-dir")
-        asyncio.run(run_recovery(target_day, args.from_hm, args.to_hm, args.base_url, Path(args.out) if args.out else None, args.upload))
+        asyncio.run(run_recovery(target_day, args.from_hm, args.to_hm, args.base_url,
+                                 Path(args.out) if args.out else None, args.upload, args.group_code))
         return
     if not args.upload or args.out:
         parser.error("--spool-dir needs --upload and replaces --out")
+    if args.group_code:
+        parser.error("--group-code applies to a one-time scan without --spool-dir")
     spool = Path(args.spool_dir)
     full_day = (args.from_hm, args.to_hm) == ("00:00", "23:59")
     if args.catch_up_days and (not full_day or args.date != "yesterday"):
@@ -461,6 +561,7 @@ def main() -> None:
     p.add_argument("--date", default="", help="YYYY-MM-DD, 'yesterday', or 'today' (Cambodia ICT)")
     p.add_argument("--from", dest="from_hm", default="06:00")
     p.add_argument("--to", dest="to_hm", default="23:59")
+    p.add_argument("--group-code", default="", type=lambda value: value.strip().upper(), help="Recover one configured reporting group")
     p.add_argument("--base-url", default=BASE_URL)
     p.add_argument("--out", default="")
     p.add_argument("--upload", action="store_true")

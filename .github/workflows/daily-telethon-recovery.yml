@@ -18,10 +18,16 @@ on:
         description: "End time (HH:MM ICT)"
         required: false
         default: "23:59"
+      group_code:
+        description: "Recover one reporting group by code (empty scans all groups)"
+        required: false
 
 jobs:
   recover:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     timeout-minutes: 40
     concurrency:
       group: daily-telethon-recovery
@@ -35,8 +41,13 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install Telethon & python-dotenv
-        run: pip install --no-cache-dir telethon python-dotenv
+      - name: Install Telethon and Timemark OCR dependencies
+        run: |
+          pip install --no-cache-dir telethon python-dotenv Pillow
+          if ! tesseract --list-langs 2>/dev/null | grep -qx eng; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng
+          fi
 
       - name: Run silent Telethon D1 backfill
         env:
@@ -46,6 +57,7 @@ jobs:
           TARGET_DATE: ${{ inputs.target_date || 'yesterday' }}
           FROM_TIME: ${{ inputs.from_time || '00:00' }}
           TO_TIME: ${{ inputs.to_time || '23:59' }}
+          GROUP_CODE: ${{ inputs.group_code || '' }}
         run: |
           for key in TELETHON_API_ID TELETHON_API_HASH TELETHON_STRING_SESSION; do
             if [ -z "${!key}" ]; then
@@ -57,4 +69,5 @@ jobs:
             --date "$TARGET_DATE" \
             --from "$FROM_TIME" \
             --to "$TO_TIME" \
+            --group-code "$GROUP_CODE" \
             --upload
