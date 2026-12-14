@@ -48,7 +48,8 @@ import { getD1StorageReport, purgeOldD1Logs } from "./cron.js";
 import { GT, HORECA, horecaGroupInfo, HORECA_GROUP_PREFIX, loadHorecaRoster, resolveHorecaRosterItem } from "./sales_channel.js";
 import { planKeys, readPlanTargetsForDate } from "./plan_store.js";
 import { recordBackupFailure } from "./recovery_diagnostics.js";
-import { saveWrittenReason, writtenReasonText } from "./written_reasons.js";
+import { findOpenReasonTarget, saveWrittenReason, writtenReasonText } from "./written_reasons.js";
+import { extractTelegramVoice, transcribeTelegramVoice } from "./voice_stt.js";
 import { forwardedVisit } from "./forwarded_visit.js";
 
 const REASON_THANK_YOU = [
@@ -664,6 +665,30 @@ async function acknowledgeWrittenReason(env, msg) {
   const qSettings = await getQuestionSettings(db);
   if (!qSettings.reason_acknowledgement || !(await isAutomationEnabled(db))) return;
   const reply = REASON_THANK_YOU[Math.floor(Math.random() * REASON_THANK_YOU.length)];
+  await sendMessageRetry(env, {
+    chat_id: Number(msg.chat.id),
+    text: reply,
+    reply_to_message_id: msg.message_id,
+    allow_sending_without_reply: true,
+    ...(msg.message_thread_id ? { message_thread_id: msg.message_thread_id } : {}),
+  });
+}
+
+async function acknowledgeVoiceReason(env, msg, transcript, durationSec = 0, skipSettingCheck = false) {
+  if (!skipSettingCheck) {
+    try {
+      const db = env.DB;
+      const qSettings = await getQuestionSettings(db);
+      if (!qSettings.reason_acknowledgement || !(await isAutomationEnabled(db))) return;
+    } catch {
+      // If D1 is temporarily at quota, still confirm the transcribed voice reason
+    }
+  }
+  const durLabel = durationSec > 0 ? ` (${Math.round(durationSec)}s)` : "";
+  const reply =
+    `🎙️ ទទួលបានមូលហេតុពីសំឡេង${durLabel}៖\n` +
+    `"${transcript}"\n` +
+    `សូមអរគុណបង🙏`;
   await sendMessageRetry(env, {
     chat_id: Number(msg.chat.id),
     text: reply,
@@ -1302,7 +1327,60 @@ export async function handleTelegramWebhook(request, env, ctx) {
         } else if (isForm(text)) {
           kind = "form";
         } else {
-          if (forward || !writtenReasonText(text)) return;
+          if (forward) return;
+          const voiceInfo = extractTelegramVoice(msg);
+          if (voiceInfo) {
+            const replyAuthor = msg.reply_to_message?.from;
+            const botId = Number(env.TELEGRAM_BOT_TOKEN?.split(":", 1)[0]);
+            const replyToBot = Boolean(botId && Number(replyAuthor?.id) === botId);
+            const salesGroup = Boolean(group || /\bR[1-8]\s*[-/ ]\s*[A-Z]{2,5}\d+\b/i.test(msg.chat.title || ""));
+            let hasTarget = false;
+            let d1ReadFailed = false;
+            try {
+              hasTarget = Boolean(await findOpenReasonTarget(db, { chat: chatId, uid, at: atTs, reply: data.reply }));
+            } catch {
+              d1ReadFailed = true;
+            }
+            if (!hasTarget && !(d1ReadFailed && (replyToBot || salesGroup))) return;
+
+            ctx.waitUntil((async () => {
+              const stt = await transcribeTelegramVoice(env, voiceInfo);
+              if (!stt?.text) return;
+              const voiceReasonEvent = {
+                chat: chatId,
+                mid: Number(msg.message_id),
+                uid,
+                at: atTs,
+                kind: "written_reason",
+                data: {
+                  ...data,
+                  text: `🎙️ ${stt.text}`,
+                  input_type: "voice",
+                  voice_provider: stt.provider,
+                  voice_duration: stt.duration || voiceInfo.duration || 0,
+                  group: group?.title || msg.chat.title || group?.code || "",
+                },
+              };
+              if (d1ReadFailed) {
+                await queueEventToKv(env, voiceReasonEvent);
+                if (replyToBot) await acknowledgeVoiceReason(env, msg, stt.text, voiceInfo.duration, true).catch(() => {});
+                return;
+              }
+              try {
+                if (await saveWrittenReason(db, voiceReasonEvent)) {
+                  await acknowledgeVoiceReason(env, msg, stt.text, voiceInfo.duration, false).catch(() => {});
+                }
+              } catch {
+                if (replyToBot || salesGroup) {
+                  await queueEventToKv(env, voiceReasonEvent);
+                  if (replyToBot) await acknowledgeVoiceReason(env, msg, stt.text, voiceInfo.duration, true).catch(() => {});
+                }
+              }
+            })().catch((err) => console.error("Voice reason transcription failed:", err?.message)));
+            return;
+          }
+
+          if (!writtenReasonText(text)) return;
           const reasonEvent = {
             chat: chatId, mid: Number(msg.message_id), uid, at: atTs, kind: "written_reason",
             data: { ...data, group: group?.title || msg.chat.title || group?.code || "" },

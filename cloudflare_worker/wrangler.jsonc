@@ -23,6 +23,9 @@
       "id": "3bc028674cea4399abbb9bcaacc6f33d"
     }
   ],
+  "ai": {
+    "binding": "AI"
+  },
   "assets": {
     "directory": "./public",
     "binding": "ASSETS",
