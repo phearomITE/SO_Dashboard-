@@ -567,6 +567,24 @@ html.map-tv .kml-commune-label span{font-size:11.5px;border-color:#fff}
   html.map-tv.horeca-map .kpis .coverage{grid-column:auto!important}
   html.map-tv .side{grid-area:5/1;min-height:220px!important}
 }
+.sa-kl-bar{position:absolute;top:52px;left:12px;right:56px;z-index:650;display:flex;flex-wrap:wrap;align-items:center;gap:5px;padding:6px 8px;border-radius:12px;background:rgba(255,255,255,.94);backdrop-filter:blur(8px);box-shadow:0 4px 16px rgba(15,23,42,.16);border:1px solid rgba(15,23,42,.08);max-width:calc(100% - 76px)}
+.sa-kl-bar[hidden]{display:none!important}
+.sa-kl-chip{display:inline-flex;align-items:center;gap:4px;padding:3px 8px;border-radius:999px;border:1px solid #e2e8f0;background:#fff;color:#1e293b;font-size:11px;font-weight:600;cursor:pointer;transition:all .15s ease;white-space:nowrap;line-height:1.2}
+.sa-kl-chip:hover{background:#f8fafc;border-color:#94a3b8}
+.sa-kl-chip.active{background:var(--kl-bg,#0f766e);color:#fff;border-color:var(--kl-bg,#0f766e)}
+.sa-kl-chip .kl-cnt{opacity:.82;font-weight:700;font-size:10.5px}
+.sa-kl-cov{margin-left:auto;display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;background:#ecfdf5;color:#065f46;border:1px solid #a7f3d0;font-size:11px;font-weight:700;white-space:nowrap}
+.kl-pin-icon{position:relative;display:flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:999px;border:2px solid #fff;box-shadow:0 2px 6px rgba(15,23,42,.38);font-size:12px;line-height:1}
+.kl-pin-icon.kl-covered{box-shadow:0 0 0 3px rgba(16,185,129,.88),0 2px 8px rgba(15,23,42,.42)}
+.kl-pin-badge{position:absolute;top:-6px;right:-7px;background:#0f172a;color:#fff;border:1.5px solid #fff;border-radius:999px;padding:0 4px;font-size:9px;font-weight:800;line-height:13px;min-width:14px;text-align:center}
+.kl-popup{font-family:'DM Sans',sans-serif;min-width:210px;max-width:270px;font-size:12px;color:#0f172a;line-height:1.45}
+.kl-popup-head{display:flex;align-items:center;gap:7px;margin-bottom:6px}
+.kl-popup-ico{width:26px;height:26px;border-radius:999px;display:inline-flex;align-items:center;justify-content:center;font-size:14px;color:#fff;flex-shrink:0}
+.kl-popup-title{font-weight:700;font-size:13px;color:#0f172a}
+.kl-popup-sub{font-size:11px;color:#64748b}
+.kl-popup-cov{margin-top:7px;padding:6px 8px;border-radius:8px;font-size:11.5px;font-weight:600}
+.kl-popup-cov.ok{background:#ecfdf5;color:#065f46;border:1px solid #a7f3d0}
+.kl-popup-cov.miss{background:#fef2f2;color:#991b1b;border:1px solid #fecaca}
 </style></head><body>
 <header class="top"><div class="brand"><img class="brand-logo" src="/static/chip_mong_foodbev.jpg" alt="Chip Mong FoodBev"><div class="title">Sales Live Check-In Tracking</div></div><div><span class="live"><i></i><span id="mode">LIVE</span></span><span id="lastTop">Last refresh: —</span><span class="switch">Real time <b>ON</b></span></div></header>
 <section class="filters sa-filters-live">
@@ -585,10 +603,10 @@ html.map-tv .kml-commune-label span{font-size:11.5px;border-color:#fff}
 <div id="dashboardStatus" class="dashboard-status" role="status" aria-live="polite" hidden></div>
 <section class="kpis"><div class="card kpi"><div class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="10" cy="7" r="4"/><path d="M20 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg></div><div><div class="label">Total All Sale / Checked In</div><div class="value" id="active">0</div></div></div><div class="card kpi"><div class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/></svg></div><div><div class="label">Total Check-Ins <span class="kpi-detail-link">· Detail ↗</span></div><div class="value" id="total">0</div></div></div><div class="card kpi gt-map-kpi"><div class="ico orange"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M12 12v4m0 3h.01"/></svg></div><div><div class="label">Missing Reports</div><div class="value" id="missing">0</div></div></div><div class="card kpi gt-map-kpi"><div class="ico orange"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg></div><div><div class="label">Over 10 km</div><div class="value" id="over10">0</div></div></div><div class="card kpi gt-map-kpi"><div class="ico orange"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11Z"/><path d="m9 12 2 2 4-4"/></svg></div><div><div class="label">Actual Plan</div><div class="value" id="actualPlan">—</div></div></div><div class="card kpi gt-map-kpi"><div class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18M9 15l2 2 4-4"/></svg></div><div><div class="label">Annual Leave</div><div class="value" id="al">0</div></div></div><div class="card kpi gt-map-kpi"><div class="ico orange"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></div><div><div class="label">Late Visit</div><div class="value" id="lateVisit">0</div></div></div><div class="card kpi gt-map-kpi"><div class="ico orange"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l-3 2"/></svg></div><div><div class="label" title="Last check-in before 5:00 PM ICT">Early Finish</div><div class="value" id="earlyFinish">0</div></div></div><div class="card kpi"><div class="ico orange"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 9v4m0 4h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg></div><div><div class="label">Wrong Plan</div><div class="value" id="wrongPlan">0</div></div></div><div class="card kpi coverage"><div class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1 4-10 15.3 15.3 0 0 1 4-10Z"/></svg></div><div class="metric"><b id="pcover">0</b><span>Provinces</span></div><div class="metric"><b id="dcover">0</b><span>Districts</span></div><div class="metric"><b id="ccover">0</b><span>Communes</span></div></div></section>
 <dialog class="kpi-modal" id="kpiModal"><div class="kpi-modal-head"><div><div class="kpi-modal-eyebrow" id="kpiModalEyebrow"></div><h3 id="kpiModalTitle">Details</h3></div><div class="kpi-modal-actions"><input type="search" id="kpiModalSearch" class="kpi-modal-search" placeholder="Search group, outlet, name, location…" hidden><button type="button" id="kpiModalExport" class="kpi-modal-export" hidden>↓ Export CSV</button><button type="button" id="kpiModalClose" class="kpi-modal-close">✕</button></div></div><div class="kpi-modal-body" id="kpiModalBody"></div></dialog>
-<main class="main"><div class="mapwrap sa-map-card"><div class="sa-map-card-head"><div class="sa-map-card-title"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#156454" stroke-width="2" aria-hidden="true"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/></svg><span class="sa-map-standard-title">Check-in map</span><span class="sa-tv-heading"><span id="tvMapTitle"></span><span id="tvMapPeriod" class="sa-tv-period"></span></span></div><div class="sa-map-card-actions"><button type="button" class="sa-map-toggle-btn" id="toggleFiltersBtn">Hide Filters</button><button type="button" class="sa-map-toggle-btn" id="togglePanelBtn">Hide Panel</button><button type="button" class="sa-map-toggle-btn" id="toggleFullMapBtn">⛶ Full Map</button><button type="button" class="sa-map-toggle-btn tv-toggle" id="toggleTvViewBtn" aria-pressed="false">TV View</button><span class="sa-live-10s-pill" id="liveBadge"><i aria-hidden="true"></i><span id="liveBadgeText">Live · 30s</span></span><button type="button" class="sa-refresh-icon-btn" id="refreshNowBtn" title="Refresh check-ins" aria-label="Refresh check-ins">⟳</button></div></div><div class="sa-map-stage"><div id="map"></div><div class="sa-map-toolbar" id="saMapBar" role="group" aria-label="Map type"><span class="sa-layers-icon" aria-hidden="true">◫</span><button type="button" class="sa-map-btn" data-basemap="street" aria-pressed="false">Street</button><button type="button" class="sa-map-btn active" data-basemap="satellite" aria-pressed="true">Satellite</button><button type="button" class="sa-map-btn" data-basemap="areas" aria-pressed="false">Areas</button><label class="sa-dealer-toggle"><input type="checkbox" id="toggleDealers" checked><span>Dealers</span></label><label class="sa-dealer-toggle"><input type="checkbox" id="toggleBoundary" checked><span>Boundary</span></label></div><div class="sa-map-controls" aria-label="Map zoom and fit"><button type="button" id="zoomInBtn" title="Zoom in" aria-label="Zoom in">+</button><button type="button" id="zoomOutBtn" title="Zoom out" aria-label="Zoom out">−</button><button type="button" id="recenterMapBtn" title="Fit visible locations" aria-label="Fit visible locations">⌖</button></div></div><div class="sa-map-footer"><div class="sa-map-legend" aria-label="Map legend"><span><i class="legend-stop"></i>Outlet check-in</span><span><i class="legend-wrong"></i>Wrong plan</span><span><i class="legend-dealer"></i>Dealer origin</span></div><span class="sa-map-credit" id="mapCredit">Esri World Imagery</span><span class="sa-map-tz">Asia/Phnom_Penh</span></div></div><aside class="side"><section class="card panel journey-panel"><div id="employeesListWrap" class="sa-employees-wrap"></div><div id="employeeDetailWrap" hidden><div class="sa-route-top-bar"><button type="button" id="backToEmployeesBtn" class="sa-back-link">← All employees</button></div><div id="employeeProfile" class="sa-route-head-block"></div><section id="employeeReasons" class="sa-written-reasons" aria-live="polite"></section><div id="journeys" class="sa-timeline-wrap"></div><div class="sa-route-foot">Road distances between pins</div></div></section></aside></main>
+<main class="main"><div class="mapwrap sa-map-card"><div class="sa-map-card-head"><div class="sa-map-card-title"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#156454" stroke-width="2" aria-hidden="true"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/></svg><span class="sa-map-standard-title">Check-in map</span><span class="sa-tv-heading"><span id="tvMapTitle"></span><span id="tvMapPeriod" class="sa-tv-period"></span></span></div><div class="sa-map-card-actions"><button type="button" class="sa-map-toggle-btn" id="toggleFiltersBtn">Hide Filters</button><button type="button" class="sa-map-toggle-btn" id="togglePanelBtn">Hide Panel</button><button type="button" class="sa-map-toggle-btn" id="toggleFullMapBtn">⛶ Full Map</button><button type="button" class="sa-map-toggle-btn tv-toggle" id="toggleTvViewBtn" aria-pressed="false">TV View</button><span class="sa-live-10s-pill" id="liveBadge"><i aria-hidden="true"></i><span id="liveBadgeText">Live · 30s</span></span><button type="button" class="sa-refresh-icon-btn" id="refreshNowBtn" title="Refresh check-ins" aria-label="Refresh check-ins">⟳</button></div></div><div class="sa-map-stage"><div id="map"></div><div class="sa-map-toolbar" id="saMapBar" role="group" aria-label="Map type"><span class="sa-layers-icon" aria-hidden="true">◫</span><button type="button" class="sa-map-btn" data-basemap="street" aria-pressed="false">Street</button><button type="button" class="sa-map-btn active" data-basemap="satellite" aria-pressed="true">Satellite</button><button type="button" class="sa-map-btn" data-basemap="areas" aria-pressed="false">Areas</button><label class="sa-dealer-toggle"><input type="checkbox" id="toggleDealers" checked><span>Dealers</span></label><label class="sa-dealer-toggle"><input type="checkbox" id="toggleBoundary" checked><span>Boundary</span></label><label class="sa-dealer-toggle"><input type="checkbox" id="toggleKeyLocations"><span>Key Locations</span></label></div><div class="sa-kl-bar" id="saKlBar" hidden></div><div class="sa-map-controls" aria-label="Map zoom and fit"><button type="button" id="zoomInBtn" title="Zoom in" aria-label="Zoom in">+</button><button type="button" id="zoomOutBtn" title="Zoom out" aria-label="Zoom out">−</button><button type="button" id="recenterMapBtn" title="Fit visible locations" aria-label="Fit visible locations">⌖</button></div></div><div class="sa-map-footer"><div class="sa-map-legend" aria-label="Map legend"><span><i class="legend-stop"></i>Outlet check-in</span><span><i class="legend-wrong"></i>Wrong plan</span><span><i class="legend-dealer"></i>Dealer origin</span></div><span class="sa-map-credit" id="mapCredit">Esri World Imagery</span><span class="sa-map-tz">Asia/Phnom_Penh</span></div></div><aside class="side"><section class="card panel journey-panel"><div id="employeesListWrap" class="sa-employees-wrap"></div><div id="employeeDetailWrap" hidden><div class="sa-route-top-bar"><button type="button" id="backToEmployeesBtn" class="sa-back-link">← All employees</button></div><div id="employeeProfile" class="sa-route-head-block"></div><section id="employeeReasons" class="sa-written-reasons" aria-live="polite"></section><div id="journeys" class="sa-timeline-wrap"></div><div class="sa-route-foot">Road distances between pins</div></div></section></aside></main>
 <footer class="foot"><span>⟳ Live auto-refresh every 10s</span><span>● Data quality: <b id="dq">Loading</b></span><span>▰ Last successful warehouse sync: <b id="wh">—</b></span><span id="rows">0 rows</span></footer>
 <script>
-const $=id=>document.getElementById(id),CAMBODIA_BOUNDS=[[10.35,102.32],[14.69,107.64]],AREA_PALETTE=['#e2eadb','#dce6d4','#e5ecd9','#d8e3cf','#e0e8d7','#dbe5d2','#e3e8d6','#d6e1cd'],imagery=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,updateWhenIdle:true,keepBuffer:2}),street=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,updateWhenIdle:true,keepBuffer:2}),map=L.map('map',{zoomControl:false,attributionControl:false,preferCanvas:true,minZoom:5,maxZoom:19,scrollWheelZoom:true}).fitBounds(CAMBODIA_BOUNDS);map.createPane('boundaries').style.zIndex=350;map.createPane('boundaryLabels').style.zIndex=450;const boundaryRenderer=L.svg({pane:'boundaries'});imagery.addTo(map);let fitLiveMap=animate=>map.fitBounds(CAMBODIA_BOUNDS,{animate});let raw=null,layers=L.layerGroup().addTo(map),roadLayer=L.layerGroup().addTo(map),dealerLayer=L.layerGroup().addTo(map),boundaryLayer=L.layerGroup().addTo(map),boundaryLabelLayer=L.layerGroup().addTo(map),areasLayer=L.layerGroup(),areasLoaded=false,timer=null,loadVersion=0,employeeChoices=[],routeCache=new Map(),roadGeomCache=new Map(),roadRequestVersion=0,routeRequestVersion=0,lastBounds=[],routeLoadKey='',markerByPin=new Map(),focusedPinId=null,pendingAlertFocus=null,lastOpenOutletPin=null,activeBasemap='satellite';const ids=['region','dealer','province','district','commune','employee'],esc=s=>String(s??'').replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]));
+const $=id=>document.getElementById(id),CAMBODIA_BOUNDS=[[10.35,102.32],[14.69,107.64]],AREA_PALETTE=['#e2eadb','#dce6d4','#e5ecd9','#d8e3cf','#e0e8d7','#dbe5d2','#e3e8d6','#d6e1cd'],imagery=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,updateWhenIdle:true,keepBuffer:2}),street=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,updateWhenIdle:true,keepBuffer:2}),map=L.map('map',{zoomControl:false,attributionControl:false,preferCanvas:true,minZoom:5,maxZoom:19,scrollWheelZoom:true}).fitBounds(CAMBODIA_BOUNDS);map.createPane('boundaries').style.zIndex=350;map.createPane('keyLocations').style.zIndex=430;map.createPane('boundaryLabels').style.zIndex=450;const boundaryRenderer=L.svg({pane:'boundaries'});const keyLocCanvas=L.canvas({pane:'keyLocations',padding:0.4});imagery.addTo(map);let fitLiveMap=animate=>map.fitBounds(CAMBODIA_BOUNDS,{animate});let raw=null,layers=L.layerGroup().addTo(map),roadLayer=L.layerGroup().addTo(map),dealerLayer=L.layerGroup().addTo(map),boundaryLayer=L.layerGroup().addTo(map),boundaryLabelLayer=L.layerGroup().addTo(map),keyLocLayer=L.layerGroup().addTo(map),KEY_LOCATIONS_DATA=null,KEY_LOCATIONS_LOADING=null,activeKlCat='all',lastKlCheckins=[],areasLayer=L.layerGroup(),areasLoaded=false,timer=null,loadVersion=0,employeeChoices=[],routeCache=new Map(),roadGeomCache=new Map(),roadRequestVersion=0,routeRequestVersion=0,lastBounds=[],routeLoadKey='',markerByPin=new Map(),focusedPinId=null,pendingAlertFocus=null,lastOpenOutletPin=null,activeBasemap='satellite';const ids=['region','dealer','province','district','commune','employee'],esc=s=>String(s??'').replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]));
 async function ensureAreasLayer(){if(areasLoaded)return;areasLoaded=true;try{const res=await fetch('/static/cambodia-areas.geojson');if(!res.ok)return;const fc=await res.json();L.geoJSON(fc,{pane:'boundaries',style:f=>({color:'#ffffff',weight:1.2,opacity:0.92,fillColor:AREA_PALETTE[(f.properties?.color_idx||0)%AREA_PALETTE.length],fillOpacity:1}),interactive:false}).addTo(areasLayer);(fc.features||[]).forEach(f=>{const c=f.properties?.center,name=f.properties?.name;if(Array.isArray(c)&&name){L.marker(c,{pane:'boundaryLabels',interactive:false,icon:L.divIcon({className:'map-area-name',html:`<span>${esc(name)}</span>`,iconSize:[110,22],iconAnchor:[55,11]})}).addTo(areasLayer)}})}catch{}}
 function setBasemap(name){[imagery,street,areasLayer].forEach(l=>{if(map.hasLayer(l))map.removeLayer(l)});const mapEl=$('map');if(name==='street'){street.addTo(map);mapEl.style.background='#e6ece8';$('mapCredit').textContent='© OpenStreetMap contributors'}else if(name==='areas'){ensureAreasLayer();areasLayer.addTo(map);mapEl.style.background='#eef3ec';$('mapCredit').textContent='Cambodia DoG · OCHA'}else{imagery.addTo(map);mapEl.style.background='#1c2c24';$('mapCredit').textContent='Esri World Imagery';name='satellite'}activeBasemap=name;$('saMapBar')?.querySelectorAll('[data-basemap]').forEach(btn=>{const on=btn.dataset.basemap===name;btn.classList.toggle('active',on);btn.setAttribute('aria-pressed',String(on))})}
 $('zoomInBtn')?.addEventListener('click',()=>map.zoomIn());
@@ -671,7 +689,8 @@ $('zoomOutBtn')?.addEventListener('click',()=>map.zoomOut());
 $('saMapBar')?.addEventListener('click',e=>{const btn=e.target.closest('[data-basemap]');if(btn)setBasemap(btn.dataset.basemap)});
 $('toggleDealers')?.addEventListener('change',e=>{if(e.target.checked){if(!map.hasLayer(dealerLayer))dealerLayer.addTo(map)}else{if(map.hasLayer(dealerLayer))map.removeLayer(dealerLayer)}});
 $('toggleBoundary')?.addEventListener('change',()=>{lastBoundaryKey='';if(raw)render();else renderBoundaryLayer(null)});
-map.on('moveend',updateBoundaryLabelsVisibility);
+$('toggleKeyLocations')?.addEventListener('change',()=>{const on=Boolean($('toggleKeyLocations')?.checked);if(on){ensureKeyLocationsLoaded().then(()=>renderKeyLocationsLayer(lastKlCheckins));}else{keyLocLayer.clearLayers();if($('saKlBar'))$('saKlBar').hidden=true;}});
+map.on('moveend',()=>{updateBoundaryLabelsVisibility();if($('toggleKeyLocations')?.checked&&KEY_LOCATIONS_DATA)renderKeyLocationsLayer(lastKlCheckins,true);});
 const filterMenus=new Map();
 function selectedValues(id){
  return new Set(Array.from($(id).selectedOptions,option=>option.value).filter(Boolean));
@@ -1281,6 +1300,163 @@ function drawRoadRoute(waypoints,hasDealer,journeyList){
   }).catch(()=>{});
 }
 
+async function ensureKeyLocationsLoaded(){
+  if(KEY_LOCATIONS_DATA)return KEY_LOCATIONS_DATA;
+  if(KEY_LOCATIONS_LOADING)return KEY_LOCATIONS_LOADING;
+  KEY_LOCATIONS_LOADING=fetch('/static/cambodia-key-locations.json')
+    .then(r=>r.ok?r.json():null)
+    .then(d=>{if(d&&Array.isArray(d.items))KEY_LOCATIONS_DATA=d;return KEY_LOCATIONS_DATA;})
+    .catch(()=>null);
+  return KEY_LOCATIONS_LOADING;
+}
+
+function klDistKm(lat1,lon1,lat2,lon2){
+  const dLat=(lat2-lat1)*111.32;
+  const dLon=(lon2-lon1)*111.32*Math.cos(((lat1+lat2)*0.5)*Math.PI/180);
+  return Math.sqrt(dLat*dLat+dLon*dLon);
+}
+
+function buildCheckinGrid(checkins){
+  const grid=new Map(),CELL=0.02;
+  for(const c of (checkins||[])){
+    const lat=Number(c.latitude),lon=Number(c.longitude);
+    if(!Number.isFinite(lat)||!Number.isFinite(lon))continue;
+    const gx=Math.floor(lat/CELL),gy=Math.floor(lon/CELL),k=`${gx}:${gy}`;
+    let arr=grid.get(k);if(!arr){arr=[];grid.set(k,arr);}
+    arr.push({lat,lon,name:c.real_name||c.employee_id||'SO',at:String(c.pin_at||'').slice(11,16),outlet:c.outlet_name||''});
+  }
+  return grid;
+}
+
+function evaluateKlCoverage(lat,lon,grid,radiusKm=1.5){
+  const CELL=0.02,gx=Math.floor(lat/CELL),gy=Math.floor(lon/CELL);
+  let hits=0,nearest=null,nearestKm=Infinity;
+  for(let dx=-1;dx<=1;dx++){
+    for(let dy=-1;dy<=1;dy++){
+      const bucket=grid.get(`${gx+dx}:${gy+dy}`);
+      if(!bucket)continue;
+      for(const p of bucket){
+        const d=klDistKm(lat,lon,p.lat,p.lon);
+        if(d<=radiusKm){
+          hits++;
+          if(d<nearestKm){nearestKm=d;nearest=p;}
+        }
+      }
+    }
+  }
+  return {covered:hits>0,hits,nearest,nearestKm};
+}
+
+function renderKeyLocationsLayer(checkins,viewportOnly=false){
+  lastKlCheckins=Array.isArray(checkins)?checkins:[];
+  const on=Boolean($('toggleKeyLocations')?.checked);
+  const bar=$('saKlBar');
+  if(!on){
+    keyLocLayer.clearLayers();
+    if(bar)bar.hidden=true;
+    return;
+  }
+  if(!KEY_LOCATIONS_DATA){
+    if(bar){bar.hidden=false;bar.innerHTML='<span class="sa-kl-chip">Loading 9,152 Key Locations…</span>';}
+    ensureKeyLocationsLoaded().then(()=>{if($('toggleKeyLocations')?.checked)renderKeyLocationsLayer(lastKlCheckins);});
+    return;
+  }
+  const cats=KEY_LOCATIONS_DATA.categories||[];
+  const regions=selectedValues('region'),dealers=selectedValues('dealer');
+  const prov=($('province')?.value||'').trim().toLowerCase();
+  const dist=($('district')?.value||'').trim().toLowerCase();
+  const comm=($('commune')?.value||'').trim().toLowerCase();
+
+  const scoped=[];
+  const catTotals=new Array(cats.length).fill(0);
+  let allTotal=0;
+  for(const it of KEY_LOCATIONS_DATA.items){
+    const [lat,lon,ci,cnt,reg,dlr,pName,dName,cName]=it;
+    if(regions.size&&!regions.has(reg))continue;
+    if(dealers.size&&!dealers.has(dlr))continue;
+    if(prov&&String(pName||'').toLowerCase()!==prov)continue;
+    if(dist&&String(dName||'').toLowerCase()!==dist)continue;
+    if(comm&&String(cName||'').toLowerCase()!==comm)continue;
+    catTotals[ci]+=cnt;
+    allTotal+=cnt;
+    if(activeKlCat==='all'||activeKlCat===cats[ci]?.id){
+      scoped.push(it);
+    }
+  }
+
+  const grid=buildCheckinGrid(lastKlCheckins);
+  let covTotal=0,scopedTotal=0;
+  const enriched=scoped.map(it=>{
+    const cov=evaluateKlCoverage(it[0],it[1],grid,1.5);
+    scopedTotal+=it[3];
+    if(cov.covered)covTotal+=it[3];
+    return {it,cov};
+  });
+
+  if(bar&&!viewportOnly){
+    bar.hidden=false;
+    const covPct=scopedTotal?((covTotal/scopedTotal)*100).toFixed(1):'0.0';
+    let html=`<button type="button" class="sa-kl-chip${activeKlCat==='all'?' active':''}" data-kl-cat="all" style="--kl-bg:#0f766e">All <span class="kl-cnt">${allTotal.toLocaleString()}</span></button>`;
+    cats.forEach((c,idx)=>{
+      if(!catTotals[idx]&&activeKlCat!==c.id)return;
+      html+=`<button type="button" class="sa-kl-chip${activeKlCat===c.id?' active':''}" data-kl-cat="${esc(c.id)}" style="--kl-bg:${c.color}">${c.emoji} ${esc(c.label)} <span class="kl-cnt">${catTotals[idx].toLocaleString()}</span></button>`;
+    });
+    html+=`<span class="sa-kl-cov" title="Key Locations with at least 1 SO check-in within 1.5 km">✅ Covered: ${covTotal.toLocaleString()} / ${scopedTotal.toLocaleString()} (${covPct}%)</span>`;
+    bar.innerHTML=html;
+    bar.querySelectorAll('[data-kl-cat]').forEach(btn=>{
+      btn.addEventListener('click',()=>{
+        activeKlCat=btn.dataset.klCat||'all';
+        renderKeyLocationsLayer(lastKlCheckins,false);
+      });
+    });
+  }
+
+  keyLocLayer.clearLayers();
+  const vb=map.getBounds().pad(0.15);
+  const visible=enriched.filter(({it})=>vb.contains([it[0],it[1]]));
+  const useEmojiIcons=map.getZoom()>=10||visible.length<=280;
+
+  const makePopup=({it,cov})=>{
+    const [lat,lon,ci,cnt,reg,dlr,pName,dName,cName,locName,isExact]=it;
+    const cat=cats[ci]||{emoji:'📍',label:'Location',color:'#0f766e'};
+    const covHtml=cov.covered
+      ?`<div class="kl-popup-cov ok">✅ Covered · ${cov.hits} check-in${cov.hits>1?'s':''} within 1.5 km<br><small>Nearest: ${esc(cov.nearest?.name||'SO')} (${cov.nearestKm.toFixed(2)} km${cov.nearest?.at?' · '+cov.nearest.at:''})</small></div>`
+      :`<div class="kl-popup-cov miss">⚠️ Not covered yet · 0 check-ins within 1.5 km</div>`;
+    return `<div class="kl-popup"><div class="kl-popup-head"><span class="kl-popup-ico" style="background:${cat.color}">${cat.emoji}</span><div><div class="kl-popup-title">${esc(locName||cat.label)}${cnt>1?` (×${cnt})`:''}</div><div class="kl-popup-sub">${esc(cat.id)} · ${esc(reg)} / ${esc(dlr)}</div></div></div><div><b>Area:</b> ${esc(pName)} · ${esc(dName)} · ${esc(cName)}</div><div class="kl-popup-sub">${isExact?'Exact GPS':'Commune key block'} (${lat.toFixed(4)}, ${lon.toFixed(4)})</div>${covHtml}</div>`;
+  };
+
+  for(const entry of visible){
+    const {it,cov}=entry;
+    const [lat,lon,ci,cnt]=it;
+    const cat=cats[ci]||{emoji:'📍',color:'#0f766e'};
+    let marker;
+    if(useEmojiIcons){
+      const badge=cnt>1?`<span class="kl-pin-badge">×${cnt}</span>`:'';
+      marker=L.marker([lat,lon],{
+        pane:'keyLocations',
+        icon:L.divIcon({
+          className:'',
+          html:`<div class="kl-pin-icon${cov.covered?' kl-covered':''}" style="background:${cat.color}">${cat.emoji}${badge}</div>`,
+          iconSize:[24,24],
+          iconAnchor:[12,12],
+        }),
+      });
+    }else{
+      marker=L.circleMarker([lat,lon],{
+        pane:'keyLocations',
+        renderer:keyLocCanvas,
+        radius:cnt>3?6:cnt>1?5:4,
+        color:cov.covered?'#10b981':'#ffffff',
+        weight:cov.covered?2:1,
+        fillColor:cat.color,
+        fillOpacity:0.9,
+      });
+    }
+    marker.bindPopup(()=>makePopup(entry),{maxWidth:290});
+    marker.addTo(keyLocLayer);
+  }
+}
+
 function render(){
  const previouslyOpen=lastOpenOutletPin,inSalesScope=salesFilter(),data=filtered(inSalesScope);
  setDashboardState('');const selectedPaths=new Set(data.map(x=>x.path_id)),routeByPin={},distanceFallback={};layers.clearLayers();roadLayer.clearLayers();dealerLayer.clearLayers();markerByPin.clear();(raw.routes||[]).filter(x=>selectedPaths.has(x.path_id)).forEach(x=>{if(x.is_checkin)routeByPin[x.pin_id]=x});const fallbackPaths={};data.forEach(x=>(fallbackPaths[x.path_id]??=[]).push(x));Object.values(fallbackPaths).forEach(points=>{points.sort((a,b)=>Number(a.point_order)-Number(b.point_order));let previous=raw.dealers.find(d=>d.dealer===points[0]?.dealer&&(!points[0]?.region||d.region===points[0].region))||null;points.forEach(point=>{distanceFallback[point.pin_id]=geoKm(previous,point);if(point.road_distance_km==null&&distanceFallback[point.pin_id]!=null)point._distance_km=distanceFallback[point.pin_id];previous=point})});const empQ0=$('employee').value.trim().toLowerCase(),checkedInCount=new Set(data.map(x=>String(x.telegram_id||x.employee_id))).size,totalAllSaleCount=new Set((raw.roster||[]).filter(x=>inSalesScope(x)&&(!empQ0||`${x.employee_id||''} ${x.real_name||''} ${x.telegram_id||''}`.toLowerCase().includes(empQ0))).map(x=>String(x.employee_id||x.telegram_id))).size;$('active').innerHTML=`<span>${totalAllSaleCount}</span><span style="color:#94a3b8;font-weight:500;">/</span><span style="color:#0f766e;">${checkedInCount}</span>`;$('total').textContent=data.length;renderActualPlan(data,inSalesScope);const missingQuery=$('employee').value.trim().toLowerCase(),scopedMissing=(raw.missing_rows||[]).filter(x=>inSalesScope(x)&&(!missingQuery||`${x.employee_id||''} ${x.real_name||''} ${x.telegram_id||''}`.toLowerCase().includes(missingQuery)));$('missing').textContent=raw.missing_rows?scopedMissing.length:(raw.missing_count??0);$('over10').textContent=data.filter(x=>Number(routeByPin[x.pin_id]?.road_distance_km??x.road_distance_km??distanceFallback[x.pin_id])>10).length;const employeeQuery=$('employee').value.trim().toLowerCase(),leaveRows=(raw.leaves||[]).filter(x=>inSalesScope(x)&&(!employeeQuery||`${x.employee_id} ${x.real_name} ${x.telegram_id}`.toLowerCase().includes(employeeQuery))),leaveIds=new Set(leaveRows.map(x=>String(x.employee_id||x.telegram_id)));$('al').textContent=leaveIds.size;const timingStats=computeDailyTimingStats(data);if($('lateVisit'))$('lateVisit').textContent=timingStats.late.length;if($('earlyFinish'))$('earlyFinish').textContent=timingStats.early.length;if($('wrongPlan'))$('wrongPlan').textContent=data.filter(x=>resolvePlanCheck(x)==='Incorrect').length;const actual={provinces:new Set(data.map(x=>canonicalProvince(x.province,x.commune_code)).filter(Boolean)).size,districts:new Set(data.map(x=>x.district).filter(Boolean)).size,communes:new Set(data.map(x=>x.commune_code||x.commune).filter(Boolean)).size},master={provinces:25,districts:210,communes:1652};$('pcover').innerHTML=`${master.provinces}<span class="slash">/</span><span class="actual">${actual.provinces}</span>`;$('dcover').innerHTML=`${master.districts}<span class="slash">/</span><span class="actual">${actual.districts}</span>`;$('ccover').innerHTML=`${master.communes}<span class="slash">/</span><span class="actual">${actual.communes}</span>`;const bounds=[];
@@ -1398,6 +1574,7 @@ function render(){
  }
  lastBounds=bounds;
  const boundaryBounds=renderBoundaryLayer(profile);
+renderKeyLocationsLayer(data);
  $('rows').textContent=`${data.length.toLocaleString()} check-ins`;
  if(profile&&bounds.length)fitLiveMap=animate=>map.fitBounds(bounds,{padding:[42,42],maxZoom:15,animate});
  else if(boundaryBounds&&boundaryBounds.length)fitLiveMap=animate=>map.fitBounds(boundaryBounds,{padding:[36,36],maxZoom:14,animate});
