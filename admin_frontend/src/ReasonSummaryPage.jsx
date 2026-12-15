@@ -63,6 +63,59 @@ const TrashSvg = () => (
   </svg>
 );
 
+function inferReasonType(row) {
+  if (!row) return "";
+  if (row.reason_type) return row.reason_type;
+  if (row.input_type === "voice") return "Voice";
+  const lines = Array.isArray(row.written_reasons) && row.written_reasons.length
+    ? row.written_reasons
+    : [row.written_reason || row.summary_reason || row.message || ""].filter(
+        (v) => v && v !== "—" && v !== "Awaiting reason",
+      );
+  if (!lines.length && !row.has_written_reason) return "";
+  let hasVoice = false;
+  let hasWrite = false;
+  for (const line of lines) {
+    const s = String(line || "").trim();
+    if (!s || s === "—" || s === "Awaiting reason") continue;
+    if (s.startsWith("🎙️") || s.startsWith("🎙")) hasVoice = true;
+    else hasWrite = true;
+  }
+  if (hasVoice && hasWrite) return "Write & Voice";
+  if (hasVoice) return "Voice";
+  if (hasWrite || row.has_written_reason) return "Write";
+  return "";
+}
+
+function ReasonTypeBadge({ row }) {
+  const type = inferReasonType(row);
+  if (!type) return <span className="sa-muted-text">—</span>;
+  const isVoiceOnly = type === "Voice";
+  const isBoth = type === "Write & Voice";
+  const style = isVoiceOnly
+    ? { background: "#ede9fe", color: "#5b21b6", border: "1px solid #ddd6fe" }
+    : isBoth
+      ? { background: "#dbeafe", color: "#1d4ed8", border: "1px solid #bfdbfe" }
+      : { background: "#dcfce7", color: "#166534", border: "1px solid #bbf7d0" };
+  return (
+    <span
+      style={{
+        ...style,
+        display: "inline-flex",
+        alignItems: "center",
+        gap: "4px",
+        padding: "2px 8px",
+        borderRadius: "999px",
+        fontSize: "12px",
+        fontWeight: 600,
+        whiteSpace: "nowrap",
+      }}
+    >
+      {isVoiceOnly ? "🎙️ Voice" : isBoth ? "✍️ Write & 🎙️ Voice" : "✍️ Write"}
+    </span>
+  );
+}
+
 export default function ReasonSummaryPage({ api, RegionDealerFilters, Metric }) {
   const today = new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Phnom_Penh",
@@ -197,6 +250,7 @@ export default function ReasonSummaryPage({ api, RegionDealerFilters, Metric }) 
         x.dealer,
         x.group,
         x.controller,
+        inferReasonType(x),
         x.summary_reason,
       ]
         .join(" ")
@@ -262,13 +316,14 @@ export default function ReasonSummaryPage({ api, RegionDealerFilters, Metric }) 
     if (view === "replies") {
       downloadCsv(
         `Reason_Summary_${start}_${end}.csv`,
-        ["Date", "Employee ID", "Name", "Region", "Dealer", "Classification", "Category", "Khmer Summary", "English Summary", "Analysis Method", "Status", "Original Reply"],
+        ["Date", "Employee ID", "Name", "Region", "Dealer", "Status (Write/Voice)", "Classification", "Category", "Khmer Summary", "English Summary", "Analysis Method", "Status", "Original Reply"],
         replyItems.map((x) => [
           x.recorded_at,
           x.employee_id,
           x.name,
           x.region,
           x.dealer,
+          inferReasonType(x) || "Write",
           x.is_reason === true ? "Reason" : x.is_reason === false ? "Not a reason" : "Needs review",
           x.category,
           x.summary_km,
@@ -282,7 +337,7 @@ export default function ReasonSummaryPage({ api, RegionDealerFilters, Metric }) 
     }
     downloadCsv(
       `Miss_Report_${start}_${end}.csv`,
-      ["SO Name", "Employee ID", "Telegram ID", "Region", "Dealer", "Group", "Controller", "Total Visit", "Miss Report", "Total Miss", "Written Reason"],
+      ["SO Name", "Employee ID", "Telegram ID", "Region", "Dealer", "Group", "Controller", "Total Visit", "Miss Report", "Total Miss", "Status (Write/Voice)", "Written Reason"],
       filteredMissItems.map((x) => [
         x.name,
         x.employee_id,
@@ -294,6 +349,7 @@ export default function ReasonSummaryPage({ api, RegionDealerFilters, Metric }) 
         x.total_visit,
         x.miss_report_status,
         x.total_miss,
+        inferReasonType(x) || "—",
         x.written_reason || x.summary_reason,
       ]),
     );
@@ -303,7 +359,7 @@ export default function ReasonSummaryPage({ api, RegionDealerFilters, Metric }) 
     if (detailModal === "written") {
       downloadCsv(
         `Written_Reasons_${start}_${end}.csv`,
-        ["SO Name", "Employee ID", "Telegram ID", "Region", "Dealer", "Group", "Controller", "Total Visit", "Total Miss", "Written Reasons"],
+        ["SO Name", "Employee ID", "Telegram ID", "Region", "Dealer", "Group", "Controller", "Total Visit", "Total Miss", "Status (Write/Voice)", "Written Reasons"],
         modalRows.map((x) => [
           x.name,
           x.employee_id,
@@ -314,6 +370,7 @@ export default function ReasonSummaryPage({ api, RegionDealerFilters, Metric }) 
           x.controller,
           x.total_visit,
           x.total_miss,
+          inferReasonType(x) || "Write",
           (x.written_reasons || []).join(" | ") || x.summary_reason,
         ]),
       );
@@ -568,6 +625,7 @@ export default function ReasonSummaryPage({ api, RegionDealerFilters, Metric }) 
                   <th>TOTAL VISIT</th>
                   <th>MISS REPORT</th>
                   <th>TOTAL MISS</th>
+                  <th>STATUS</th>
                   <th>WRITTEN REASON</th>
                   <th>ACTIONS</th>
                 </tr>
@@ -613,6 +671,9 @@ export default function ReasonSummaryPage({ api, RegionDealerFilters, Metric }) 
                         {x.total_miss ?? 0}
                       </span>
                     </td>
+                    <td>
+                      <ReasonTypeBadge row={x} />
+                    </td>
                     <td
                       className="reason-user-summary sa-summary-cell"
                       lang="km"
@@ -645,7 +706,7 @@ export default function ReasonSummaryPage({ api, RegionDealerFilters, Metric }) 
                 ))}
                 {!filteredMissItems.length && !busy && (
                   <tr>
-                    <td colSpan={9} className="empty">
+                    <td colSpan={10} className="empty">
                       No employees match these filters.
                     </td>
                   </tr>
@@ -693,6 +754,7 @@ export default function ReasonSummaryPage({ api, RegionDealerFilters, Metric }) 
                   <th>Time</th>
                   <th>Employee</th>
                   <th>Region / Dealer</th>
+                  <th>Status</th>
                   <th>Classification</th>
                   <th>
                     Summary · {language === "km" ? "Khmer" : language === "en" ? "English" : "Khmer / English"}
@@ -710,6 +772,9 @@ export default function ReasonSummaryPage({ api, RegionDealerFilters, Metric }) 
                     </td>
                     <td>
                       {x.region || "—"} / {x.dealer || "—"}
+                    </td>
+                    <td>
+                      <ReasonTypeBadge row={{ ...x, has_written_reason: true }} />
                     </td>
                     <td>
                       <span className={`status ${x.is_reason === false ? "danger" : ""}`}>
@@ -738,7 +803,7 @@ export default function ReasonSummaryPage({ api, RegionDealerFilters, Metric }) 
                 ))}
                 {!replyItems.length && !busy && (
                   <tr>
-                    <td colSpan={6} className="empty">
+                    <td colSpan={7} className="empty">
                       No employee replies found for these filters.
                     </td>
                   </tr>
@@ -801,6 +866,7 @@ export default function ReasonSummaryPage({ api, RegionDealerFilters, Metric }) 
                       <th>CONTROLLER</th>
                       <th>TOTAL VISIT</th>
                       <th>TOTAL MISS</th>
+                      <th>STATUS</th>
                       <th>WRITTEN REASONS</th>
                       <th>ACTION</th>
                     </tr>
@@ -826,6 +892,9 @@ export default function ReasonSummaryPage({ api, RegionDealerFilters, Metric }) 
                         <td>
                           <span className="sa-miss-num">{x.total_miss}</span>
                         </td>
+                        <td>
+                          <ReasonTypeBadge row={x} />
+                        </td>
                         <td
                           className="sa-written-list"
                           lang={language === "en" ? "en" : "km"}
@@ -848,7 +917,7 @@ export default function ReasonSummaryPage({ api, RegionDealerFilters, Metric }) 
                     ))}
                     {!modalRows.length && (
                       <tr>
-                        <td colSpan={8} className="empty">
+                        <td colSpan={9} className="empty">
                           No written reasons match these filters.
                         </td>
                       </tr>

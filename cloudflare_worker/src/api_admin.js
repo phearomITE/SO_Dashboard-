@@ -1648,6 +1648,7 @@ async function handleMissReport(request, env) {
   }
 
   const reviewMsgs = {};
+  const reviewTypes = {};
   for (const data of Object.values(reviewStates)) {
     if (!data || data.cleared_by_admin === true || data.is_reason === false) continue;
     const dStr = String(data.date || "");
@@ -1658,6 +1659,9 @@ async function handleMissReport(request, env) {
     if (msg) {
       if (!reviewMsgs[pkey]) reviewMsgs[pkey] = [];
       reviewMsgs[pkey].push(msg);
+      if (!reviewTypes[pkey]) reviewTypes[pkey] = new Set();
+      const isVoice = data.input_type === "voice" || msg.startsWith("🎙️") || msg.startsWith("🎙");
+      reviewTypes[pkey].add(isVoice ? "Voice" : "Write");
     }
   }
 
@@ -1708,6 +1712,18 @@ async function handleMissReport(request, env) {
     const writtenCount = hasWritten ? (hasOverride && totalMiss > 0 ? totalMiss : Math.min(totalMiss || writtenLines.length, Math.max(writtenLines.length, 1))) : 0;
     const notWrittenCount = Math.max(0, totalMiss - writtenCount);
     const writtenReason = hasWritten ? writtenLines.join("\n") : totalMiss > 0 ? "Awaiting reason" : "—";
+    let reasonType = "";
+    if (hasWritten) {
+      const types = new Set(hasOverride ? [] : [...(reviewTypes[pkey] || [])]);
+      for (const line of writtenLines) {
+        const s = String(line || "").trim();
+        if (!s) continue;
+        types.add(s.startsWith("🎙️") || s.startsWith("🎙") ? "Voice" : "Write");
+      }
+      if (types.has("Voice") && types.has("Write")) reasonType = "Write & Voice";
+      else if (types.has("Voice")) reasonType = "Voice";
+      else reasonType = "Write";
+    }
 
     const item = {
       employee_id: r.employee,
@@ -1724,6 +1740,7 @@ async function handleMissReport(request, env) {
       early_finish: earlyFinish,
       miss_report_status: hasWritten ? "Written" : totalMiss > 0 ? "Awaiting reason" : "No miss",
       has_written_reason: hasWritten,
+      reason_type: reasonType,
       written_reasons: writtenLines,
       written_reason: writtenReason,
       written_count: writtenCount,
@@ -1733,7 +1750,7 @@ async function handleMissReport(request, env) {
     };
 
     if (searchQ) {
-      const hay = `${item.name} ${item.employee_id} ${item.region} ${item.dealer} ${item.group} ${item.controller} ${item.written_reason}`.toLowerCase();
+      const hay = `${item.name} ${item.employee_id} ${item.region} ${item.dealer} ${item.group} ${item.controller} ${item.reason_type} ${item.written_reason}`.toLowerCase();
       if (!hay.includes(searchQ)) continue;
     }
 
