@@ -121,7 +121,16 @@ export function windowsForDay(isoDate, intervalMinutes = 30) {
 
 export function isMorningTalk(text) {
   const cleaned = String(text || "").replace(/[\u200b\ufeff]/g, "");
-  return /^\s*(?:[*_`~]+\s*)*morning\s+talk\b/im.test(cleaned);
+  if (!cleaned.trim()) return false;
+  // Never misclassify an outlet check-in form as Morning Talk
+  if (/Outlet\s*Nam(?:e)?\s*\\?\s*[:៖：=\-]/i.test(cleaned)) return false;
+  // Match "Morning Talk" anywhere (e.g. "CA2 Morning talk", "Agenda morning Talk", "Morning Talk")
+  if (/\bmorning\s+talk\b/i.test(cleaned)) return true;
+  // Also match Morning Talk attendance sheets ("Attendance (with photo)" / "ATTENDENT" + Date or employee IDs)
+  if (/\battend(?:ance|ent|ant)\b/i.test(cleaned) && (/\bdate\s*[:៖\-]?\s*\d{1,2}[./-]\d{1,2}[./-]20\d{2}\b/i.test(cleaned) || /\bID\s*[:៖\-]\s*\d{6,}/i.test(cleaned))) {
+    return true;
+  }
+  return false;
 }
 
 export function isForm(text) {

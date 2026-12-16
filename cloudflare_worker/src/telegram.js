@@ -901,13 +901,23 @@ async function handleCommand(env, msg, text, atTs) {
       return { region: "Other", dealer: raw || String(g.id) };
     };
 
-    const byRegion = new Map();
-    let totalSent = 0;
+    const byDealer = new Map();
     for (const g of activeGroups) {
       const { region, dealer } = parseRegDealer(g);
+      const dk = `${region}|${dealer}`;
+      const hit = sentByChat.get(Number(g.id)) || null;
+      if (!byDealer.has(dk)) {
+        byDealer.set(dk, { region, dealer, hit });
+      } else if (hit && !byDealer.get(dk).hit) {
+        byDealer.get(dk).hit = hit;
+      }
+    }
+
+    const byRegion = new Map();
+    let totalSent = 0;
+    for (const { region, dealer, hit } of byDealer.values()) {
       if (!byRegion.has(region)) byRegion.set(region, { sent: [], missing: [] });
       const bucket = byRegion.get(region);
-      const hit = sentByChat.get(Number(g.id));
       if (hit) {
         totalSent += 1;
         bucket.sent.push(hit.at ? `${dealer} (${hit.at})` : dealer);
@@ -916,7 +926,7 @@ async function handleCommand(env, msg, text, atTs) {
       }
     }
 
-    const totalGroups = activeGroups.length;
+    const totalGroups = byDealer.size;
     const totalMissing = Math.max(0, totalGroups - totalSent);
     const pct = totalGroups ? ((totalSent / totalGroups) * 100).toFixed(1) : "0.0";
     const sortedRegions = [...byRegion.keys()].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
@@ -1341,7 +1351,7 @@ export async function handleTelegramWebhook(request, env, ctx) {
         }
 
         if (!horeca && isMorningTalk(text)) {
-          if (!forward) await handleMorningTalk(env, msg, uid, text, atTs, group, channel);
+          await handleMorningTalk(env, msg, uid, text, atTs, group, channel);
           return;
         }
 
