@@ -141,37 +141,67 @@ export function canonicalBuCode(code) {
 export function buildMasterCodeIndex(masterItems) {
   const byExact = new Map();
   const byCompact = new Map();
+  const byPhysLoc = new Map();
+  const suffixCounts = new Map();
+  const bySuffix = new Map();
+
   for (const it of masterItems || []) {
     const raw = String(it.asset_code || "").trim().toUpperCase();
-    if (!raw) continue;
-    byExact.set(raw, it);
-    const compact = normalizeAssetKey(raw);
-    if (compact) byCompact.set(compact, it);
+    if (raw) {
+      byExact.set(raw, it);
+      const compact = normalizeAssetKey(raw);
+      if (compact) byCompact.set(compact, it);
+      const dashIdx = raw.indexOf("-");
+      if (dashIdx > 0 && dashIdx < raw.length - 3) {
+        const suf = raw.slice(dashIdx + 1);
+        suffixCounts.set(suf, (suffixCounts.get(suf) || 0) + 1);
+        bySuffix.set(suf, it);
+      }
+    }
+    const phys = normalizeAssetKey(it.physical_location);
+    if (phys && phys.length >= 6 && !byPhysLoc.has(phys)) {
+      byPhysLoc.set(phys, it);
+    }
   }
-  return { byExact, byCompact };
+  for (const [suf, cnt] of suffixCounts.entries()) {
+    if (cnt > 1) bySuffix.delete(suf);
+  }
+  return { byExact, byCompact, byPhysLoc, bySuffix };
 }
 
 export function matchDetailToMaster(detail, index) {
   if (!detail || !index) return null;
   const raw = String(detail.code_no || "").trim().toUpperCase();
-  if (!raw) return null;
-  if (index.byExact.has(raw)) return index.byExact.get(raw);
-  const compact = normalizeAssetKey(raw);
-  if (index.byCompact.has(compact)) return index.byCompact.get(compact);
-  // Handle single-digit trailing number e.g. CMI-CMC4-3 -> CMI-CMC4-03
-  const padMatch = raw.match(/^(.*-)(\d)$/);
-  if (padMatch) {
-    const padded = `${padMatch[1]}0${padMatch[2]}`;
-    if (index.byExact.has(padded)) return index.byExact.get(padded);
-    const padCompact = normalizeAssetKey(padded);
-    if (index.byCompact.has(padCompact)) return index.byCompact.get(padCompact);
+  if (raw) {
+    if (index.byExact.has(raw)) return index.byExact.get(raw);
+    const compact = normalizeAssetKey(raw);
+    if (index.byCompact.has(compact)) return index.byCompact.get(compact);
+    // Handle single-digit trailing number e.g. CMI-CMC4-3 -> CMI-CMC4-03
+    const padMatch = raw.match(/^(.*-)(\d)$/);
+    if (padMatch) {
+      const padded = `${padMatch[1]}0${padMatch[2]}`;
+      if (index.byExact.has(padded)) return index.byExact.get(padded);
+      const padCompact = normalizeAssetKey(padded);
+      if (index.byCompact.has(padCompact)) return index.byCompact.get(padCompact);
+    }
+    // Handle CMI-RT-03 -> CMI-CRT-03 alias
+    if (raw.startsWith("CMI-RT-")) {
+      const alt = raw.replace(/^CMI-RT-/, "CMI-CRT-");
+      if (index.byExact.has(alt)) return index.byExact.get(alt);
+      const altCompact = normalizeAssetKey(alt);
+      if (index.byCompact.has(altCompact)) return index.byCompact.get(altCompact);
+    }
+    // Handle unique suffix match across BU prefix rename e.g. KHB-PH01-09 -> CMTR-PH01-09
+    const dashIdx = raw.indexOf("-");
+    if (dashIdx > 0 && dashIdx < raw.length - 3) {
+      const suf = raw.slice(dashIdx + 1);
+      if (index.bySuffix?.has(suf)) return index.bySuffix.get(suf);
+    }
   }
-  // Handle CMI-RT-03 -> CMI-CRT-03 alias
-  if (raw.startsWith("CMI-RT-")) {
-    const alt = raw.replace(/^CMI-RT-/, "CMI-CRT-");
-    if (index.byExact.has(alt)) return index.byExact.get(alt);
-    const altCompact = normalizeAssetKey(alt);
-    if (index.byCompact.has(altCompact)) return index.byCompact.get(altCompact);
+  // Handle physical location match e.g. WH09-CAM 26 -> CMTR-WH09-26
+  const locKey = normalizeAssetKey(detail.location);
+  if (locKey && locKey.length >= 6 && index.byPhysLoc?.has(locKey)) {
+    return index.byPhysLoc.get(locKey);
   }
   return null;
 }

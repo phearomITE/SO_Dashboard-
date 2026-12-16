@@ -259,20 +259,23 @@ export default function CctvOverviewPage({ onOpenMap }) {
     return attendanceReports[attendanceReports.length - 1];
   }, [attendanceReports, selectedReportId]);
 
-  // Map Detail issues from active Daily Report by master asset_code & by sub-location
-  const dailyIssueByCode = useMemo(() => {
+  // Map Detail issues from active Daily Report by master asset_code & track any unmatched Detail rows
+  const { dailyIssueByCode, unmatchedDailyDetails } = useMemo(() => {
     const map = new Map();
-    if (!activeDailyReport?.details) return map;
+    const unmatched = [];
+    if (!activeDailyReport?.details) return { dailyIssueByCode: map, unmatchedDailyDetails: unmatched };
     for (const d of activeDailyReport.details) {
       const matched = matchDetailToMaster(d, masterCodeIndex);
       if (matched?.asset_code) {
         map.set(matched.asset_code.toUpperCase(), d);
+      } else {
+        unmatched.push(d);
       }
       if (d.code_no) {
         map.set(String(d.code_no).trim().toUpperCase(), d);
       }
     }
-    return map;
+    return { dailyIssueByCode: map, unmatchedDailyDetails: unmatched };
   }, [activeDailyReport, masterCodeIndex]);
 
   // Chart data for Daily Progress Visualization (Total Cameras, Working, Not Working)
@@ -441,6 +444,23 @@ export default function CctvOverviewPage({ onOpenMap }) {
       bySite.set(sk, sRec);
     }
 
+    const isUnfiltered =
+      dateFilter === "ALL" &&
+      statusFilter === "ALL" &&
+      buFilter === "ALL" &&
+      subLocationFilter === "ALL" &&
+      inspectedByFilter === "ALL" &&
+      provinceFilter === "ALL" &&
+      districtFilter === "ALL" &&
+      communeFilter === "ALL" &&
+      !assetCodeFilter.trim();
+
+    const extraUnmatched = isUnfiltered ? unmatchedDailyDetails.length : 0;
+    if (extraUnmatched > 0) {
+      notWorking += extraUnmatched;
+      working = Math.max(0, working - extraUnmatched);
+    }
+
     const total = filtered.length;
     const pct = total ? ((working / total) * 100).toFixed(1) : "0.0";
     const buData = [...byBu.values()].sort((a, b) => b.total - a.total);
@@ -470,7 +490,7 @@ export default function CctvOverviewPage({ onOpenMap }) {
       allSites,
       pieData,
     };
-  }, [filtered, dailyIssueByCode]);
+  }, [filtered, dailyIssueByCode, unmatchedDailyDetails, dateFilter, statusFilter, buFilter, subLocationFilter, inspectedByFilter, provinceFilter, districtFilter, communeFilter, assetCodeFilter]);
 
   // Sorted & filtered sites for Sub-Location Health Summary
   const displayedSites = useMemo(() => {
