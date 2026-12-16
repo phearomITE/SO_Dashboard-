@@ -271,47 +271,94 @@ export default function PerformanceCommuneProgressPage({ onSwitchSubPage, onOpen
   };
 
   const handleExportExcel = () => {
-    const sheets = [
+    const hdrStyle = { bg: "#1E293B", color: "#FFFFFF", bold: true, align: "center" };
+    const titleStyle = { bg: "#0F766E", color: "#FFFFFF", bold: true, align: "left", fontSize: 13 };
+
+    // Sheet 1: Summary by Dealer (styled like dashboard)
+    const sumHeaders = ["#", "Region", "Dealer", "Province", "Districts", "Commune Cover", "Commune Actual", "Not Visited", "Progress %", "Total Visits", "Active SOs"];
+    const sumTitleRow = sumHeaders.map((_, idx) => ({
+      v: idx === 0 ? `Progress Commune · Priority 516 Summary by Dealer (${start} to ${end})` : "",
+      ...titleStyle,
+    }));
+    const sumHdrRow = sumHeaders.map((h) => ({ v: h, ...hdrStyle }));
+    const sumBody = summaryRows.map((r, idx) => {
+      const bg = idx % 2 === 0 ? "#FFFFFF" : "#F8FAFC";
+      const pctBg = r.progress_pct >= 80 ? "#DCFCE7" : r.progress_pct >= 40 ? "#DBEAFE" : "#FEF3C7";
+      const pctColor = r.progress_pct >= 80 ? "#166534" : r.progress_pct >= 40 ? "#1D4ED8" : "#92400E";
+      return [
+        { v: idx + 1, bg, align: "center", numFmt: "int" },
+        { v: r.region, bg, bold: true, align: "center" },
+        { v: r.dealer, bg, bold: true, align: "center" },
+        { v: r.province, bg },
+        { v: r.districts, bg, align: "center", numFmt: "int" },
+        { v: r.commune_cover, bg: "#DBEAFE", color: "#1E40AF", bold: true, align: "center", numFmt: "int" },
+        { v: r.commune_actual, bg: "#DCFCE7", color: "#166534", bold: true, align: "center", numFmt: "int" },
+        { v: r.not_visited, bg: r.not_visited > 0 ? "#FEE2E2" : bg, color: r.not_visited > 0 ? "#991B1B" : "#64748B", bold: r.not_visited > 0, align: "center", numFmt: "int" },
+        { v: `${r.progress_pct}%`, bg: pctBg, color: pctColor, bold: true, align: "center" },
+        { v: r.total_visits, bg, bold: true, align: "center", numFmt: "int" },
+        { v: r.visited_so_count, bg, align: "center", numFmt: "int" },
+      ];
+    });
+    const sumTotalRow = [
+      { v: "", bg: "#E2E8F0", bold: true },
+      { v: "TOTAL", bg: "#E2E8F0", bold: true, align: "center" },
+      { v: `${summaryRows.length} Dealers`, bg: "#E2E8F0", bold: true, align: "center" },
+      { v: "", bg: "#E2E8F0", bold: true },
+      { v: "", bg: "#E2E8F0", bold: true },
+      { v: totals.cover, bg: "#BFDBFE", color: "#1E3A8A", bold: true, align: "center", numFmt: "int" },
+      { v: totals.actual, bg: "#BBF7D0", color: "#14532D", bold: true, align: "center", numFmt: "int" },
+      { v: totals.notVisited, bg: "#FECACA", color: "#7F1D1D", bold: true, align: "center", numFmt: "int" },
+      { v: `${totals.pct}%`, bg: "#CCFBF1", color: "#115E59", bold: true, align: "center" },
+      { v: totals.visits, bg: "#E2E8F0", bold: true, align: "center", numFmt: "int" },
+      { v: totals.soCount, bg: "#E2E8F0", bold: true, align: "center", numFmt: "int" },
+    ];
+
+    // Sheet 2: Priority 516 Communes Detail (styled like dashboard)
+    const detHeaders = ["#", "Region", "Dealer", "Province", "District", "Commune", "Code", "Grade", "Commune Cover", "Commune Actual", "Status", "Total Visits", "Visited By (SOs)", "Last Visit"];
+    const detTitleRow = detHeaders.map((_, idx) => ({
+      v: idx === 0 ? `Priority 516 Communes Detail (${start} to ${end})` : "",
+      ...titleStyle,
+    }));
+    const detHdrRow = detHeaders.map((h) => ({ v: h, ...hdrStyle }));
+    const detBody = filteredRows.map((r, idx) => {
+      const bg = idx % 2 === 0 ? "#FFFFFF" : "#F8FAFC";
+      const g = String(r.grade || "");
+      const gBg = g.startsWith("A") ? "#DCFCE7" : g === "B" ? "#DBEAFE" : "#FEF3C7";
+      const gColor = g.startsWith("A") ? "#166534" : g === "B" ? "#1D4ED8" : "#92400E";
+      return [
+        { v: idx + 1, bg, align: "center", numFmt: "int" },
+        { v: r.region, bg, bold: true, align: "center" },
+        { v: r.dealer, bg, bold: true, align: "center" },
+        { v: r.province, bg },
+        { v: r.district, bg },
+        { v: r.commune, bg, bold: true },
+        { v: r.com_code, bg, align: "center" },
+        { v: g || "—", bg: gBg, color: gColor, bold: true, align: "center" },
+        { v: r.commune_cover, bg: "#DBEAFE", color: "#1E40AF", bold: true, align: "center", numFmt: "int" },
+        { v: r.commune_actual, bg: r.commune_actual ? "#DCFCE7" : bg, color: r.commune_actual ? "#166534" : "#94A3B8", bold: true, align: "center", numFmt: "int" },
+        { v: r.status, bg: r.visited ? "#DCFCE7" : "#FEE2E2", color: r.visited ? "#166534" : "#991B1B", bold: true, align: "center" },
+        { v: r.total_visits, bg, bold: r.total_visits > 0, align: "center", numFmt: "int" },
+        { v: r.visited_by || "—", bg, color: r.visited_by ? "#0F172A" : "#94A3B8" },
+        { v: r.last_visit || "—", bg, align: "center", color: r.last_visit ? "#0F172A" : "#94A3B8" },
+      ];
+    });
+
+    downloadXlsx(`Progress_Commune_Priority_516_${start}_${end}.xlsx`, [
       {
         name: "Summary by Dealer",
-        title: `Progress Commune — Priority 516 Summary (${start} to ${end})`,
-        headers: ["Region", "Dealer", "Province", "Districts", "Commune Cover", "Commune Actual", "Not Visited", "Progress %", "Total Visits", "Active SOs"],
-        rows: summaryRows.map((r) => [
-          r.region,
-          r.dealer,
-          r.province,
-          r.districts,
-          r.commune_cover,
-          r.commune_actual,
-          r.not_visited,
-          `${r.progress_pct}%`,
-          r.total_visits,
-          r.visited_so_count,
-        ]),
+        rows: [sumTitleRow, sumHdrRow, ...sumBody, sumTotalRow],
+        merges: [{ r1: 0, c1: 0, r2: 0, c2: sumHeaders.length - 1 }],
+        colWidths: [6, 10, 12, 24, 11, 16, 16, 13, 13, 14, 12],
+        freeze: { row: 2, col: 3 },
       },
       {
         name: "Priority 516 Communes",
-        title: `Priority 516 Communes Visit Progress (${start} to ${end})`,
-        headers: ["#", "Region", "Dealer", "Province", "District", "Commune", "Code", "Grade", "Commune Cover", "Commune Actual", "Status", "Total Visits", "Visited By (SOs)", "Last Visit"],
-        rows: filteredRows.map((r, i) => [
-          i + 1,
-          r.region,
-          r.dealer,
-          r.province,
-          r.district,
-          r.commune,
-          r.com_code,
-          r.grade,
-          r.commune_cover,
-          r.commune_actual,
-          r.status,
-          r.total_visits,
-          r.visited_by || "—",
-          r.last_visit || "—",
-        ]),
+        rows: [detTitleRow, detHdrRow, ...detBody],
+        merges: [{ r1: 0, c1: 0, r2: 0, c2: detHeaders.length - 1 }],
+        colWidths: [6, 9, 11, 20, 20, 24, 10, 9, 15, 16, 13, 13, 32, 18],
+        freeze: { row: 2, col: 6 },
       },
-    ];
-    downloadXlsx(`Progress_Commune_Priority_516_${start}_${end}.xlsx`, sheets);
+    ]);
   };
 
   return (

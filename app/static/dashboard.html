@@ -1084,8 +1084,8 @@ function locateOfficialCommune(lat,lon){
       for(let k=0;k<rec.r.length;k++)if(pipFlatRing(x,y,rec.r[k]))return rec;
     }
   }
-  // Border-road tolerance (~200m / 0.002 deg): snap pins sitting on a road/gap between adjacent commune polygons
-  const PAD=0.002,MAX_SQ=PAD*PAD;
+  // Border-road tolerance (~500m / 0.0045 deg): snap pins within 500m of a commune boundary line
+  const PAD=0.0045,MAX_SQ=PAD*PAD;
   let best=null,bestSq=MAX_SQ;
   for(let i=0;i<OFFICIAL_COMMUNES.length;i++){
     const rec=OFFICIAL_COMMUNES[i],b=rec.b;
