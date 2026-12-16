@@ -1060,6 +1060,20 @@ function canonicalProvince(raw,code){
 }
 let OFFICIAL_COMMUNES=null,OFFICIAL_COMMUNES_LOADING=null;
 function pipFlatRing(px,py,flat){let inside=false,n=flat.length>>1,j=n-1;for(let i=0;i<n;i++){const xi=flat[i*2],yi=flat[i*2+1],xj=flat[j*2],yj=flat[j*2+1];if(((yi>py)!==(yj>py))&&(px<(xj-xi)*(py-yi)/((yj-yi)||1e-12)+xi))inside=!inside;j=i;}return inside}
+function pointToRingDistSq(px,py,flat){
+  let minSq=Infinity;
+  const n=flat.length>>1;
+  let j=n-1;
+  for(let i=0;i<n;i++){
+    const ax=flat[j*2],ay=flat[j*2+1],bx=flat[i*2],by=flat[i*2+1];
+    const dx=bx-ax,dy=by-ay,lenSq=dx*dx+dy*dy;
+    const t=lenSq>0?Math.max(0,Math.min(1,((px-ax)*dx+(py-ay)*dy)/lenSq)):0;
+    const ex=px-(ax+t*dx),ey=py-(ay+t*dy),dSq=ex*ex+ey*ey;
+    if(dSq<minSq)minSq=dSq;
+    j=i;
+  }
+  return minSq;
+}
 function locateOfficialCommune(lat,lon){
   if(!OFFICIAL_COMMUNES||lat==null||lon==null)return null;
   const x=Number(lon),y=Number(lat);
@@ -1070,7 +1084,18 @@ function locateOfficialCommune(lat,lon){
       for(let k=0;k<rec.r.length;k++)if(pipFlatRing(x,y,rec.r[k]))return rec;
     }
   }
-  return null;
+  // Border-road tolerance (~200m / 0.002 deg): snap pins sitting on a road/gap between adjacent commune polygons
+  const PAD=0.002,MAX_SQ=PAD*PAD;
+  let best=null,bestSq=MAX_SQ;
+  for(let i=0;i<OFFICIAL_COMMUNES.length;i++){
+    const rec=OFFICIAL_COMMUNES[i],b=rec.b;
+    if(x<b[0]-PAD||x>b[2]+PAD||y<b[1]-PAD||y>b[3]+PAD)continue;
+    for(let k=0;k<rec.r.length;k++){
+      const dSq=pointToRingDistSq(x,y,rec.r[k]);
+      if(dSq<bestSq){bestSq=dSq;best=rec;}
+    }
+  }
+  return best;
 }
 function enrichCheckinsWithOfficialCommunes(list){
   if(!Array.isArray(list))return;
