@@ -842,7 +842,7 @@ async function handleCommand(env, msg, text, atTs) {
     }).catch(() => {});
 
   if (cmd === "start") {
-    return reply("SO Alert Bot (Cloudflare Workers + D1 Edge) is online 24/7.\nCommands: /myid, /chatid, /status, /bot_status, /al, /alert_interval, /stop_bot, /start_bot, /break_bot_1h, /stop_ask, /start_ask");
+    return reply("SO Alert Bot (Cloudflare Workers + D1 Edge) is online 24/7.\nCommands: /myid, /chatid, /status, /bot_status, /summary_morning_talk, /al, /alert_interval, /stop_bot, /start_bot, /break_bot_1h, /stop_ask, /start_ask");
   }
   if (cmd === "myid") return reply(`Your Telegram ID: ${uid}`);
   if (cmd === "chatid") return reply(`Chat ID: ${chatId}${threadId ? `\nTopic ID: ${threadId}` : ""}`);
@@ -870,6 +870,81 @@ async function handleCommand(env, msg, text, atTs) {
   if (cmd === "ask_status") {
     const q = await getQuestionSettings(db);
     return reply(`Missing-report follow-up questions: ${q.missing_report_followup ? "ON" : "OFF"}`);
+  }
+
+  if (cmd === "summary_morning_talk") {
+    const dayIso = parts.find((x) => /^\d{4}-\d{2}-\d{2}$/.test(x)) || formatIctDate();
+    const [groupsRes, mtRes] = await Promise.all([
+      db.prepare("SELECT id, code, title FROM so_groups_v1 WHERE active = 1 ORDER BY code, title").all(),
+      db.prepare("SELECT key, data FROM so_states_v1 WHERE key LIKE ?").bind(`morning_talk:%:${dayIso}`).all(),
+    ]);
+
+    const sentByChat = new Map();
+    for (const row of mtRes.results || []) {
+      const d = parseJson(row.data, {});
+      const cid = Number(d.chat_id || String(row.key || "").split(":")[1] || 0);
+      if (!cid) continue;
+      sentByChat.set(cid, {
+        at: String(d.at || "").slice(11, 16) || "",
+        group: String(d.group || ""),
+      });
+    }
+
+    const activeGroups = (groupsRes.results || []).filter(
+      (g) => !EXCLUDED_CHAT_IDS.has(Number(g.id)) && !isTestGroup(g.title, g.code)
+    );
+
+    const parseRegDealer = (g) => {
+      const raw = String(g.code || g.title || "").trim();
+      const mCode = raw.match(/\b(R\d+)\s*[-_/ ]\s*([A-Z0-9]+)\b/i);
+      if (mCode) return { region: mCode[1].toUpperCase(), dealer: mCode[2].toUpperCase() };
+      return { region: "Other", dealer: raw || String(g.id) };
+    };
+
+    const byRegion = new Map();
+    let totalSent = 0;
+    for (const g of activeGroups) {
+      const { region, dealer } = parseRegDealer(g);
+      if (!byRegion.has(region)) byRegion.set(region, { sent: [], missing: [] });
+      const bucket = byRegion.get(region);
+      const hit = sentByChat.get(Number(g.id));
+      if (hit) {
+        totalSent += 1;
+        bucket.sent.push(hit.at ? `${dealer} (${hit.at})` : dealer);
+      } else {
+        bucket.missing.push(dealer);
+      }
+    }
+
+    const totalGroups = activeGroups.length;
+    const totalMissing = Math.max(0, totalGroups - totalSent);
+    const pct = totalGroups ? ((totalSent / totalGroups) * 100).toFixed(1) : "0.0";
+    const sortedRegions = [...byRegion.keys()].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+
+    const sentLines = [];
+    const missLines = [];
+    for (const reg of sortedRegions) {
+      const b = byRegion.get(reg);
+      const regTot = b.sent.length + b.missing.length;
+      if (b.sent.length) {
+        sentLines.push(`• <b>${escapeHtml(reg)}</b> (${b.sent.length}/${regTot}): ${escapeHtml(b.sent.join(", "))}`);
+      }
+      if (b.missing.length) {
+        missLines.push(`• <b>${escapeHtml(reg)}</b> (${b.missing.length}): ${escapeHtml(b.missing.join(", "))}`);
+      }
+    }
+
+    const out =
+      `🌅 <b>Morning Talk Summary (${escapeHtml(formatDmyFromIso(dayIso))})</b>\n` +
+      `សង្ខេបការផ្ញើ Morning Talk តាម Dealer\n\n` +
+      `✅ Sent: <b>${totalSent} / ${totalGroups}</b> (${pct}%)\n` +
+      `❌ Not Sent: <b>${totalMissing}</b>\n\n` +
+      `<b>✅ Dealers Sent Morning Talk (${totalSent}):</b>\n` +
+      `${sentLines.length ? sentLines.join("\n") : "• None yet"}\n\n` +
+      `<b>❌ Dealers Not Sent Yet (${totalMissing}):</b>\n` +
+      `${missLines.length ? missLines.join("\n") : "• All dealers sent! 🎉"}`;
+
+    return reply(out.slice(0, 4050), true);
   }
 
   if (cmd === "al" || cmd === "al_morning" || cmd === "al_afternoon") {
