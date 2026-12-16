@@ -701,18 +701,32 @@ async function acknowledgeVoiceReason(env, msg, transcript, durationSec = 0, ski
   });
 }
 
-async function handleMorningTalk(env, msg, uid, text, atTs, group, channel = GT) {
+async function handleMorningTalk(env, msg, uid, text, atTs, group, channel = GT, deliveredAt = "") {
   const db = env.DB;
   const chatId = Number(msg.chat.id);
-  const dayIso = morningTalkDate(text, atTs.slice(0, 10));
-  await putState(db, `morning_talk:${chatId}:${dayIso}`, {
+  const sendTs = String(deliveredAt || atTs || formatIctTimestamp());
+  const sentDayIso = sendTs.slice(0, 10);
+  const captionDayIso = morningTalkDate(text, sentDayIso);
+  // Always key by actual send date (ICT) so copy-pasted yesterday captions (e.g. Date:15.12.2026 sent on 16.12.2026) still count for today
+  const dayIso = sentDayIso;
+  const statePayload = {
     chat_id: chatId,
     message_id: msg.message_id,
     uid,
     date: dayIso,
-    at: atTs,
-    group: group?.title || group?.code || "",
-  });
+    caption_date: captionDayIso,
+    at: sendTs,
+    group: group?.title || group?.code || msg.chat.title || "",
+  };
+  await putState(db, `morning_talk:${chatId}:${dayIso}`, statePayload).catch(() => {});
+  if (env.SO_CACHE) {
+    try {
+      const kvKey = `morning_talk_day:${dayIso}`;
+      const existing = parseJson(await env.SO_CACHE.get(kvKey), {});
+      existing[String(chatId)] = { at: sendTs.slice(11, 16), group: statePayload.group };
+      await env.SO_CACHE.put(kvKey, JSON.stringify(existing), { expirationTtl: 7 * 86400 });
+    } catch {}
+  }
 
   // Mirror Morning Talk to central topic
   const mtText = `🌅 Morning Talk Report Received\nDate: ${dayIso}\nGroup: ${escapeHtml(group?.title || msg.chat.title || String(chatId))}\n\n${escapeHtml(text.slice(0, 3200))}`;
@@ -876,9 +890,16 @@ async function handleCommand(env, msg, text, atTs) {
     const dayIso = parts.find((x) => /^\d{4}-\d{2}-\d{2}$/.test(x)) || formatIctDate();
     const dayStart = `${dayIso} 00:00:00`;
     const dayEnd = `${addDaysIso(dayIso, 1)} 00:00:00`;
-    const [groupsRes, mtRes, evRes] = await Promise.all([
+    const [groupsRes, mtRes, evRes, kvDayRaw] = await Promise.all([
       db.prepare("SELECT id, code, title FROM so_groups_v1 WHERE active = 1 ORDER BY code, title").all(),
-      db.prepare("SELECT key, data FROM so_states_v1 WHERE key LIKE ?").bind(`morning_talk:%:${dayIso}`).all(),
+      db
+        .prepare(
+          `SELECT key, data FROM so_states_v1
+           WHERE key LIKE ?
+              OR (key LIKE 'morning_talk:%' AND json_extract(data, '$.at') >= ? AND json_extract(data, '$.at') < ?)`
+        )
+        .bind(`morning_talk:%:${dayIso}`, dayStart, dayEnd)
+        .all(),
       db
         .prepare(
           `SELECT chat, at, json_extract(data, '$.text') AS txt
@@ -890,9 +911,19 @@ async function handleCommand(env, msg, text, atTs) {
         .bind(dayStart, dayEnd)
         .all()
         .catch(() => ({ results: [] })),
+      env.SO_CACHE ? env.SO_CACHE.get(`morning_talk_day:${dayIso}`).catch(() => null) : Promise.resolve(null),
     ]);
 
     const sentByChat = new Map();
+    const kvDay = parseJson(kvDayRaw, {});
+    for (const [cidStr, rec] of Object.entries(kvDay || {})) {
+      const cid = Number(cidStr || 0);
+      if (!cid) continue;
+      sentByChat.set(cid, {
+        at: String(rec?.at || "").slice(0, 5),
+        group: String(rec?.group || ""),
+      });
+    }
     for (const row of mtRes.results || []) {
       const d = parseJson(row.data, {});
       const cid = Number(d.chat_id || String(row.key || "").split(":")[1] || 0);
@@ -1339,14 +1370,15 @@ export async function handleTelegramWebhook(request, env, ctx) {
   const loc = msg.location;
   const coords = loc ? [loc.latitude, loc.longitude] : coordinatesFromText(text);
   const validPin = Boolean(coords && isCambodiaCoord(coords[0], coords[1]));
+  const isMtMsg = !horeca && isMorningTalk(text);
   const forward = await forwardedVisit(msg);
-  if (forward && (!forward.uid || REMOVED_TELEGRAM_IDS.has(forward.uid))) {
+  if (forward && !isMtMsg && (!forward.uid || REMOVED_TELEGRAM_IDS.has(forward.uid))) {
     return Response.json({ ok: true });
   }
-  const uid = forward?.uid || senderId;
-  const atTs = forward?.at || deliveredAt;
-  const name = forward ? forward.name : [msg.from.first_name, msg.from.last_name].filter(Boolean).join(" ").trim();
-  const username = forward ? forward.username : msg.from.username || "";
+  const uid = (forward && forward.uid) ? forward.uid : senderId;
+  const atTs = (forward && forward.at) ? forward.at : deliveredAt;
+  const name = (forward && forward.name) ? forward.name : [msg.from.first_name, msg.from.last_name].filter(Boolean).join(" ").trim();
+  const username = (forward && forward.username) ? forward.username : msg.from.username || "";
   // Let Telegram retry a collectible update if neither storage path accepted it.
   const persisted = await (async () => {
       try {
@@ -1375,7 +1407,7 @@ export async function handleTelegramWebhook(request, env, ctx) {
         }
 
         if (!horeca && isMorningTalk(text)) {
-          await handleMorningTalk(env, msg, uid, text, atTs, group, channel);
+          await handleMorningTalk(env, msg, uid, text, atTs, group, channel, deliveredAt);
           return;
         }
 
