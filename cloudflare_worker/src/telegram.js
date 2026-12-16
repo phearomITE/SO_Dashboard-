@@ -874,9 +874,22 @@ async function handleCommand(env, msg, text, atTs) {
 
   if (cmd === "summary_morning_talk") {
     const dayIso = parts.find((x) => /^\d{4}-\d{2}-\d{2}$/.test(x)) || formatIctDate();
-    const [groupsRes, mtRes] = await Promise.all([
+    const dayStart = `${dayIso} 00:00:00`;
+    const dayEnd = `${addDaysIso(dayIso, 1)} 00:00:00`;
+    const [groupsRes, mtRes, evRes] = await Promise.all([
       db.prepare("SELECT id, code, title FROM so_groups_v1 WHERE active = 1 ORDER BY code, title").all(),
       db.prepare("SELECT key, data FROM so_states_v1 WHERE key LIKE ?").bind(`morning_talk:%:${dayIso}`).all(),
+      db
+        .prepare(
+          `SELECT chat, at, json_extract(data, '$.text') AS txt
+           FROM so_events_v1
+           WHERE at >= ? AND at < ? AND kind IN ('photo', 'form')
+             AND (lower(COALESCE(json_extract(data, '$.text'), '')) LIKE '%morning%'
+               OR lower(COALESCE(json_extract(data, '$.text'), '')) LIKE '%attend%')`
+        )
+        .bind(dayStart, dayEnd)
+        .all()
+        .catch(() => ({ results: [] })),
     ]);
 
     const sentByChat = new Map();
@@ -888,6 +901,17 @@ async function handleCommand(env, msg, text, atTs) {
         at: String(d.at || "").slice(11, 16) || "",
         group: String(d.group || ""),
       });
+    }
+    // Also catch Morning Talk photos/captions saved in so_events_v1 (e.g., before rule update or forwarded)
+    for (const ev of evRes.results || []) {
+      const cid = Number(ev.chat || 0);
+      if (!cid || sentByChat.has(cid)) continue;
+      if (isMorningTalk(ev.txt || "")) {
+        sentByChat.set(cid, {
+          at: String(ev.at || "").slice(11, 16) || "",
+          group: "",
+        });
+      }
     }
 
     const activeGroups = (groupsRes.results || []).filter(
