@@ -1766,14 +1766,42 @@ $('journeys').addEventListener('click',event=>{const btn=event.target.closest('[
 const deepLink=new URLSearchParams(location.search);
 const mapChannel=deepLink.get('channel')==='horeca'?'horeca':'gt';
 const channelQuery=mapChannel==='horeca'?'&channel=horeca':'';
+if(/^\d{4}-\d{2}-\d{2}$/.test(deepLink.get('start')||''))$('date').value=deepLink.get('start');
+if(/^\d{4}-\d{2}-\d{2}$/.test(deepLink.get('end')||''))$('endDate').value=deepLink.get('end');
 let initialDeepLink=true;
-function applyDeepLink(){if(!initialDeepLink||!raw)return;initialDeepLink=false;const id=deepLink.get('employee_id'),uid=deepLink.get('telegram_id'),region=deepLink.get('region'),dealer=deepLink.get('dealer');if(!id&&!uid)return;
-  if(region&&[...$('region').options].some(o=>o.value===region)){$('region').value=region;populate()}
-  if(dealer&&[...$('dealer').options].some(o=>o.value===dealer)){$('dealer').value=dealer;populate()}
-  $('employee').value=id||uid;render();
-  const selected=filtered().sort((a,b)=>Number(a.point_order)-Number(b.point_order));
-  if(selected.length){setTimeout(()=>focusOutlet(selected[0].pin_id),300)}
-  else{const dealerPoint=(raw.dealers||[]).find(d=>d.dealer===dealer&&(!region||d.region===region));if(dealerPoint)map.setView([dealerPoint.latitude,dealerPoint.longitude],12);$('employeeProfile').className='employee-profile empty-profile';$('employeeProfile').innerHTML=`<div class="route-absence">No check-in location is available for employee ${esc(id||uid)} on ${esc(raw.date)}. ${dealerPoint?'Map centered on the assigned dealer, not an employee outlet.':'No assigned dealer coordinates found.'}</div>`;$('journeys').innerHTML='<div class="empty">No outlet can be highlighted until a valid location check-in arrives.</div>'}
+function applyDeepLink(){
+  if(!initialDeepLink||!raw)return;
+  initialDeepLink=false;
+  const id=deepLink.get('employee_id'),uid=deepLink.get('telegram_id'),region=deepLink.get('region'),dealer=deepLink.get('dealer'),province=deepLink.get('province'),district=deepLink.get('district'),commune=deepLink.get('commune');
+  const lat=Number(deepLink.get('lat')),lon=Number(deepLink.get('lon'));
+  const hasArea=Boolean(region||dealer||province||district||commune);
+  if(!id&&!uid&&!hasArea)return;
+  const selectVal=(selId,val)=>{
+    if(!val)return false;
+    const el=$(selId);if(!el)return false;
+    const match=[...el.options].find(o=>o.value.toLowerCase()===val.toLowerCase());
+    if(!match)return false;
+    if(el.multiple){for(const o of el.options)o.selected=(o.value===match.value);}else{el.value=match.value;}
+    filterMenus.get(selId)?.sync?.();
+    return true;
+  };
+  if(selectVal('region',region))populate();
+  if(selectVal('dealer',dealer))populate();
+  if(selectVal('province',province))populate();
+  if(selectVal('district',district))populate();
+  if(selectVal('commune',commune))populate();
+  if(id||uid)$('employee').value=id||uid;
+  render();
+  if(id||uid){
+    const selected=filtered().sort((a,b)=>Number(a.point_order)-Number(b.point_order));
+    if(selected.length){setTimeout(()=>focusOutlet(selected[0].pin_id),300)}
+    else{const dealerPoint=(raw.dealers||[]).find(d=>d.dealer===dealer&&(!region||d.region===region));if(dealerPoint)map.setView([dealerPoint.latitude,dealerPoint.longitude],12);$('employeeProfile').className='employee-profile empty-profile';$('employeeProfile').innerHTML=`<div class="route-absence">No check-in location is available for employee ${esc(id||uid)} on ${esc(raw.date)}. ${dealerPoint?'Map centered on the assigned dealer, not an employee outlet.':'No assigned dealer coordinates found.'}</div>`;$('journeys').innerHTML='<div class="empty">No outlet can be highlighted until a valid location check-in arrives.</div>'}
+  }else if(Number.isFinite(lat)&&Number.isFinite(lon)&&lat>9&&lat<15&&lon>102&&lon<108){
+    setTimeout(()=>map.setView([lat,lon],13),250);
+  }else if(dealer){
+    const dealerPoint=(raw.dealers||[]).find(d=>d.dealer===dealer&&(!region||d.region===region));
+    if(dealerPoint)setTimeout(()=>map.setView([dealerPoint.latitude,dealerPoint.longitude],11),250);
+  }
 }
 load();
 (function initSearchableFilterSelects(){

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { DownloadSimple, MagnifyingGlass } from "@phosphor-icons/react";
+import { DownloadSimple, MapPin } from "@phosphor-icons/react";
 import { sessionFetch } from "./dashboardSession.js";
 import SearchableSelect from "./SearchableSelect.jsx";
 import { downloadXlsx } from "./styledExcelExport.js";
@@ -16,16 +16,15 @@ function normCode(c) {
   return s;
 }
 
-export default function PerformanceCommuneProgressPage({ onSwitchSubPage }) {
+export default function PerformanceCommuneProgressPage({ onSwitchSubPage, onOpenMap }) {
   const today = new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Phnom_Penh",
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
   }).format(new Date());
-  const monthStart = `${today.slice(0, 7)}-01`;
 
-  const [start, setStart] = useState(monthStart);
+  const [start, setStart] = useState(today);
   const [end, setEnd] = useState(today);
   const [region, setRegion] = useState("All Regions");
   const [dealer, setDealer] = useState("All Dealers");
@@ -457,6 +456,7 @@ export default function PerformanceCommuneProgressPage({ onSwitchSubPage }) {
                   <th>PROGRESS %</th>
                   <th>TOTAL VISITS</th>
                   <th>ACTIVE SOs</th>
+                  <th>MAP</th>
                 </tr>
               </thead>
               <tbody>
@@ -480,10 +480,22 @@ export default function PerformanceCommuneProgressPage({ onSwitchSubPage }) {
                     </td>
                     <td>{r.total_visits.toLocaleString()}</td>
                     <td>{r.visited_so_count}</td>
+                    <td>
+                      <button
+                        type="button"
+                        className="secondary"
+                        onClick={() => onOpenMap?.({ region: r.region, dealer: r.dealer, start, end })}
+                        style={{ display: "inline-flex", alignItems: "center", gap: 4, padding: "4px 9px", fontSize: 11.5, fontWeight: 700, whiteSpace: "nowrap" }}
+                        title={`Open ${r.region} / ${r.dealer} on Map GT`}
+                      >
+                        <MapPin size={13} weight="fill" />
+                        <span>Open Map</span>
+                      </button>
+                    </td>
                   </tr>
                 ))}
                 {!summaryRows.length && !loading && (
-                  <tr><td colSpan={11} className="empty">No priority communes match these filters.</td></tr>
+                  <tr><td colSpan={12} className="empty">No priority communes match these filters.</td></tr>
                 )}
               </tbody>
             </table>
@@ -504,6 +516,7 @@ export default function PerformanceCommuneProgressPage({ onSwitchSubPage }) {
                   <th>TOTAL VISITS</th>
                   <th>VISITED BY (SOs)</th>
                   <th>LAST VISIT</th>
+                  <th>MAP</th>
                 </tr>
               </thead>
               <tbody>
@@ -530,10 +543,32 @@ export default function PerformanceCommuneProgressPage({ onSwitchSubPage }) {
                     <td><b>{r.total_visits}</b></td>
                     <td style={{ maxWidth: 260, whiteSpace: "normal", fontSize: 12 }}>{r.visited_by || "—"}</td>
                     <td className="sa-mono" style={{ fontSize: 12 }}>{r.last_visit || "—"}</td>
+                    <td>
+                      <button
+                        type="button"
+                        className="secondary"
+                        onClick={() => onOpenMap?.({
+                          region: r.region,
+                          dealer: r.dealer,
+                          province: r.province,
+                          district: r.district,
+                          commune: r.commune,
+                          lat: r.lat,
+                          lon: r.lon,
+                          start,
+                          end,
+                        })}
+                        style={{ display: "inline-flex", alignItems: "center", gap: 4, padding: "4px 9px", fontSize: 11.5, fontWeight: 700, whiteSpace: "nowrap" }}
+                        title={`Open ${r.commune} (${r.dealer}) on Map GT`}
+                      >
+                        <MapPin size={13} weight="fill" />
+                        <span>Open Map</span>
+                      </button>
+                    </td>
                   </tr>
                 ))}
                 {!filteredRows.length && !loading && (
-                  <tr><td colSpan={13} className="empty">No priority communes match these filters.</td></tr>
+                  <tr><td colSpan={14} className="empty">No priority communes match these filters.</td></tr>
                 )}
               </tbody>
             </table>

@@ -416,6 +416,15 @@ function LiveMap({ target, channel, tvView, onTvView }) {
   if (target?.telegram_id) params.set("telegram_id", String(target.telegram_id));
   if (target?.region) params.set("region", String(target.region));
   if (target?.dealer) params.set("dealer", String(target.dealer));
+  if (target?.province) params.set("province", String(target.province));
+  if (target?.district) params.set("district", String(target.district));
+  if (target?.commune) params.set("commune", String(target.commune));
+  if (target?.start) params.set("start", String(target.start));
+  if (target?.end) params.set("end", String(target.end));
+  if (target?.lat != null && target?.lon != null) {
+    params.set("lat", String(target.lat));
+    params.set("lon", String(target.lon));
+  }
   if (target?.alert_type) params.set("alert", String(target.alert_type));
   return (
     <div
@@ -3292,7 +3301,13 @@ export default function App() {
     ) : effectivePage === "Performance Plan Coverage" ? (
       <PerformancePlanCoveragePage onSwitchSubPage={setPage} />
     ) : effectivePage === "Performance Progress Commune" ? (
-      <PerformanceCommuneProgressPage onSwitchSubPage={setPage} />
+      <PerformanceCommuneProgressPage
+        onSwitchSubPage={setPage}
+        onOpenMap={(item) => {
+          setMapTarget({ ...item, nonce: Date.now() });
+          setPage("Map GT");
+        }}
+      />
     ) : pageGroup === "Master Sale" ? (
       <Master channel={effectivePage === "Master Sale HORECA" ? "horeca" : "gt"} onOpenPlan={() => setPage("Plan HORECA")} />
     ) : pageGroup === "Plan Sale" ? (
