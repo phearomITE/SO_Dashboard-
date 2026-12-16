@@ -449,9 +449,8 @@ export default function CctvOverviewPage({ onOpenMap }) {
       bySite.set(sk, sRec);
     }
 
-    const isUnfiltered =
+    const isScopeUnfiltered =
       dateFilter === "ALL" &&
-      statusFilter === "ALL" &&
       deviceTypeFilter === "ALL" &&
       buFilter === "ALL" &&
       subLocationFilter === "ALL" &&
@@ -461,13 +460,19 @@ export default function CctvOverviewPage({ onOpenMap }) {
       communeFilter === "ALL" &&
       !assetCodeFilter.trim();
 
-    const extraUnmatched = isUnfiltered ? unmatchedDailyDetails.length : 0;
+    const includeUnmatched =
+      isScopeUnfiltered && (statusFilter === "ALL" || statusFilter.toLowerCase() === "not working");
+    const extraUnmatched = includeUnmatched ? unmatchedDailyDetails.length : 0;
+    let total = filtered.length;
     if (extraUnmatched > 0) {
       notWorking += extraUnmatched;
-      working = Math.max(0, working - extraUnmatched);
+      if (statusFilter === "ALL") {
+        working = Math.max(0, working - extraUnmatched);
+      } else {
+        total += extraUnmatched;
+      }
     }
 
-    const total = filtered.length;
     const pct = total ? ((working / total) * 100).toFixed(1) : "0.0";
     const buData = [...byBu.values()].sort((a, b) => b.total - a.total);
     const provData = [...byProv.values()].sort((a, b) => b.total - a.total);
