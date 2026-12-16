@@ -720,7 +720,57 @@ function filtered(inSalesScope=salesFilter()){
   &&(!query||`${row.employee_id} ${row.real_name} ${row.telegram_id}`.toLowerCase().includes(query)));
 }
 function outletTarget(row){return Number(row['#ws/ds']||row.ws_ds||0)+Number(row['#horeca outlet']||row.horeca||0)}
+let PRIORITY_516_ITEMS=[],PRIORITY_516_CODES=new Set(),PRIORITY_516_NAMES=new Set(),PLAN_TRACKING_STATE={disabled_all:false,tracking_mode:document.documentElement.classList.contains('horeca-map')?'excel_plan':'priority_516'};
+(function initPriority516AndTracking(){
+  const isHoreca=document.documentElement.classList.contains('horeca-map');
+  if(!isHoreca){
+    fetch('/static/commune-priority-516.json')
+      .then(r=>r.ok?r.json():null)
+      .then(d=>{
+        if(!d||!Array.isArray(d.items))return;
+        PRIORITY_516_ITEMS=d.items;
+        PRIORITY_516_CODES=new Set(d.items.map(x=>String(x.com_code||'').trim().replace(/^0+/,'')).filter(Boolean));
+        PRIORITY_516_NAMES=new Set(d.items.map(x=>normalizeGeoKey(x.commune)).filter(Boolean));
+        if(raw)render();
+      }).catch(()=>{});
+  }
+  const rulesUrl='/api/v1/admin/plans/alert-rules'+(isHoreca?'?channel=horeca':'');
+  const fetchRules=()=>fetch(rulesUrl,{credentials:'same-origin'})
+    .then(r=>r.ok?r.json():null)
+    .then(d=>{
+      if(!d)return;
+      const changed=PLAN_TRACKING_STATE.disabled_all!==Boolean(d.disabled_all)||PLAN_TRACKING_STATE.tracking_mode!==(d.tracking_mode||(isHoreca?'excel_plan':'priority_516'));
+      PLAN_TRACKING_STATE={disabled_all:Boolean(d.disabled_all),tracking_mode:d.tracking_mode||(isHoreca?'excel_plan':'priority_516')};
+      if(changed&&raw)render();
+    }).catch(()=>{});
+  fetchRules();
+  setInterval(fetchRules,30000);
+})();
+
 function renderActualPlan(data,inSalesScope){
+ const isHoreca=document.documentElement.classList.contains('horeca-map');
+ if(PLAN_TRACKING_STATE.disabled_all){
+  $('actualPlan').textContent='Paused';
+  $('actualPlan').title='Plan Tracking is stopped in Plan Sale GT';
+  return;
+ }
+ if(!isHoreca&&PLAN_TRACKING_STATE.tracking_mode==='priority_516'&&PRIORITY_516_ITEMS.length){
+  const scopedPriority=PRIORITY_516_ITEMS.filter(x=>inSalesScope(x));
+  const targetCodes=new Set(scopedPriority.map(x=>normComCode(x.com_code)).filter(Boolean));
+  const targetNames=new Set(scopedPriority.map(x=>normalizeGeoKey(x.commune)).filter(Boolean));
+  const visitedPriority=new Set();
+  for(const v of data){
+   const offHit=locateOfficialCommune(v.latitude,v.longitude);
+   const cCode=normComCode(offHit?.c||v.commune_code);
+   const cName=normalizeGeoKey(offHit?.n||v.commune);
+   if(cCode&&targetCodes.has(cCode))visitedPriority.add(cCode);
+   else if(cName&&targetNames.has(cName))visitedPriority.add(cName);
+  }
+  const denom=scopedPriority.length;
+  $('actualPlan').textContent=denom?`${(visitedPriority.size/denom*100).toFixed(2)}%`:'—';
+  $('actualPlan').title=`Priority 516 Communes covered: ${visitedPriority.size} / ${denom}`;
+  return;
+ }
  const unique=new Set(data.map(x=>String(x.pin_id)));
  const q=$('employee').value.trim().toLowerCase();
  const targets=(raw.plan_targets||[]).filter(x=>inSalesScope(x)&&(!q||`${x.employee_id}`.toLowerCase().includes(q)||data.some(v=>String(v.employee_id)===String(x.employee_id))));
@@ -1203,6 +1253,16 @@ function plannedFor(visit){
   return [chosen.commune,chosen.district,chosen.province].filter(Boolean).join(', ');
 }
 function resolvePlanCheck(visit){
+  if(PLAN_TRACKING_STATE.disabled_all)return 'No plan';
+  const isHoreca=document.documentElement.classList.contains('horeca-map');
+  if(!isHoreca&&PLAN_TRACKING_STATE.tracking_mode==='priority_516'&&PRIORITY_516_CODES.size){
+    const offHit=locateOfficialCommune(visit.latitude,visit.longitude);
+    const actualCode=normComCode(offHit?.c||visit.commune_code);
+    const actualNorm=normalizeGeoKey(offHit?.n||visit.commune);
+    if(!actualCode&&!actualNorm)return 'No plan';
+    if((actualCode&&PRIORITY_516_CODES.has(actualCode))||(actualNorm&&PRIORITY_516_NAMES.has(actualNorm)))return 'Correct';
+    return 'Incorrect';
+  }
   const matched=matchedPlanRowsFor(visit);
   if(matched.length){
     const offHit=locateOfficialCommune(visit.latitude,visit.longitude);

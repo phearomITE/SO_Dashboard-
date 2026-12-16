@@ -2003,8 +2003,13 @@ async function handleUpdatePlanCells(request, env, actor, channel) {
 
 async function handleGetPlanAlertRules(env, channel) {
   const saved = await getState(env.DB, channel === HORECA ? "horeca:plan_alert_overrides_v1" : "plan_alert_overrides_v1", {});
+  const defaultMode = channel === HORECA ? "excel_plan" : "priority_516";
+  const trackingMode = saved.tracking_mode === "excel_plan" || saved.tracking_mode === "priority_516"
+    ? saved.tracking_mode
+    : defaultMode;
   return jsonResp({
     disabled_all: Boolean(saved.disabled_all),
+    tracking_mode: trackingMode,
     disabled_days: Array.isArray(saved.disabled_days) ? saved.disabled_days : [],
     disabled_employees: Array.isArray(saved.disabled_employees) ? saved.disabled_employees : [],
     disabled_emp_days: saved.disabled_emp_days && typeof saved.disabled_emp_days === "object" ? saved.disabled_emp_days : {},
@@ -2016,11 +2021,21 @@ async function handleGetPlanAlertRules(env, channel) {
 async function handleSavePlanAlertRules(request, env, actor, channel) {
   const body = await request.json().catch(() => null);
   if (!body || typeof body !== "object") return errResp("Invalid alert rules payload.", 422);
+  const existing = await getState(env.DB, channel === HORECA ? "horeca:plan_alert_overrides_v1" : "plan_alert_overrides_v1", {});
+  const defaultMode = channel === HORECA ? "excel_plan" : "priority_516";
+  const nextMode = body.tracking_mode === "excel_plan" || body.tracking_mode === "priority_516"
+    ? body.tracking_mode
+    : (existing.tracking_mode || defaultMode);
   const payload = {
-    disabled_all: Boolean(body.disabled_all),
-    disabled_days: [...new Set((Array.isArray(body.disabled_days) ? body.disabled_days : []).map((d) => String(d).trim()).filter(Boolean))].sort(),
-    disabled_employees: [...new Set((Array.isArray(body.disabled_employees) ? body.disabled_employees : []).map((e) => String(e).trim()).filter(Boolean))].sort(),
-    disabled_emp_days: {},
+    disabled_all: body.disabled_all !== undefined ? Boolean(body.disabled_all) : Boolean(existing.disabled_all),
+    tracking_mode: nextMode,
+    disabled_days: body.disabled_days !== undefined
+      ? [...new Set((Array.isArray(body.disabled_days) ? body.disabled_days : []).map((d) => String(d).trim()).filter(Boolean))].sort()
+      : (Array.isArray(existing.disabled_days) ? existing.disabled_days : []),
+    disabled_employees: body.disabled_employees !== undefined
+      ? [...new Set((Array.isArray(body.disabled_employees) ? body.disabled_employees : []).map((e) => String(e).trim()).filter(Boolean))].sort()
+      : (Array.isArray(existing.disabled_employees) ? existing.disabled_employees : []),
+    disabled_emp_days: body.disabled_emp_days !== undefined ? {} : (existing.disabled_emp_days || {}),
     updated_at: formatIctIso(),
     updated_by: actor,
   };
@@ -2032,6 +2047,8 @@ async function handleSavePlanAlertRules(request, env, actor, channel) {
   await putState(env.DB, channel === HORECA ? "horeca:plan_alert_overrides_v1" : "plan_alert_overrides_v1", payload);
   try {
     await writeAudit(env.DB, actor, "update", "plan_alert_rules", "global", null, {
+      disabled_all: payload.disabled_all,
+      tracking_mode: payload.tracking_mode,
       disabled_days: payload.disabled_days.length,
       disabled_employees: payload.disabled_employees.length,
       disabled_emp_days: Object.keys(payload.disabled_emp_days).length,

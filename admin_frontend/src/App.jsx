@@ -1415,6 +1415,13 @@ function Plan({ channel }) {
   const [plan, setPlan] = useState({ latest: {}, items: [], dates: [], columns: [] });
   const [error, setError] = useState("");
   const [loadingPlan, setLoadingPlan] = useState(true);
+  const [trackingState, setTrackingState] = useState({
+    disabled_all: false,
+    tracking_mode: channel === "horeca" ? "excel_plan" : "priority_516",
+    saving: false,
+    loaded: false,
+  });
+  const rulesEndpoint = `/api/v1/admin/plans/alert-rules${channelQuery(channel)}`;
   const refresh = () => adminApi(`/api/v1/admin/plans${channelQuery(channel)}`).then(data => {
     if (channel === "horeca" && data.channel !== channel) throw new Error("Plan HORECA is temporarily unavailable.");
     setPlan(data);
@@ -1429,15 +1436,121 @@ function Plan({ channel }) {
       if (channel === "horeca" && data.channel !== channel) throw new Error("Plan HORECA is temporarily unavailable.");
       setPlan(data);
     }).catch(e => { if (active) setError(e.message); }).finally(() => { if (active) setLoadingPlan(false); });
+    sessionFetch(rulesEndpoint)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!active || !d) return;
+        setTrackingState((s) => ({
+          ...s,
+          disabled_all: Boolean(d.disabled_all),
+          tracking_mode: d.tracking_mode || (channel === "horeca" ? "excel_plan" : "priority_516"),
+          loaded: true,
+        }));
+      })
+      .catch(() => {});
     return () => { active = false; };
-  }, [channel]);
+  }, [channel, rulesEndpoint]);
+
+  const updatePlanTracking = async (patch) => {
+    setTrackingState((s) => ({ ...s, saving: true }));
+    setError("");
+    try {
+      const res = await sessionFetch(rulesEndpoint, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch),
+      });
+      if (!res.ok) {
+        const j = await res.json().catch(() => ({}));
+        throw new Error(j.detail || `Failed (${res.status})`);
+      }
+      const saved = await res.json();
+      setTrackingState({
+        disabled_all: Boolean(saved.disabled_all),
+        tracking_mode: saved.tracking_mode || (channel === "horeca" ? "excel_plan" : "priority_516"),
+        saving: false,
+        loaded: true,
+      });
+    } catch (e) {
+      setError(e.message || "Failed to update Plan Tracking");
+      setTrackingState((s) => ({ ...s, saving: false }));
+    }
+  };
+
   return (
     <div className="plan-page">
-      <div className="plan-view-tabs" role="tablist" aria-label="Plan SO pages">
-        <button role="tab" aria-selected={view === "workbook"} className={view === "workbook" ? "selected" : ""} onClick={() => setView("workbook")}>Plan workbook</button>
-        <button role="tab" aria-selected={view === "actual"} className={view === "actual" ? "selected" : ""} onClick={() => setView("actual")}>Actual Plan · All employees</button>
-        <button role="tab" aria-selected={view === "alerts"} className={view === "alerts" ? "selected" : ""} onClick={() => setView("alerts")}>Alert Settings (By Day &amp; SO)</button>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 10, marginBottom: 12 }}>
+        <div className="plan-view-tabs" role="tablist" aria-label="Plan SO pages" style={{ marginBottom: 0 }}>
+          <button role="tab" aria-selected={view === "workbook"} className={view === "workbook" ? "selected" : ""} onClick={() => setView("workbook")}>Plan workbook</button>
+          <button role="tab" aria-selected={view === "actual"} className={view === "actual" ? "selected" : ""} onClick={() => setView("actual")}>Actual Plan · All employees</button>
+          <button role="tab" aria-selected={view === "alerts"} className={view === "alerts" ? "selected" : ""} onClick={() => setView("alerts")}>Alert Settings (By Day &amp; SO)</button>
+        </div>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          {channel !== "horeca" && (
+            <div style={{ display: "inline-flex", background: "#f1f5f9", padding: 3, borderRadius: 10, border: "1px solid #e2e8f0" }}>
+              <button
+                type="button"
+                disabled={trackingState.saving}
+                onClick={() => updatePlanTracking({ tracking_mode: "priority_516", disabled_all: false })}
+                style={{
+                  padding: "6px 11px",
+                  borderRadius: 8,
+                  border: "none",
+                  fontSize: 12,
+                  fontWeight: 700,
+                  cursor: "pointer",
+                  background: !trackingState.disabled_all && trackingState.tracking_mode === "priority_516" ? "#0f766e" : "transparent",
+                  color: !trackingState.disabled_all && trackingState.tracking_mode === "priority_516" ? "#fff" : "#475569",
+                }}
+              >
+                Priority 516 Communes
+              </button>
+              <button
+                type="button"
+                disabled={trackingState.saving}
+                onClick={() => updatePlanTracking({ tracking_mode: "excel_plan", disabled_all: false })}
+                style={{
+                  padding: "6px 11px",
+                  borderRadius: 8,
+                  border: "none",
+                  fontSize: 12,
+                  fontWeight: 700,
+                  cursor: "pointer",
+                  background: !trackingState.disabled_all && trackingState.tracking_mode === "excel_plan" ? "#0f766e" : "transparent",
+                  color: !trackingState.disabled_all && trackingState.tracking_mode === "excel_plan" ? "#fff" : "#475569",
+                }}
+              >
+                Plan Sale Excel
+              </button>
+            </div>
+          )}
+          <button
+            type="button"
+            disabled={trackingState.saving}
+            onClick={() => updatePlanTracking({ disabled_all: !trackingState.disabled_all })}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 6,
+              padding: "7px 14px",
+              borderRadius: 10,
+              border: trackingState.disabled_all ? "1px solid #16a34a" : "1px solid #dc2626",
+              background: trackingState.disabled_all ? "#16a34a" : "#dc2626",
+              color: "#fff",
+              fontSize: 12.5,
+              fontWeight: 700,
+              cursor: "pointer",
+            }}
+          >
+            <span>{trackingState.saving ? "Updating…" : trackingState.disabled_all ? "▶ Resume Plan Tracking" : "⏹ Stop Plan Tracking"}</span>
+          </button>
+        </div>
       </div>
+      {trackingState.disabled_all && (
+        <div style={{ marginBottom: 12, padding: "9px 14px", borderRadius: 10, background: "#fef2f2", border: "1px solid #fca5a5", color: "#991b1b", fontSize: 12.5, fontWeight: 600 }}>
+          ⏸️ Plan Tracking is STOPPED — Map GT will not mark red Wrong Plan pins and Telegram Wrong_Plan alerts are paused until you click <b>Resume Plan Tracking</b>.
+        </div>
+      )}
       {view === "actual" ? (
         <ActualPlan key={channel} api={adminApi} channel={channel} RegionDealerFilters={RegionDealerFilters} Metric={Metric} />
       ) : view === "alerts" ? (
