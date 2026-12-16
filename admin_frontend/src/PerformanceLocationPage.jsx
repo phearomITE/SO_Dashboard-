@@ -325,6 +325,9 @@ export default function PerformanceLocationPage({ onSwitchSubPage }) {
         <button type="button" role="tab" aria-selected={false} onClick={() => onSwitchSubPage?.("Performance Plan Coverage")}>
           Plan Coverage &amp; Visit
         </button>
+        <button type="button" role="tab" aria-selected={false} onClick={() => onSwitchSubPage?.("Performance Progress Commune")}>
+          Progress Commune
+        </button>
       </div>
 
       <div className="sa-perf-head">

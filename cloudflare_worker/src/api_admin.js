@@ -2004,6 +2004,7 @@ async function handleUpdatePlanCells(request, env, actor, channel) {
 async function handleGetPlanAlertRules(env, channel) {
   const saved = await getState(env.DB, channel === HORECA ? "horeca:plan_alert_overrides_v1" : "plan_alert_overrides_v1", {});
   return jsonResp({
+    disabled_all: Boolean(saved.disabled_all),
     disabled_days: Array.isArray(saved.disabled_days) ? saved.disabled_days : [],
     disabled_employees: Array.isArray(saved.disabled_employees) ? saved.disabled_employees : [],
     disabled_emp_days: saved.disabled_emp_days && typeof saved.disabled_emp_days === "object" ? saved.disabled_emp_days : {},
@@ -2016,6 +2017,7 @@ async function handleSavePlanAlertRules(request, env, actor, channel) {
   const body = await request.json().catch(() => null);
   if (!body || typeof body !== "object") return errResp("Invalid alert rules payload.", 422);
   const payload = {
+    disabled_all: Boolean(body.disabled_all),
     disabled_days: [...new Set((Array.isArray(body.disabled_days) ? body.disabled_days : []).map((d) => String(d).trim()).filter(Boolean))].sort(),
     disabled_employees: [...new Set((Array.isArray(body.disabled_employees) ? body.disabled_employees : []).map((e) => String(e).trim()).filter(Boolean))].sort(),
     disabled_emp_days: {},

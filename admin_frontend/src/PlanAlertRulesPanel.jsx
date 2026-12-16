@@ -5,6 +5,7 @@ import SearchableSelect from "./SearchableSelect.jsx";
 
 export default function PlanAlertRulesPanel({ plan, channel }) {
   const endpoint = `/api/v1/admin/plans/alert-rules${channel === "horeca" ? "?channel=horeca" : ""}`;
+  const [disabledAll, setDisabledAll] = useState(false);
   const [disabledDays, setDisabledDays] = useState([]);
   const [disabledEmps, setDisabledEmps] = useState([]);
   const [disabledEmpDays, setDisabledEmpDays] = useState({});
@@ -24,6 +25,7 @@ export default function PlanAlertRulesPanel({ plan, channel }) {
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`Request failed (${r.status})`))))
       .then((d) => {
         if (!alive) return;
+        setDisabledAll(Boolean(d.disabled_all));
         setDisabledDays(Array.isArray(d.disabled_days) ? d.disabled_days : []);
         setDisabledEmps(Array.isArray(d.disabled_employees) ? d.disabled_employees : []);
         setDisabledEmpDays(d.disabled_emp_days && typeof d.disabled_emp_days === "object" ? d.disabled_emp_days : {});
@@ -102,7 +104,7 @@ export default function PlanAlertRulesPanel({ plan, channel }) {
     }
   };
 
-  const saveRules = async () => {
+  const persistRules = async (nextAll = disabledAll) => {
     setSaving(true);
     setError("");
     setNotice("");
@@ -111,6 +113,7 @@ export default function PlanAlertRulesPanel({ plan, channel }) {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          disabled_all: Boolean(nextAll),
           disabled_days: disabledDays,
           disabled_employees: disabledEmps,
           disabled_emp_days: disabledEmpDays,
@@ -120,8 +123,11 @@ export default function PlanAlertRulesPanel({ plan, channel }) {
         const j = await res.json().catch(() => ({}));
         throw new Error(j.detail || `Save failed (${res.status})`);
       }
+      setDisabledAll(Boolean(nextAll));
       setNotice(
-        `Saved Wrong_Plan alert rules (${disabledDays.length} muted days · ${disabledEmps.length} muted SOs · ${Object.keys(disabledEmpDays).length} SO-day overrides).`
+        nextAll
+          ? "⏸️ Plan Tracking STOPPED — Wrong_Plan checks and alerts are paused for all SOs."
+          : `✅ Plan Tracking ACTIVE (${disabledDays.length} muted days · ${disabledEmps.length} muted SOs · ${Object.keys(disabledEmpDays).length} SO-day overrides).`
       );
     } catch (e) {
       setError(e.message || "Failed to save alert rules");
@@ -130,20 +136,52 @@ export default function PlanAlertRulesPanel({ plan, channel }) {
     }
   };
 
+  const saveRules = () => persistRules(disabledAll);
+  const toggleStopTracking = () => persistRules(!disabledAll);
+
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       <div className="section-title">
         <div>
           <h2>Wrong_Plan Alert Control (By Day &amp; By SO)</h2>
           <p className="muted" style={{ margin: "4px 0 0", fontSize: 13 }}>
-            Turn Wrong_Plan Telegram alerts ON or OFF for specific dates or specific Sales Officers.
+            Turn Plan tracking &amp; Wrong_Plan Telegram alerts ON or OFF globally, or for specific dates / Sales Officers.
           </p>
         </div>
-        <button type="button" className="primary" disabled={saving || loading} onClick={saveRules} style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-          <FloppyDisk size={16} weight="bold" />
-          <span>{saving ? "Saving…" : "Save Alert Rules"}</span>
-        </button>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          <button
+            type="button"
+            disabled={saving || loading}
+            onClick={toggleStopTracking}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 6,
+              padding: "8px 14px",
+              borderRadius: 10,
+              border: disabledAll ? "1px solid #16a34a" : "1px solid #dc2626",
+              background: disabledAll ? "#16a34a" : "#dc2626",
+              color: "#fff",
+              fontSize: 13,
+              fontWeight: 700,
+              cursor: "pointer",
+            }}
+          >
+            {disabledAll ? <Bell size={16} weight="bold" /> : <BellSlash size={16} weight="bold" />}
+            <span>{saving ? "Updating…" : disabledAll ? "Resume Plan Tracking" : "Stop Plan Tracking"}</span>
+          </button>
+          <button type="button" className="primary" disabled={saving || loading} onClick={saveRules} style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+            <FloppyDisk size={16} weight="bold" />
+            <span>{saving ? "Saving…" : "Save Alert Rules"}</span>
+          </button>
+        </div>
       </div>
+
+      {disabledAll && (
+        <div style={{ padding: "10px 14px", borderRadius: 10, background: "#fef2f2", border: "1px solid #fca5a5", color: "#991b1b", fontSize: 13, fontWeight: 600 }}>
+          ⏸️ Plan Tracking is currently STOPPED — SO check-ins will NOT be flagged as Wrong Plan and no Wrong_Plan Telegram alerts will be sent until you click <b>Resume Plan Tracking</b>.
+        </div>
+      )}
 
       {error && (
         <p className="api-error" role="alert">

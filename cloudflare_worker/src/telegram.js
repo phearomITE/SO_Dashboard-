@@ -480,6 +480,8 @@ async function getPlanRowsForDay(env, dayIso, channel) {
 export async function evaluatePinPlan(env, dayIso, person, geo, channel, outletName) {
   const emp = String(person?.employee || "").trim();
   if (!emp || (!geo?.commune && !geo?.commune_code && !outletName)) return { status: "", issue: "", planned: [], filename: "" };
+  const alertRules = await getState(env.DB, channel === HORECA ? "horeca:plan_alert_overrides_v1" : "plan_alert_overrides_v1", {}).catch(() => ({}));
+  if (alertRules?.disabled_all) return { status: "", issue: "", planned: [], filename: "" };
   const { rows, filename } = await getPlanRowsForDay(env, dayIso, channel);
   const planned = rows.filter((r) => String(r.employee || "").trim() === emp);
   if (!planned.length) return { status: "No plan", issue: "", planned: [], filename };
@@ -537,10 +539,11 @@ async function sendPinOperationalAlerts(env, chatId, msg, uid, atTs, person, gro
       getState(db, data.sales_channel === HORECA ? "horeca:plan_alert_overrides_v1" : "plan_alert_overrides_v1", {}),
     ]);
     const empId = String(person?.employee || "").trim();
+    const isAllMuted = Boolean(alertRules?.disabled_all);
     const isDayMuted = Array.isArray(alertRules?.disabled_days) && alertRules.disabled_days.includes(dayIso);
     const isEmpMuted = empId && Array.isArray(alertRules?.disabled_employees) && alertRules.disabled_employees.includes(empId);
     const isEmpDayMuted = empId && Boolean(alertRules?.disabled_emp_days?.[`${empId}:${dayIso}`]);
-    if (qSettings.wrong_plan !== false && !isDayMuted && !isEmpMuted && !isEmpDayMuted) {
+    if (qSettings.wrong_plan !== false && !isAllMuted && !isDayMuted && !isEmpMuted && !isEmpDayMuted) {
       const dedupeKey = `plan_alert:${chatId}:${msg.message_id}`;
       const already = await getState(db, dedupeKey, {});
       if (!already?.sent) {
