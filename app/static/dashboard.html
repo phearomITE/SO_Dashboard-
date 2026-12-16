@@ -603,7 +603,7 @@ html.map-tv .kml-commune-label span{font-size:11.5px;border-color:#fff}
 <div id="dashboardStatus" class="dashboard-status" role="status" aria-live="polite" hidden></div>
 <section class="kpis"><div class="card kpi"><div class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="10" cy="7" r="4"/><path d="M20 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg></div><div><div class="label">Total All Sale / Checked In</div><div class="value" id="active">0</div></div></div><div class="card kpi"><div class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/></svg></div><div><div class="label">Total Check-Ins <span class="kpi-detail-link">· Detail ↗</span></div><div class="value" id="total">0</div></div></div><div class="card kpi gt-map-kpi"><div class="ico orange"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M12 12v4m0 3h.01"/></svg></div><div><div class="label">Missing Reports</div><div class="value" id="missing">0</div></div></div><div class="card kpi gt-map-kpi"><div class="ico orange"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg></div><div><div class="label">Over 10 km</div><div class="value" id="over10">0</div></div></div><div class="card kpi gt-map-kpi"><div class="ico orange"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11Z"/><path d="m9 12 2 2 4-4"/></svg></div><div><div class="label">Actual Plan</div><div class="value" id="actualPlan">—</div></div></div><div class="card kpi gt-map-kpi"><div class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18M9 15l2 2 4-4"/></svg></div><div><div class="label">Annual Leave</div><div class="value" id="al">0</div></div></div><div class="card kpi gt-map-kpi"><div class="ico orange"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></div><div><div class="label">Late Visit</div><div class="value" id="lateVisit">0</div></div></div><div class="card kpi gt-map-kpi"><div class="ico orange"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l-3 2"/></svg></div><div><div class="label" title="Last check-in before 5:00 PM ICT">Early Finish</div><div class="value" id="earlyFinish">0</div></div></div><div class="card kpi"><div class="ico orange"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 9v4m0 4h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg></div><div><div class="label">Wrong Plan</div><div class="value" id="wrongPlan">0</div></div></div><div class="card kpi coverage"><div class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1 4-10 15.3 15.3 0 0 1 4-10Z"/></svg></div><div class="metric"><b id="pcover">0</b><span>Provinces</span></div><div class="metric"><b id="dcover">0</b><span>Districts</span></div><div class="metric"><b id="ccover">0</b><span>Communes</span></div></div></section>
 <dialog class="kpi-modal" id="kpiModal"><div class="kpi-modal-head"><div><div class="kpi-modal-eyebrow" id="kpiModalEyebrow"></div><h3 id="kpiModalTitle">Details</h3></div><div class="kpi-modal-actions"><input type="search" id="kpiModalSearch" class="kpi-modal-search" placeholder="Search group, outlet, name, location…" hidden><button type="button" id="kpiModalExport" class="kpi-modal-export" hidden>↓ Export CSV</button><button type="button" id="kpiModalClose" class="kpi-modal-close">✕</button></div></div><div class="kpi-modal-body" id="kpiModalBody"></div></dialog>
-<main class="main"><div class="mapwrap sa-map-card"><div class="sa-map-card-head"><div class="sa-map-card-title"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#156454" stroke-width="2" aria-hidden="true"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/></svg><span class="sa-map-standard-title">Check-in map</span><span class="sa-tv-heading"><span id="tvMapTitle"></span><span id="tvMapPeriod" class="sa-tv-period"></span></span></div><div class="sa-map-card-actions"><button type="button" class="sa-map-toggle-btn" id="toggleFiltersBtn">Hide Filters</button><button type="button" class="sa-map-toggle-btn" id="togglePanelBtn">Hide Panel</button><button type="button" class="sa-map-toggle-btn" id="toggleFullMapBtn">⛶ Full Map</button><button type="button" class="sa-map-toggle-btn tv-toggle" id="toggleTvViewBtn" aria-pressed="false">TV View</button><span class="sa-live-10s-pill" id="liveBadge"><i aria-hidden="true"></i><span id="liveBadgeText">Live · 30s</span></span><button type="button" class="sa-refresh-icon-btn" id="refreshNowBtn" title="Refresh check-ins" aria-label="Refresh check-ins">⟳</button></div></div><div class="sa-map-stage"><div id="map"></div><div class="sa-map-toolbar" id="saMapBar" role="group" aria-label="Map type"><span class="sa-layers-icon" aria-hidden="true">◫</span><button type="button" class="sa-map-btn" data-basemap="street" aria-pressed="false">Street</button><button type="button" class="sa-map-btn active" data-basemap="satellite" aria-pressed="true">Satellite</button><button type="button" class="sa-map-btn" data-basemap="areas" aria-pressed="false">Areas</button><label class="sa-dealer-toggle"><input type="checkbox" id="toggleDealers" checked><span>Dealers</span></label><label class="sa-dealer-toggle"><input type="checkbox" id="toggleBoundary" checked><span>Boundary</span></label><label class="sa-dealer-toggle"><input type="checkbox" id="toggleKeyLocations"><span>Key Locations</span></label></div><div class="sa-kl-bar" id="saKlBar" hidden></div><div class="sa-map-controls" aria-label="Map zoom and fit"><button type="button" id="zoomInBtn" title="Zoom in" aria-label="Zoom in">+</button><button type="button" id="zoomOutBtn" title="Zoom out" aria-label="Zoom out">−</button><button type="button" id="recenterMapBtn" title="Fit visible locations" aria-label="Fit visible locations">⌖</button></div></div><div class="sa-map-footer"><div class="sa-map-legend" aria-label="Map legend"><span><i class="legend-stop"></i>Outlet check-in</span><span><i class="legend-wrong"></i>Wrong plan</span><span><i class="legend-dealer"></i>Dealer origin</span></div><span class="sa-map-credit" id="mapCredit">Esri World Imagery</span><span class="sa-map-tz">Asia/Phnom_Penh</span></div></div><aside class="side"><section class="card panel journey-panel"><div id="employeesListWrap" class="sa-employees-wrap"></div><div id="employeeDetailWrap" hidden><div class="sa-route-top-bar"><button type="button" id="backToEmployeesBtn" class="sa-back-link">← All employees</button></div><div id="employeeProfile" class="sa-route-head-block"></div><section id="employeeReasons" class="sa-written-reasons" aria-live="polite"></section><div id="journeys" class="sa-timeline-wrap"></div><div class="sa-route-foot">Road distances between pins</div></div></section></aside></main>
+<main class="main"><div class="mapwrap sa-map-card"><div class="sa-map-card-head"><div class="sa-map-card-title"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#156454" stroke-width="2" aria-hidden="true"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/></svg><span class="sa-map-standard-title">Check-in map</span><span class="sa-tv-heading"><span id="tvMapTitle"></span><span id="tvMapPeriod" class="sa-tv-period"></span></span></div><div class="sa-map-card-actions"><button type="button" class="sa-map-toggle-btn" id="toggleFiltersBtn">Hide Filters</button><button type="button" class="sa-map-toggle-btn" id="togglePanelBtn">Hide Panel</button><button type="button" class="sa-map-toggle-btn" id="toggleFullMapBtn">⛶ Full Map</button><button type="button" class="sa-map-toggle-btn tv-toggle" id="toggleTvViewBtn" aria-pressed="false">TV View</button><span class="sa-live-10s-pill" id="liveBadge"><i aria-hidden="true"></i><span id="liveBadgeText">Live · 30s</span></span><button type="button" class="sa-refresh-icon-btn" id="refreshNowBtn" title="Refresh check-ins" aria-label="Refresh check-ins">⟳</button></div></div><div class="sa-map-stage"><div id="map"></div><div class="sa-map-toolbar" id="saMapBar" role="group" aria-label="Map type"><span class="sa-layers-icon" aria-hidden="true">◫</span><button type="button" class="sa-map-btn" data-basemap="street" aria-pressed="false">Street</button><button type="button" class="sa-map-btn active" data-basemap="satellite" aria-pressed="true">Satellite</button><button type="button" class="sa-map-btn" data-basemap="areas" aria-pressed="false">Areas</button><label class="sa-dealer-toggle"><input type="checkbox" id="toggleDealers" checked><span>Dealers</span></label><label class="sa-dealer-toggle"><input type="checkbox" id="toggleBoundary"><span>Boundary</span></label><label class="sa-dealer-toggle"><input type="checkbox" id="toggleBoundary516" checked><span>Boundary 516</span></label><label class="sa-dealer-toggle"><input type="checkbox" id="toggleKeyLocations"><span>Key Locations</span></label></div><div class="sa-kl-bar" id="saKlBar" hidden></div><div class="sa-map-controls" aria-label="Map zoom and fit"><button type="button" id="zoomInBtn" title="Zoom in" aria-label="Zoom in">+</button><button type="button" id="zoomOutBtn" title="Zoom out" aria-label="Zoom out">−</button><button type="button" id="recenterMapBtn" title="Fit visible locations" aria-label="Fit visible locations">⌖</button></div></div><div class="sa-map-footer"><div class="sa-map-legend" aria-label="Map legend"><span><i class="legend-stop"></i>Outlet check-in</span><span><i class="legend-wrong"></i>Wrong plan</span><span><i class="legend-dealer"></i>Dealer origin</span></div><span class="sa-map-credit" id="mapCredit">Esri World Imagery</span><span class="sa-map-tz">Asia/Phnom_Penh</span></div></div><aside class="side"><section class="card panel journey-panel"><div id="employeesListWrap" class="sa-employees-wrap"></div><div id="employeeDetailWrap" hidden><div class="sa-route-top-bar"><button type="button" id="backToEmployeesBtn" class="sa-back-link">← All employees</button></div><div id="employeeProfile" class="sa-route-head-block"></div><section id="employeeReasons" class="sa-written-reasons" aria-live="polite"></section><div id="journeys" class="sa-timeline-wrap"></div><div class="sa-route-foot">Road distances between pins</div></div></section></aside></main>
 <footer class="foot"><span>⟳ Live auto-refresh every 10s</span><span>● Data quality: <b id="dq">Loading</b></span><span>▰ Last successful warehouse sync: <b id="wh">—</b></span><span id="rows">0 rows</span></footer>
 <script>
 const $=id=>document.getElementById(id),CAMBODIA_BOUNDS=[[10.35,102.32],[14.69,107.64]],AREA_PALETTE=['#e2eadb','#dce6d4','#e5ecd9','#d8e3cf','#e0e8d7','#dbe5d2','#e3e8d6','#d6e1cd'],imagery=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,updateWhenIdle:true,keepBuffer:2}),street=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,updateWhenIdle:true,keepBuffer:2}),map=L.map('map',{zoomControl:false,attributionControl:false,preferCanvas:true,minZoom:5,maxZoom:19,scrollWheelZoom:true}).fitBounds(CAMBODIA_BOUNDS);map.createPane('boundaries').style.zIndex=350;map.createPane('keyLocations').style.zIndex=430;map.createPane('boundaryLabels').style.zIndex=450;const boundaryRenderer=L.svg({pane:'boundaries'});const keyLocCanvas=L.canvas({pane:'keyLocations',padding:0.4});imagery.addTo(map);let fitLiveMap=animate=>map.fitBounds(CAMBODIA_BOUNDS,{animate});let raw=null,layers=L.layerGroup().addTo(map),roadLayer=L.layerGroup().addTo(map),dealerLayer=L.layerGroup().addTo(map),boundaryLayer=L.layerGroup().addTo(map),boundaryLabelLayer=L.layerGroup().addTo(map),keyLocLayer=L.layerGroup().addTo(map),KEY_LOCATIONS_DATA=null,KEY_LOCATIONS_LOADING=null,activeKlCat='all',lastKlCheckins=[],areasLayer=L.layerGroup(),areasLoaded=false,timer=null,loadVersion=0,employeeChoices=[],routeCache=new Map(),roadGeomCache=new Map(),roadRequestVersion=0,routeRequestVersion=0,lastBounds=[],routeLoadKey='',markerByPin=new Map(),focusedPinId=null,pendingAlertFocus=null,lastOpenOutletPin=null,activeBasemap='satellite';const ids=['region','dealer','province','district','commune','employee'],esc=s=>String(s??'').replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]));
@@ -689,6 +689,7 @@ $('zoomOutBtn')?.addEventListener('click',()=>map.zoomOut());
 $('saMapBar')?.addEventListener('click',e=>{const btn=e.target.closest('[data-basemap]');if(btn)setBasemap(btn.dataset.basemap)});
 $('toggleDealers')?.addEventListener('change',e=>{if(e.target.checked){if(!map.hasLayer(dealerLayer))dealerLayer.addTo(map)}else{if(map.hasLayer(dealerLayer))map.removeLayer(dealerLayer)}});
 $('toggleBoundary')?.addEventListener('change',()=>{lastBoundaryKey='';if(raw)render();else renderBoundaryLayer(null)});
+$('toggleBoundary516')?.addEventListener('change',()=>{lastBoundaryKey='';if(raw)render();else renderBoundaryLayer(null)});
 $('toggleKeyLocations')?.addEventListener('change',()=>{const on=Boolean($('toggleKeyLocations')?.checked);if(on){ensureKeyLocationsLoaded().then(()=>renderKeyLocationsLayer(lastKlCheckins));}else{keyLocLayer.clearLayers();if($('saKlBar'))$('saKlBar').hidden=true;}});
 map.on('moveend',()=>{updateBoundaryLabelsVisibility();if($('toggleKeyLocations')?.checked&&KEY_LOCATIONS_DATA)renderKeyLocationsLayer(lastKlCheckins,true);});
 const filterMenus=new Map();
@@ -1090,7 +1091,7 @@ function enrichCheckinsWithOfficialCommunes(list){
 let lastBoundaryKey='';
 let boundaryLabels=[];
 function updateBoundaryLabelsVisibility(){
-  if(!$('toggleBoundary')?.checked||!boundaryLabels.length)return;
+  if((!$('toggleBoundary')?.checked&&!$('toggleBoundary516')?.checked)||!boundaryLabels.length)return;
   const bounds=map.getBounds();
   const zoom=map.getZoom();
   for(const label of boundaryLabels){
@@ -1114,8 +1115,9 @@ function updateBoundaryLabelsVisibility(){
   }
 }
 function renderBoundaryLayer(profile){
-  const on=Boolean($('toggleBoundary')?.checked);
-  if(!on||!OFFICIAL_COMMUNES){
+  const onAll=Boolean($('toggleBoundary')?.checked);
+  const on516=Boolean($('toggleBoundary516')?.checked);
+  if((!onAll&&!on516)||!OFFICIAL_COMMUNES){
     boundaryLayer.clearLayers();boundaryLabelLayer.clearLayers();boundaryLabels=[];lastBoundaryKey='';
     return null;
   }
@@ -1136,7 +1138,7 @@ function renderBoundaryLayer(profile){
       if(pc)planCodes.add(pc);
     }
   }
-  const key=`${hasDealerScope}:${[...fDealers].sort().join(',')}|${fProv}|${fDist}|${fComm}|${[...planCodes].sort().join(',')}`;
+  const key=`${onAll?1:0}:${on516?1:0}:${PRIORITY_516_CODES.size}:${hasDealerScope}:${[...fDealers].sort().join(',')}|${fProv}|${fDist}|${fComm}|${[...planCodes].sort().join(',')}`;
   if(key===lastBoundaryKey&&boundaryLayer.getLayers().length){
     updateBoundaryLabelsVisibility();
     return null;
@@ -1165,12 +1167,17 @@ function renderBoundaryLayer(profile){
     }
   }
 
+  if(!onAll&&on516){
+    selectedRecs=selectedRecs.filter(rec=>Boolean(lookupPriority516({c:rec.c,n:rec.n})));
+  }
+
   const bBounds=[];
   const localScope=hasScope&&selectedRecs.length<=160;
   const distCentroids=new Map();
   for(const rec of selectedRecs){
     const isCommHit=Boolean(fComm&&String(rec.n||'').toLowerCase()===fComm);
     const isPlanHit=Boolean(planCodes.size&&planCodes.has(normComCode(rec.c)));
+    const p516Hit=lookupPriority516({c:rec.c,n:rec.n});
     const mhLow=String(rec.mh||'').toLowerCase();
     const isEmergency=mhLow==='emergency';
     const isCritical=mhLow==='critical';
@@ -1178,6 +1185,7 @@ function renderBoundaryLayer(profile){
     let fillColor='#e5e7eb',fillOpacity=hasScope?0.44:0.22;
     if(isCommHit||isEmergency){fillColor='#dc2626';fillOpacity=hasScope?0.68:0.55;}
     else if(isCritical){fillColor='#f59e0b';fillOpacity=hasScope?0.60:0.45;}
+    else if(on516&&p516Hit){fillColor='#10b981';fillOpacity=hasScope?0.48:0.36;}
     const latlngs=rec.r.map(flat=>{
       const pts=[];
       for(let i=0;i<flat.length;i+=2)pts.push([flat[i+1],flat[i]]);
@@ -1186,16 +1194,15 @@ function renderBoundaryLayer(profile){
     const style={
       pane:'boundaries',
       renderer:boundaryRenderer,
-      color:isPlanHit?'#0f766e':'#1e293b',
-      weight:isPlanHit?2.8:(hasScope?1.6:0.9),
-      opacity:hasScope?0.95:0.7,
+      color:isPlanHit?'#0f766e':(on516&&p516Hit?'#047857':'#1e293b'),
+      weight:isPlanHit?2.8:(on516&&p516Hit?(hasScope?2.0:1.4):(hasScope?1.6:0.9)),
+      opacity:hasScope?0.95:(on516&&p516Hit?0.9:0.7),
       fillColor,
       fillOpacity,
     };
     const poly=L.polygon(latlngs,style);
     const khTxt=rec.kh?`${rec.kh} · `:'';
     const mhBadge=rec.mh?` · Market Health (NEW): <b>${esc(rec.mh)}</b>`:'';
-    const p516Hit=lookupPriority516({c:rec.c,n:rec.n});
     const p516Badge=p516Hit?`<br><span style="color:#047857;font-weight:700;">⭐ Priority 516 Commune${p516Hit.grade?` (Grade ${esc(p516Hit.grade)})`:''}</span>`:'';
     poly.bindTooltip(`<b>${esc(khTxt)}${esc(rec.n)}</b><br>${esc(rec.d)}, ${esc(rec.p)}${rec.dl?` · Dealer: <b>${esc(rec.dl)}</b>`:''}${mhBadge} (${esc(rec.c)})${p516Badge}`,{sticky:true,direction:'top'});
     poly.addTo(boundaryLayer);
