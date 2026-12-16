@@ -189,12 +189,13 @@ export default function CctvOverviewPage({ onOpenMap }) {
   const [districtFilter, setDistrictFilter] = useState("ALL");
   const [communeFilter, setCommuneFilter] = useState("ALL");
 
-  // Sub-Location Health Summary UI state
-  const [healthView, setHealthView] = useState("board"); // board | table | detail
+  // Sub-Location Health Summary UI state (horizontal pill tabs like Performance sub-pages)
+  const [healthView, setHealthView] = useState("table"); // table | inspect | detail
+  const [healthBuTab, setHealthBuTab] = useState("ALL");
+  const [inspectSiteKey, setInspectSiteKey] = useState("");
   const [healthSort, setHealthSort] = useState("issues"); // issues | uptime | total | name
   const [issuesOnly, setIssuesOnly] = useState(false);
   const [showAllSites, setShowAllSites] = useState(false);
-  const [expandedSiteKey, setExpandedSiteKey] = useState(null);
   const [detailSearch, setDetailSearch] = useState("");
   const [detailProblemFilter, setDetailProblemFilter] = useState("ALL");
 
@@ -506,6 +507,9 @@ export default function CctvOverviewPage({ onOpenMap }) {
   // Sorted & filtered sites for Sub-Location Health Summary
   const displayedSites = useMemo(() => {
     let list = analytics.allSites;
+    if (healthBuTab !== "ALL") {
+      list = list.filter((s) => s.bu === healthBuTab);
+    }
     if (issuesOnly) {
       list = list.filter((s) => s.notWorking > 0 || s.dailyIssues.length > 0);
     }
@@ -516,7 +520,17 @@ export default function CctvOverviewPage({ onOpenMap }) {
       return b.notWorking - a.notWorking || b.dailyIssues.length - a.dailyIssues.length || b.total - a.total;
     });
     return showAllSites ? list : list.slice(0, 20);
-  }, [analytics.allSites, issuesOnly, healthSort, showAllSites]);
+  }, [analytics.allSites, healthBuTab, issuesOnly, healthSort, showAllSites]);
+
+  // Active site for Equipment Inspection tab
+  const inspectedSite = useMemo(() => {
+    if (!analytics.allSites.length) return null;
+    if (inspectSiteKey) {
+      const exact = analytics.allSites.find((s) => s.key === inspectSiteKey);
+      if (exact) return exact;
+    }
+    return displayedSites[0] || analytics.allSites[0];
+  }, [analytics.allSites, displayedSites, inspectSiteKey]);
 
   // Filtered Daily Detail rows (from active Daily Report)
   const dailyDetailsFiltered = useMemo(() => {
@@ -1345,71 +1359,35 @@ export default function CctvOverviewPage({ onOpenMap }) {
         </div>
       </div>
 
-      {/* Upgraded Sub-Location Health Summary (Visual Health Board + Expandable Equipment Inspection + Daily Detail Log) */}
+      {/* Sub-Location Health Summary & Equipment Inspection (Horizontal Pill Tab Bar) */}
       <div style={{ ...cardStyle, overflow: "hidden" }}>
         <div
           style={{
-            padding: "10px 14px",
+            padding: "12px 14px",
             borderBottom: "1px solid #e4ebf4",
             display: "flex",
-            flexWrap: "wrap",
-            justifyContent: "space-between",
-            alignItems: "center",
-            gap: 8,
+            flexDirection: "column",
+            gap: 10,
           }}
         >
-          <div>
-            <div style={{ fontSize: 13.5, fontWeight: 800, color: "#0f2b46" }}>
-              Sub-Location Health Summary & Equipment Inspection
-            </div>
-            <div style={{ fontSize: 11, color: "#64748b" }}>
-              {loading
-                ? "Loading..."
-                : `${analytics.subLocations} sites · ${analytics.total.toLocaleString()} cameras · Click any site to inspect individual cameras & repair status`}
-            </div>
-          </div>
-
-          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
-            {/* View Mode Tabs */}
-            <div style={{ display: "inline-flex", border: "1px solid #d5e0ec", borderRadius: 7, overflow: "hidden", background: "#f8fafc" }}>
-              {[
-                { id: "board", label: "Health Board", icon: SquaresFour },
-                { id: "table", label: "Summary Table", icon: Table },
-                { id: "detail", label: `Daily Repair Log (${activeDailyReport?.details?.length || 0})`, icon: Wrench },
-              ].map((v) => {
-                const Icon = v.icon;
-                const active = healthView === v.id;
-                return (
-                  <button
-                    key={v.id}
-                    type="button"
-                    onClick={() => setHealthView(v.id)}
-                    style={{
-                      height: 28,
-                      padding: "0 10px",
-                      border: "none",
-                      background: active ? "#156454" : "transparent",
-                      color: active ? "#fff" : "#475569",
-                      fontSize: 11,
-                      fontWeight: 700,
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: 4,
-                      cursor: "pointer",
-                    }}
-                  >
-                    <Icon size={13} /> {v.label}
-                  </button>
-                );
-              })}
+          <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+            <div>
+              <div style={{ fontSize: 13.5, fontWeight: 800, color: "#0f2b46" }}>
+                Sub-Location Health Summary & Equipment Inspection
+              </div>
+              <div style={{ fontSize: 11, color: "#64748b" }}>
+                {loading
+                  ? "Loading..."
+                  : `${analytics.subLocations} sites · ${analytics.total.toLocaleString()} cameras · Click any site to inspect individual cameras & repair status`}
+              </div>
             </div>
 
             {healthView !== "detail" && (
-              <>
+              <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
                 <select
                   value={healthSort}
                   onChange={(e) => setHealthSort(e.target.value)}
-                  style={{ height: 28, border: "1px solid #d5e0ec", borderRadius: 7, padding: "0 8px", fontSize: 11, color: "#0f2b46", background: "#fff" }}
+                  style={{ height: 30, border: "1px solid #d5e0ec", borderRadius: 8, padding: "0 8px", fontSize: 11.5, color: "#0f2b46", background: "#fff" }}
                 >
                   <option value="issues">Sort: Most Not Working</option>
                   <option value="uptime">Sort: Lowest Uptime %</option>
@@ -1420,239 +1398,167 @@ export default function CctvOverviewPage({ onOpenMap }) {
                   type="button"
                   onClick={() => setIssuesOnly((v) => !v)}
                   style={{
-                    height: 28,
-                    padding: "0 9px",
-                    borderRadius: 7,
+                    height: 30,
+                    padding: "0 10px",
+                    borderRadius: 8,
                     border: issuesOnly ? "1px solid #dc2626" : "1px solid #d5e0ec",
                     background: issuesOnly ? "#fef2f2" : "#fff",
                     color: issuesOnly ? "#dc2626" : "#475569",
-                    fontSize: 11,
+                    fontSize: 11.5,
                     fontWeight: 700,
                     cursor: "pointer",
                   }}
                 >
                   Issues Only
                 </button>
+                {healthView === "table" && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllSites((v) => !v)}
+                    style={{
+                      height: 30,
+                      padding: "0 10px",
+                      borderRadius: 8,
+                      border: "1px solid #d5e0ec",
+                      background: "#f8fafc",
+                      color: "#334155",
+                      fontSize: 11.5,
+                      fontWeight: 600,
+                      cursor: "pointer",
+                    }}
+                  >
+                    {showAllSites ? "Top 20" : `Show All (${analytics.subLocations})`}
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Horizontal Rounded Pill Tab Bar (styled like Operations Overview / Monthly Visit Matrix) */}
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+            <div
+              style={{
+                display: "inline-flex",
+                flexWrap: "wrap",
+                alignItems: "center",
+                gap: 4,
+                padding: 4,
+                borderRadius: 11,
+                background: "#f2f5f4",
+                border: "1px solid #e5ece9",
+              }}
+            >
+              {[
+                { id: "table", label: "Sub-Location Summary" },
+                { id: "inspect", label: "Equipment Inspection" },
+                { id: "detail", label: `Daily Repair Log (${activeDailyReport?.details?.length || 0})` },
+              ].map((t) => {
+                const active = healthView === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setHealthView(t.id)}
+                    style={{
+                      height: 32,
+                      padding: "0 14px",
+                      borderRadius: 8,
+                      border: "none",
+                      background: active ? "#156454" : "transparent",
+                      color: active ? "#ffffff" : "#475569",
+                      fontSize: 12,
+                      fontWeight: active ? 700 : 600,
+                      cursor: "pointer",
+                      boxShadow: active ? "0 2px 6px rgba(21,100,84,.22)" : "none",
+                      transition: "all .15s ease",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    {t.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Horizontal BU Pill Tabs */}
+            {healthView !== "detail" && analytics.buData.length > 0 && (
+              <div
+                style={{
+                  display: "inline-flex",
+                  flexWrap: "wrap",
+                  alignItems: "center",
+                  gap: 3,
+                  padding: 4,
+                  borderRadius: 11,
+                  background: "#f2f5f4",
+                  border: "1px solid #e5ece9",
+                }}
+              >
                 <button
                   type="button"
-                  onClick={() => setShowAllSites((v) => !v)}
+                  onClick={() => setHealthBuTab("ALL")}
                   style={{
                     height: 28,
-                    padding: "0 9px",
+                    padding: "0 11px",
                     borderRadius: 7,
-                    border: "1px solid #d5e0ec",
-                    background: "#f8fafc",
-                    color: "#334155",
-                    fontSize: 11,
-                    fontWeight: 600,
+                    border: "none",
+                    background: healthBuTab === "ALL" ? "#156454" : "transparent",
+                    color: healthBuTab === "ALL" ? "#ffffff" : "#475569",
+                    fontSize: 11.5,
+                    fontWeight: healthBuTab === "ALL" ? 700 : 600,
                     cursor: "pointer",
+                    boxShadow: healthBuTab === "ALL" ? "0 2px 5px rgba(21,100,84,.2)" : "none",
                   }}
                 >
-                  {showAllSites ? "Top 20" : `Show All (${analytics.subLocations})`}
+                  All BUs
                 </button>
-              </>
+                {analytics.buData.map((b) => {
+                  const active = healthBuTab === b.name;
+                  return (
+                    <button
+                      key={b.name}
+                      type="button"
+                      onClick={() => setHealthBuTab(b.name)}
+                      style={{
+                        height: 28,
+                        padding: "0 10px",
+                        borderRadius: 7,
+                        border: "none",
+                        background: active ? "#156454" : "transparent",
+                        color: active ? "#ffffff" : "#475569",
+                        fontSize: 11.5,
+                        fontWeight: active ? 700 : 600,
+                        cursor: "pointer",
+                        boxShadow: active ? "0 2px 5px rgba(21,100,84,.2)" : "none",
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 4,
+                      }}
+                    >
+                      <span>{b.name}</span>
+                      {b["Not Working"] > 0 && (
+                        <span
+                          style={{
+                            fontSize: 10,
+                            padding: "0 5px",
+                            borderRadius: 999,
+                            background: active ? "rgba(255,255,255,.22)" : "#fee2e2",
+                            color: active ? "#ffffff" : "#dc2626",
+                            fontWeight: 800,
+                          }}
+                        >
+                          {b["Not Working"]}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
             )}
           </div>
         </div>
 
-        {/* VIEW 1: Visual Health Board with Expandable Camera Inspection (like Screenshot 1) */}
-        {healthView === "board" && (
-          <div style={{ padding: "10px 12px", display: "flex", flexDirection: "column", gap: 8 }}>
-            {!displayedSites.length ? (
-              <div style={{ padding: 24, textAlign: "center", color: "#64748b", fontSize: 12 }}>
-                No sub-locations match the current filters.
-              </div>
-            ) : (
-              displayedSites.map((s) => {
-                const isExpanded = expandedSiteKey === s.key;
-                const upPct = s.total ? (s.working / s.total) * 100 : 0;
-                const nwPct = s.total ? (s.notWorking / s.total) * 100 : 0;
-                const severityColor = s.notWorking === 0 ? "#15803d" : upPct < 90 ? "#dc2626" : "#d97706";
-                const severityBg = s.notWorking === 0 ? "#ecfdf5" : upPct < 90 ? "#fef2f2" : "#fffbeb";
-                const sortedCams = isExpanded
-                  ? [...s.cameras].sort((a, b) => {
-                      const aBad = a._status_norm.toLowerCase() !== "working" || a._dailyIssue ? 0 : 1;
-                      const bBad = b._status_norm.toLowerCase() !== "working" || b._dailyIssue ? 0 : 1;
-                      return aBad - bBad || String(a.asset_code || "").localeCompare(String(b.asset_code || ""));
-                    })
-                  : [];
-
-                return (
-                  <div
-                    key={s.key}
-                    style={{
-                      border: isExpanded ? "1.5px solid #156454" : "1px solid #e4ebf4",
-                      borderRadius: 9,
-                      overflow: "hidden",
-                      background: "#fff",
-                    }}
-                  >
-                    <div
-                      role="button"
-                      tabIndex={0}
-                      onClick={() => setExpandedSiteKey(isExpanded ? null : s.key)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" || e.key === " ") {
-                          e.preventDefault();
-                          setExpandedSiteKey(isExpanded ? null : s.key);
-                        }
-                      }}
-                      style={{
-                        padding: "9px 12px",
-                        display: "grid",
-                        gridTemplateColumns: "auto minmax(190px, 1.3fr) minmax(180px, 1.6fr) auto",
-                        gap: 12,
-                        alignItems: "center",
-                        cursor: "pointer",
-                        background: isExpanded ? "#f7fbf9" : "#fff",
-                      }}
-                    >
-                      <div style={{ color: "#64748b", display: "grid", placeItems: "center" }}>
-                        {isExpanded ? <CaretDown size={14} weight="bold" /> : <CaretRight size={14} weight="bold" />}
-                      </div>
-
-                      <div style={{ minWidth: 0 }}>
-                        <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                          <span
-                            style={{
-                              fontSize: 10.5,
-                              fontWeight: 800,
-                              padding: "1px 6px",
-                              borderRadius: 5,
-                              background: "#e7f5f0",
-                              color: "#156454",
-                            }}
-                          >
-                            {s.bu}
-                          </span>
-                          <span style={{ fontSize: 12.5, fontWeight: 800, color: "#0f2b46" }}>{s.sub_location}</span>
-                          {s.dailyIssues.length > 0 && (
-                            <span
-                              style={{
-                                fontSize: 10,
-                                fontWeight: 700,
-                                padding: "1px 6px",
-                                borderRadius: 999,
-                                background: "#fff7ed",
-                                color: "#c2410c",
-                                border: "1px solid #fed7aa",
-                              }}
-                            >
-                              {s.dailyIssues.length} Daily Log
-                            </span>
-                          )}
-                        </div>
-                        <div style={{ fontSize: 11, color: "#64748b", marginTop: 2, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                          {s.province} / {s.district} / {s.commune}
-                        </div>
-                      </div>
-
-                      {/* Visual Health Progress Bar */}
-                      <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                        <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, fontWeight: 700 }}>
-                          <span style={{ color: "#15803d" }}>Working: {s.working}</span>
-                          <span style={{ color: s.notWorking > 0 ? "#dc2626" : "#64748b" }}>
-                            Not Working: {s.notWorking}
-                          </span>
-                          <span style={{ color: "#0f2b46" }}>Total: {s.total}</span>
-                        </div>
-                        <div style={{ width: "100%", height: 10, borderRadius: 999, background: "#f1f5f9", overflow: "hidden", display: "flex" }}>
-                          <div style={{ width: `${upPct}%`, background: "#15803d", transition: "width .25s" }} />
-                          {nwPct > 0 && <div style={{ width: `${Math.max(nwPct, 3)}%`, background: "#dc2626", transition: "width .25s" }} />}
-                        </div>
-                      </div>
-
-                      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                        <span
-                          style={{
-                            padding: "3px 9px",
-                            borderRadius: 999,
-                            fontSize: 11.5,
-                            fontWeight: 800,
-                            background: severityBg,
-                            color: severityColor,
-                            minWidth: 56,
-                            textAlign: "center",
-                          }}
-                        >
-                          {upPct.toFixed(1)}%
-                        </span>
-                      </div>
-                    </div>
-
-                    {/* Expanded Equipment Inspection Sheet (modeled after Excel BU Attendance sheet) */}
-                    {isExpanded && (
-                      <div style={{ borderTop: "1px solid #d5e0ec", overflowX: "auto", background: "#fcfdff" }}>
-                        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 11.5 }}>
-                          <thead>
-                            <tr style={{ background: "#15803d", color: "#ffffff", textAlign: "left" }}>
-                              <th style={{ padding: "6px 10px" }}>Area</th>
-                              <th style={{ padding: "6px 10px" }}>Location</th>
-                              <th style={{ padding: "6px 10px" }}>Code No</th>
-                              <th style={{ padding: "6px 10px" }}>Type</th>
-                              <th style={{ padding: "6px 10px" }}>Brand</th>
-                              <th style={{ padding: "6px 8px", textAlign: "center" }}>Qty</th>
-                              <th style={{ padding: "6px 10px", textAlign: "center" }}>Not Working</th>
-                              <th style={{ padding: "6px 10px" }}>Broken / Check</th>
-                              <th style={{ padding: "6px 10px" }}>Problem & Fix-Repair</th>
-                              <th style={{ padding: "6px 10px" }}>Responsible</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {sortedCams.map((cam, idx) => {
-                              const isBad = cam._status_norm.toLowerCase() !== "working" || Boolean(cam._dailyIssue);
-                              const d = cam._dailyIssue;
-                              return (
-                                <tr
-                                  key={`${cam.asset_code}-${idx}`}
-                                  style={{
-                                    borderBottom: "1px solid #e2e8f0",
-                                    background: isBad ? "#fef2f2" : idx % 2 === 0 ? "#ffffff" : "#f8fafc",
-                                  }}
-                                >
-                                  <td style={{ padding: "5px 10px", color: "#334155" }}>{cam.location || "—"}</td>
-                                  <td style={{ padding: "5px 10px", color: "#0f2b46", fontWeight: 600 }}>{d?.location || cam.physical_location || "—"}</td>
-                                  <td style={{ padding: "5px 10px", fontWeight: 700, color: "#0f2b46" }}>{cam.asset_code || "—"}</td>
-                                  <td style={{ padding: "5px 10px", color: "#475569" }}>{cam.camera_type || "IP"}</td>
-                                  <td style={{ padding: "5px 10px", color: "#475569" }}>{cam.brand || "—"}</td>
-                                  <td style={{ padding: "5px 8px", textAlign: "center", fontWeight: 700 }}>{cam.qty || 1}</td>
-                                  <td style={{ padding: "5px 10px", textAlign: "center", fontWeight: 800, color: isBad ? "#dc2626" : "#94a3b8" }}>
-                                    {isBad ? "1" : ""}
-                                  </td>
-                                  <td style={{ padding: "5px 10px", color: "#475569", whiteSpace: "nowrap" }}>
-                                    {d ? `${formatShortDate(d.broken_day)} → ${formatShortDate(d.check_day)}` : (cam.remarks || "—")}
-                                  </td>
-                                  <td style={{ padding: "5px 10px", color: isBad ? "#991b1b" : "#64748b" }}>
-                                    {d ? `${d.problem || "—"}${d.fix_repair ? ` · ${d.fix_repair}` : ""}` : (isBad ? (cam.remarks || "Not Working") : "OK")}
-                                  </td>
-                                  <td style={{ padding: "5px 10px", color: "#475569" }}>{d?.responsible || cam.inspected_by || "—"}</td>
-                                </tr>
-                              );
-                            })}
-                          </tbody>
-                          <tfoot>
-                            <tr style={{ background: "#f1f5f9", fontWeight: 800, color: "#0f2b46", borderTop: "1.5px solid #cbd5e1" }}>
-                              <td colSpan={5} style={{ padding: "6px 10px", textAlign: "right" }}>Total ({s.sub_location})</td>
-                              <td style={{ padding: "6px 8px", textAlign: "center" }}>{s.total}</td>
-                              <td style={{ padding: "6px 10px", textAlign: "center", color: s.notWorking > 0 ? "#dc2626" : "#15803d" }}>
-                                {s.notWorking}
-                              </td>
-                              <td colSpan={3} style={{ padding: "6px 10px", color: "#15803d" }}>
-                                Working: {s.working} ({upPct.toFixed(1)}%)
-                              </td>
-                            </tr>
-                          </tfoot>
-                        </table>
-                      </div>
-                    )}
-                  </div>
-                );
-              })
-            )}
-          </div>
-        )}
-
-        {/* VIEW 2: Compact Summary Table */}
+        {/* TAB 1: Clean Sub-Location Summary Table */}
         {healthView === "table" && (
           <div style={{ overflowX: "auto" }}>
             <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
@@ -1664,47 +1570,187 @@ export default function CctvOverviewPage({ onOpenMap }) {
                   <th style={{ padding: "8px 10px", borderBottom: "1px solid #e4ebf4" }}>Total</th>
                   <th style={{ padding: "8px 10px", borderBottom: "1px solid #e4ebf4" }}>Working</th>
                   <th style={{ padding: "8px 10px", borderBottom: "1px solid #e4ebf4" }}>Not Working</th>
-                  <th style={{ padding: "8px 10px", borderBottom: "1px solid #e4ebf4", minWidth: 120 }}>Health</th>
+                  <th style={{ padding: "8px 10px", borderBottom: "1px solid #e4ebf4", minWidth: 130 }}>Health</th>
                   <th style={{ padding: "8px 10px", borderBottom: "1px solid #e4ebf4" }}>Uptime</th>
                   <th style={{ padding: "8px 10px", borderBottom: "1px solid #e4ebf4" }}>Latest Inspection</th>
                 </tr>
               </thead>
               <tbody>
-                {displayedSites.map((s) => {
-                  const up = s.total ? ((s.working / s.total) * 100).toFixed(1) : "0.0";
-                  return (
-                    <tr
-                      key={s.key}
-                      onClick={() => {
-                        setHealthView("board");
-                        setExpandedSiteKey(s.key);
-                      }}
-                      style={{ borderBottom: "1px solid #eef2f7", cursor: "pointer" }}
-                      title="Click to inspect cameras"
-                    >
-                      <td style={{ padding: "7px 12px", fontWeight: 700, color: "#156454" }}>{s.bu}</td>
-                      <td style={{ padding: "7px 10px", fontWeight: 700, color: "#0f2b46" }}>{s.sub_location}</td>
-                      <td style={{ padding: "7px 10px", color: "#475569" }}>{`${s.province} / ${s.district} / ${s.commune}`}</td>
-                      <td style={{ padding: "7px 10px", fontWeight: 700 }}>{s.total}</td>
-                      <td style={{ padding: "7px 10px", color: "#15803d", fontWeight: 700 }}>{s.working}</td>
-                      <td style={{ padding: "7px 10px", color: s.notWorking > 0 ? "#dc2626" : "#64748b", fontWeight: 700 }}>{s.notWorking}</td>
-                      <td style={{ padding: "7px 10px" }}>
-                        <div style={{ width: "100%", height: 7, borderRadius: 999, background: "#f1f5f9", overflow: "hidden", display: "flex" }}>
-                          <div style={{ width: `${s.uptime}%`, background: "#15803d" }} />
-                          {s.notWorking > 0 && <div style={{ width: `${Math.max(100 - s.uptime, 4)}%`, background: "#dc2626" }} />}
-                        </div>
-                      </td>
-                      <td style={{ padding: "7px 10px" }}>
-                        <span style={{ padding: "2px 7px", borderRadius: 999, fontSize: 11, fontWeight: 700, background: s.notWorking === 0 ? "#ecfdf5" : "#fef2f2", color: s.notWorking === 0 ? "#15803d" : "#dc2626" }}>
-                          {up}%
-                        </span>
-                      </td>
-                      <td style={{ padding: "7px 10px", color: "#64748b" }}>{formatShortDate(s.latestDate)}</td>
-                    </tr>
-                  );
-                })}
+                {!displayedSites.length ? (
+                  <tr>
+                    <td colSpan={9} style={{ padding: 20, textAlign: "center", color: "#64748b" }}>
+                      No sub-locations match the current filters.
+                    </td>
+                  </tr>
+                ) : (
+                  displayedSites.map((s) => {
+                    const up = s.total ? ((s.working / s.total) * 100).toFixed(1) : "0.0";
+                    return (
+                      <tr
+                        key={s.key}
+                        onClick={() => {
+                          setInspectSiteKey(s.key);
+                          setHealthView("inspect");
+                        }}
+                        style={{ borderBottom: "1px solid #eef2f7", cursor: "pointer" }}
+                        title="Click to inspect individual cameras"
+                      >
+                        <td style={{ padding: "7px 12px", fontWeight: 700, color: "#156454" }}>{s.bu}</td>
+                        <td style={{ padding: "7px 10px", fontWeight: 700, color: "#0f2b46" }}>
+                          {s.sub_location}
+                          {s.dailyIssues.length > 0 && (
+                            <span style={{ marginLeft: 6, fontSize: 10, padding: "1px 6px", borderRadius: 999, background: "#fff7ed", color: "#c2410c", border: "1px solid #fed7aa", fontWeight: 700 }}>
+                              {s.dailyIssues.length} log
+                            </span>
+                          )}
+                        </td>
+                        <td style={{ padding: "7px 10px", color: "#475569" }}>{`${s.province} / ${s.district} / ${s.commune}`}</td>
+                        <td style={{ padding: "7px 10px", fontWeight: 700 }}>{s.total}</td>
+                        <td style={{ padding: "7px 10px", color: "#15803d", fontWeight: 700 }}>{s.working}</td>
+                        <td style={{ padding: "7px 10px", color: s.notWorking > 0 ? "#dc2626" : "#64748b", fontWeight: 700 }}>{s.notWorking}</td>
+                        <td style={{ padding: "7px 10px" }}>
+                          <div style={{ width: "100%", height: 8, borderRadius: 999, background: "#f1f5f9", overflow: "hidden", display: "flex" }}>
+                            <div style={{ width: `${s.uptime}%`, background: "#15803d" }} />
+                            {s.notWorking > 0 && <div style={{ width: `${Math.max(100 - s.uptime, 4)}%`, background: "#dc2626" }} />}
+                          </div>
+                        </td>
+                        <td style={{ padding: "7px 10px" }}>
+                          <span style={{ padding: "2px 7px", borderRadius: 999, fontSize: 11, fontWeight: 700, background: s.notWorking === 0 ? "#ecfdf5" : "#fef2f2", color: s.notWorking === 0 ? "#15803d" : "#dc2626" }}>
+                            {up}%
+                          </span>
+                        </td>
+                        <td style={{ padding: "7px 10px", color: "#64748b" }}>{formatShortDate(s.latestDate)}</td>
+                      </tr>
+                    );
+                  })
+                )}
               </tbody>
             </table>
+          </div>
+        )}
+
+        {/* TAB 2: Equipment Inspection Sheet (modeled after Excel BU Attendance sheet) */}
+        {healthView === "inspect" && (
+          <div style={{ display: "flex", flexDirection: "column" }}>
+            <div style={{ padding: "9px 14px", background: "#f8fafc", borderBottom: "1px solid #e4ebf4", display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                <span style={{ fontSize: 11.5, fontWeight: 700, color: "#475569" }}>Select Sub-Location:</span>
+                <select
+                  value={inspectedSite?.key || ""}
+                  onChange={(e) => setInspectSiteKey(e.target.value)}
+                  style={{ height: 30, minWidth: 240, border: "1px solid #d5e0ec", borderRadius: 8, padding: "0 10px", fontSize: 12, fontWeight: 700, color: "#0f2b46", background: "#fff" }}
+                >
+                  {(healthBuTab === "ALL" ? analytics.allSites : analytics.allSites.filter((x) => x.bu === healthBuTab))
+                    .slice()
+                    .sort((a, b) => b.notWorking - a.notWorking || a.sub_location.localeCompare(b.sub_location))
+                    .map((s) => (
+                      <option key={s.key} value={s.key}>
+                        [{s.bu}] {s.sub_location} — {s.working}/{s.total} OK{s.notWorking > 0 ? ` (${s.notWorking} Not Working)` : ""}
+                      </option>
+                    ))}
+                </select>
+              </div>
+              {inspectedSite && (
+                <div style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 11.5, fontWeight: 700 }}>
+                  <span style={{ color: "#0f2b46" }}>Total: {inspectedSite.total}</span>
+                  <span style={{ color: "#15803d" }}>Working: {inspectedSite.working}</span>
+                  <span style={{ color: inspectedSite.notWorking > 0 ? "#dc2626" : "#64748b" }}>Not Working: {inspectedSite.notWorking}</span>
+                  <span style={{ padding: "2px 8px", borderRadius: 999, background: inspectedSite.notWorking === 0 ? "#ecfdf5" : "#fef2f2", color: inspectedSite.notWorking === 0 ? "#15803d" : "#dc2626" }}>
+                    {inspectedSite.total ? ((inspectedSite.working / inspectedSite.total) * 100).toFixed(1) : "0.0"}%
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {!inspectedSite ? (
+              <div style={{ padding: 24, textAlign: "center", color: "#64748b", fontSize: 12 }}>
+                No site selected.
+              </div>
+            ) : (
+              <div style={{ overflowX: "auto" }}>
+                <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 11.5 }}>
+                  <thead>
+                    <tr style={{ background: "#156454", color: "#ffffff", textAlign: "left" }}>
+                      <th style={{ padding: "7px 8px" }}>Nº</th>
+                      <th style={{ padding: "7px 8px" }}>Date</th>
+                      <th style={{ padding: "7px 8px" }}>Company Code</th>
+                      <th style={{ padding: "7px 8px" }}>Name of BUs</th>
+                      <th style={{ padding: "7px 8px" }}>Location</th>
+                      <th style={{ padding: "7px 8px" }}>Code No</th>
+                      <th style={{ padding: "7px 8px" }}>Brand</th>
+                      <th style={{ padding: "7px 8px", textAlign: "center" }}>Not working</th>
+                      <th style={{ padding: "7px 8px" }}>Broken-Day</th>
+                      <th style={{ padding: "7px 8px" }}>Check-Day</th>
+                      <th style={{ padding: "7px 8px", textAlign: "center" }}>Repaire Period</th>
+                      <th style={{ padding: "7px 8px" }}>Complete Date</th>
+                      <th style={{ padding: "7px 8px" }}>Problem</th>
+                      <th style={{ padding: "7px 8px" }}>Responsible</th>
+                      <th style={{ padding: "7px 8px" }}>Fix-Repair</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {[...inspectedSite.cameras]
+                      .sort((a, b) => {
+                        const aBad = a._status_norm.toLowerCase() !== "working" || a._dailyIssue ? 0 : 1;
+                        const bBad = b._status_norm.toLowerCase() !== "working" || b._dailyIssue ? 0 : 1;
+                        return aBad - bBad || String(a.asset_code || "").localeCompare(String(b.asset_code || ""));
+                      })
+                      .map((cam, idx) => {
+                        const isBad = cam._status_norm.toLowerCase() !== "working" || Boolean(cam._dailyIssue);
+                        const d = cam._dailyIssue;
+                        return (
+                          <tr
+                            key={`${cam.asset_code}-${idx}`}
+                            style={{
+                              borderBottom: "1px solid #e2e8f0",
+                              background: isBad ? "#fef2f2" : idx % 2 === 0 ? "#ffffff" : "#f8fafc",
+                            }}
+                          >
+                            <td style={{ padding: "6px 8px", fontWeight: 700, color: "#64748b" }}>{idx + 1}</td>
+                            <td style={{ padding: "6px 8px", whiteSpace: "nowrap" }}>{formatShortDate(d?.date || activeDailyReport?.date || cam._date_norm)}</td>
+                            <td style={{ padding: "6px 8px", fontWeight: 800, color: "#156454" }}>{d?.company_code || inspectedSite.bu}</td>
+                            <td style={{ padding: "6px 8px", fontWeight: 700, color: "#0f2b46" }}>{d?.name_of_bu || inspectedSite.sub_location}</td>
+                            <td style={{ padding: "6px 8px", color: "#0f2b46" }}>{d?.location || cam.physical_location || cam.location || "—"}</td>
+                            <td style={{ padding: "6px 8px", fontWeight: 700, color: "#0f2b46", whiteSpace: "nowrap" }}>{cam.asset_code || d?.code_no || "—"}</td>
+                            <td style={{ padding: "6px 8px", color: "#475569" }}>{d?.brand || cam.brand || "—"}</td>
+                            <td style={{ padding: "6px 8px", textAlign: "center", fontWeight: 800, color: isBad ? "#dc2626" : "#94a3b8" }}>
+                              {isBad ? (d?.not_working || 1) : ""}
+                            </td>
+                            <td style={{ padding: "6px 8px", whiteSpace: "nowrap", color: "#475569" }}>{d?.broken_day ? formatShortDate(d.broken_day) : "—"}</td>
+                            <td style={{ padding: "6px 8px", whiteSpace: "nowrap", color: "#475569" }}>{d?.check_day ? formatShortDate(d.check_day) : "—"}</td>
+                            <td style={{ padding: "6px 8px", textAlign: "center", fontWeight: 700, color: (d?.repair_period || 0) > 14 ? "#dc2626" : "#475569" }}>
+                              {d ? `${d.repair_period}d` : "—"}
+                            </td>
+                            <td style={{ padding: "6px 8px", whiteSpace: "nowrap", color: "#475569" }}>{d?.complete_date || (isBad ? "N/A" : "—")}</td>
+                            <td style={{ padding: "6px 8px" }}>
+                              {isBad ? (
+                                <span style={{ padding: "2px 6px", borderRadius: 5, background: "#fee2e2", color: "#b91c1c", fontWeight: 700, fontSize: 10.5 }}>
+                                  {d?.problem || cam.remarks || "Not Working"}
+                                </span>
+                              ) : (
+                                <span style={{ color: "#15803d", fontWeight: 600 }}>Working</span>
+                              )}
+                            </td>
+                            <td style={{ padding: "6px 8px", whiteSpace: "nowrap", color: "#475569" }}>{d?.responsible || cam.inspected_by || "—"}</td>
+                            <td style={{ padding: "6px 8px", color: "#334155" }}>{d?.fix_repair || "—"}</td>
+                          </tr>
+                        );
+                      })}
+                  </tbody>
+                  <tfoot>
+                    <tr style={{ background: "#f1f5f9", fontWeight: 800, color: "#0f2b46", borderTop: "1.5px solid #cbd5e1" }}>
+                      <td colSpan={7} style={{ padding: "7px 10px", textAlign: "right" }}>Total ({inspectedSite.sub_location}): {inspectedSite.total} cameras</td>
+                      <td style={{ padding: "7px 8px", textAlign: "center", color: inspectedSite.notWorking > 0 ? "#dc2626" : "#15803d" }}>
+                        {inspectedSite.notWorking}
+                      </td>
+                      <td colSpan={7} style={{ padding: "7px 10px", color: "#15803d" }}>
+                        Working: {inspectedSite.working} ({inspectedSite.total ? ((inspectedSite.working / inspectedSite.total) * 100).toFixed(1) : "0.0"}%)
+                      </td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            )}
           </div>
         )}
 
