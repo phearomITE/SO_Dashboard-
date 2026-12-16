@@ -3181,6 +3181,115 @@ export async function handleAdminRoutes(request, env, path) {
     }
     return jsonResp({ ok: true, reset: true });
   }
+
+  // CCTV Daily Attendance Reports (Morning & Afternoon — 0 D1 usage, stored in KV + static seed fallback)
+  const loadCctvAttendanceStore = async () => {
+    if (env.SO_CACHE) {
+      const cached = await env.SO_CACHE.get("cctv_daily_attendance_v1");
+      if (cached) {
+        try {
+          const parsed = JSON.parse(cached);
+          if (parsed && Array.isArray(parsed.reports)) return parsed;
+        } catch {}
+      }
+      const syncedSeed = await env.SO_CACHE.get("asset:/static/cctv-attendance-seed.json");
+      if (syncedSeed) {
+        try {
+          const parsed = JSON.parse(syncedSeed);
+          if (parsed && Array.isArray(parsed.reports)) return parsed;
+        } catch {}
+      }
+    }
+    if (env.ASSETS) {
+      const assetUrl = new URL("/static/cctv-attendance-seed.json", request.url);
+      const res = await env.ASSETS.fetch(new Request(assetUrl));
+      if (res.ok) {
+        try {
+          const parsed = await res.json();
+          if (parsed && Array.isArray(parsed.reports)) return parsed;
+        } catch {}
+      }
+    }
+    return { updated_at: null, reports: [] };
+  };
+
+  if (path === "/api/v1/admin/cctv/attendance" && method === "GET") {
+    const store = await loadCctvAttendanceStore();
+    return new Response(JSON.stringify(store), {
+      status: 200,
+      headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "public, max-age=30" },
+    });
+  }
+
+  if (path === "/api/v1/admin/cctv/attendance/upload" && method === "POST") {
+    const body = await request.json().catch(() => null);
+    if (!body || !body.date) {
+      return errResp("Invalid CCTV daily attendance payload (date required).", 422);
+    }
+    const dateIso = String(body.date || "").trim().slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateIso)) {
+      return errResp("Date must be in YYYY-MM-DD format.", 422);
+    }
+    const rawShift = String(body.shift || "morning").trim().toLowerCase();
+    const shift = rawShift === "afternoon" || rawShift === "pm" ? "afternoon" : "morning";
+    const id = `${dateIso}_${shift}`;
+    const details = Array.isArray(body.details) ? body.details : [];
+    const buSummary = Array.isArray(body.bu_summary) ? body.bu_summary : [];
+    const totalCameras = Math.max(0, Number(body.total_cameras) || 0);
+    const notWorking = Math.max(0, Number(body.not_working ?? details.length) || 0);
+    const working = Math.max(0, Number(body.working ?? Math.max(0, totalCameras - notWorking)) || 0);
+
+    const record = {
+      id,
+      date: dateIso,
+      shift,
+      source: String(body.source || `Daily Attendance (${dateIso} ${shift})`),
+      uploaded_at: formatIctIso(),
+      reporter: String(body.reporter || "").trim(),
+      total_cameras: totalCameras,
+      working,
+      not_working: notWorking,
+      detail_not_working: details.length,
+      bu_summary: buSummary,
+      details,
+    };
+
+    const store = await loadCctvAttendanceStore();
+    const existing = Array.isArray(store.reports) ? store.reports.filter((r) => r && r.id !== id) : [];
+    existing.push(record);
+    const shiftRank = (s) => (s === "morning" ? 0 : 1);
+    existing.sort((a, b) => {
+      const dc = String(a.date || "").localeCompare(String(b.date || ""));
+      if (dc !== 0) return dc;
+      return shiftRank(a.shift) - shiftRank(b.shift);
+    });
+    const trimmed = existing.slice(-180);
+    const nextStore = {
+      updated_at: formatIctIso(),
+      reports: trimmed,
+    };
+    if (env.SO_CACHE) {
+      await env.SO_CACHE.put("cctv_daily_attendance_v1", JSON.stringify(nextStore));
+    }
+    return jsonResp({ ok: true, report: record, total_reports: trimmed.length, updated_at: nextStore.updated_at });
+  }
+
+  if (path === "/api/v1/admin/cctv/attendance/delete" && method === "POST") {
+    const body = await request.json().catch(() => null);
+    const id = String(body?.id || "").trim();
+    if (!id) return errResp("Report id required.", 422);
+    const store = await loadCctvAttendanceStore();
+    const remaining = (store.reports || []).filter((r) => r && r.id !== id);
+    const nextStore = {
+      updated_at: formatIctIso(),
+      reports: remaining,
+    };
+    if (env.SO_CACHE) {
+      await env.SO_CACHE.put("cctv_daily_attendance_v1", JSON.stringify(nextStore));
+    }
+    return jsonResp({ ok: true, deleted: id, total_reports: remaining.length });
+  }
+
   if (path === "/api/v1/admin/assets/sync-from-github" && method === "POST") {
     if (!env.SO_CACHE) return errResp("SO_CACHE KV binding not configured.", 500);
     const body = await request.json().catch(() => ({}));
@@ -3196,6 +3305,7 @@ export async function handleAdminRoutes(request, env, path) {
     ];
     const fetchList = [
       { key: "asset:/static/cctv-master.json", url: `${base}/app/static/cctv-master.json` },
+      { key: "asset:/static/cctv-attendance-seed.json", url: `${base}/app/static/cctv-attendance-seed.json` },
       { key: "asset:/static/master-so-roster.json", url: `${base}/data/master_so_roster.json` },
       { key: "asset:/static/gp-template-parts.json", url: `${base}/app/static/gp-template-parts.json` },
     ];

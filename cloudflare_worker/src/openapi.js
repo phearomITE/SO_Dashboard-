@@ -299,6 +299,15 @@ export function buildOpenApiSpec(origin = "https://so-dashboard.so-alert-bot.wor
       "/api/v1/admin/cctv/reset": {
         post: { tags: ["CCTV"], summary: "Reset CCTV dataset to bundled master", responses: { 200: okResp("Reset", "BaseResponse") } },
       },
+      "/api/v1/admin/cctv/attendance": {
+        get: { tags: ["CCTV"], summary: "Get CCTV Daily Attendance reports (Morning & Afternoon)", responses: { 200: okResp("Daily Attendance Reports", "BaseResponse") } },
+      },
+      "/api/v1/admin/cctv/attendance/upload": {
+        post: { tags: ["CCTV"], summary: "Upload CCTV Daily Attendance report (Morning or Afternoon)", requestBody: jsonBody("GenericObject"), responses: { 200: okResp("Uploaded", "BaseResponse") } },
+      },
+      "/api/v1/admin/cctv/attendance/delete": {
+        post: { tags: ["CCTV"], summary: "Delete a CCTV Daily Attendance report by id", requestBody: jsonBody("GenericObject"), responses: { 200: okResp("Deleted", "BaseResponse") } },
+      },
       "/api/v1/admin/gp/live-daily": {
         get: {
           tags: ["ReportGP"],

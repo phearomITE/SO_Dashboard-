@@ -187,7 +187,7 @@ async function ensureXlsxLib() {
 
 export default function CctvMapPage() {
   const [items, setItems] = useState([]);
-  const [meta, setMeta] = useState({ source: "Master_Data_of_CCTV.xlsx", updated_at: null });
+  const [meta, setMeta] = useState({ source: "Master Data of CCTV(12.2026).xlsx", updated_at: null });
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
   const [notice, setNotice] = useState(null);
@@ -233,7 +233,7 @@ export default function CctvMapPage() {
             _status_norm: String(it.status || "Unknown").trim(),
           }))
         );
-        setMeta({ source: data?.source || "Master_Data_of_CCTV.xlsx", updated_at: data?.updated_at || null });
+        setMeta({ source: data?.source || "Master Data of CCTV(12.2026).xlsx", updated_at: data?.updated_at || null });
       })
       .catch((err) => {
         if (active) setNotice({ type: "error", text: `Failed to load CCTV data: ${err.message}` });

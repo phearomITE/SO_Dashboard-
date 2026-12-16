@@ -1337,6 +1337,7 @@ export default {
         if (
           meteredEnv.SO_CACHE &&
           (kvPath === "/static/cctv-master.json" ||
+            kvPath === "/static/cctv-attendance-seed.json" ||
             kvPath === "/static/master-so-roster.json")
         ) {
           const kvBody = await meteredEnv.SO_CACHE.get(`asset:${kvPath}`);
