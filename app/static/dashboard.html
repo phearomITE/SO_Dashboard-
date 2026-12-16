@@ -720,7 +720,16 @@ function filtered(inSalesScope=salesFilter()){
   &&(!query||`${row.employee_id} ${row.real_name} ${row.telegram_id}`.toLowerCase().includes(query)));
 }
 function outletTarget(row){return Number(row['#ws/ds']||row.ws_ds||0)+Number(row['#horeca outlet']||row.horeca||0)}
-let PRIORITY_516_ITEMS=[],PRIORITY_516_CODES=new Set(),PRIORITY_516_NAMES=new Set(),PLAN_TRACKING_STATE={disabled_all:false,tracking_mode:document.documentElement.classList.contains('horeca-map')?'excel_plan':'priority_516'};
+let PRIORITY_516_ITEMS=[],PRIORITY_516_CODES=new Set(),PRIORITY_516_NAMES=new Set(),PRIORITY_516_BY_CODE=new Map(),PRIORITY_516_BY_NAME=new Map(),PLAN_TRACKING_STATE={disabled_all:false,tracking_mode:document.documentElement.classList.contains('horeca-map')?'excel_plan':'priority_516'};
+function lookupPriority516(visit){
+  if(!visit||(!PRIORITY_516_BY_CODE.size&&!PRIORITY_516_BY_NAME.size))return null;
+  const offHit=(visit.latitude!=null&&visit.longitude!=null)?locateOfficialCommune(visit.latitude,visit.longitude):null;
+  const cCode=normComCode(offHit?.c||visit.commune_code||visit.c);
+  if(cCode&&PRIORITY_516_BY_CODE.has(cCode))return PRIORITY_516_BY_CODE.get(cCode);
+  const cName=normalizeGeoKey(offHit?.n||visit.commune||visit.n);
+  if(cName&&PRIORITY_516_BY_NAME.has(cName))return PRIORITY_516_BY_NAME.get(cName);
+  return null;
+}
 (function initPriority516AndTracking(){
   const isHoreca=document.documentElement.classList.contains('horeca-map');
   if(!isHoreca){
@@ -729,8 +738,16 @@ let PRIORITY_516_ITEMS=[],PRIORITY_516_CODES=new Set(),PRIORITY_516_NAMES=new Se
       .then(d=>{
         if(!d||!Array.isArray(d.items))return;
         PRIORITY_516_ITEMS=d.items;
-        PRIORITY_516_CODES=new Set(d.items.map(x=>String(x.com_code||'').trim().replace(/^0+/,'')).filter(Boolean));
-        PRIORITY_516_NAMES=new Set(d.items.map(x=>normalizeGeoKey(x.commune)).filter(Boolean));
+        PRIORITY_516_CODES=new Set();
+        PRIORITY_516_NAMES=new Set();
+        PRIORITY_516_BY_CODE=new Map();
+        PRIORITY_516_BY_NAME=new Map();
+        for(const x of d.items){
+          const cc=String(x.com_code||'').trim().replace(/^0+/,'');
+          const nm=normalizeGeoKey(x.commune);
+          if(cc){PRIORITY_516_CODES.add(cc);PRIORITY_516_BY_CODE.set(cc,x);}
+          if(nm){PRIORITY_516_NAMES.add(nm);PRIORITY_516_BY_NAME.set(nm,x);}
+        }
         if(raw)render();
       }).catch(()=>{});
   }
@@ -1178,7 +1195,9 @@ function renderBoundaryLayer(profile){
     const poly=L.polygon(latlngs,style);
     const khTxt=rec.kh?`${rec.kh} · `:'';
     const mhBadge=rec.mh?` · Market Health (NEW): <b>${esc(rec.mh)}</b>`:'';
-    poly.bindTooltip(`<b>${esc(khTxt)}${esc(rec.n)}</b><br>${esc(rec.d)}, ${esc(rec.p)}${rec.dl?` · Dealer: <b>${esc(rec.dl)}</b>`:''}${mhBadge} (${esc(rec.c)})`,{sticky:true,direction:'top'});
+    const p516Hit=lookupPriority516({c:rec.c,n:rec.n});
+    const p516Badge=p516Hit?`<br><span style="color:#047857;font-weight:700;">⭐ Priority 516 Commune${p516Hit.grade?` (Grade ${esc(p516Hit.grade)})`:''}</span>`:'';
+    poly.bindTooltip(`<b>${esc(khTxt)}${esc(rec.n)}</b><br>${esc(rec.d)}, ${esc(rec.p)}${rec.dl?` · Dealer: <b>${esc(rec.dl)}</b>`:''}${mhBadge} (${esc(rec.c)})${p516Badge}`,{sticky:true,direction:'top'});
     poly.addTo(boundaryLayer);
     if(isCommHit||(!fComm&&hasScope)){
       if(Array.isArray(rec.b)&&rec.b.length===4){
@@ -1597,8 +1616,11 @@ function render(){
          return `<span style="display:inline-flex;align-items:center;gap:4px;margin-right:6px;margin-top:2px;"><b>${esc(loc)}</b>${mh?`<span class="sa-mh-pill ${mhCls}">${esc(mh)}</span>`:''}</span>`;
        }).join('')
      : '<span style="color:#64748b;">No plan</span>';
+   const p516InCount=journey.filter(x=>Boolean(lookupPriority516(x))).length;
+   const p516Pct=journey.length?((p516InCount/journey.length)*100).toFixed(0):'0';
+   const p516SummaryHtml=document.documentElement.classList.contains('horeca-map')?'':`<div style="margin-top:3px;">Priority 516 · <b style="color:${p516InCount>0?'#047857':'#b91c1c'};">${p516InCount} / ${journey.length} check-ins (${p516Pct}%)</b></div>`;
    $('employeeProfile').className='sa-route-head-block';
-   $('employeeProfile').innerHTML=`<h2 class="sa-route-emp-name">${esc(profile.real_name||'Sales employee')}</h2><div class="sa-route-emp-sub">Telegram ID ${esc(profile.telegram_id||'—')} · Position: ${esc(profile.position||profile.role||'unavailable')}</div><div class="sa-route-summary-block"><div class="sa-route-summary-title">Employee route · ${journey.length} Check In</div><div>${empCountInRange} employees in range · ${districts} districts · ${communes} communes</div><div id="routeTotalDistance">Route distance · ${esc(distLabel)}</div><div>First ${esc(first?.pin_time||'—')} · Latest ${esc(latest?.pin_time||'—')}</div><div>Status · ${esc(routeState)}</div><div style="margin-top:3px;">Plan by SO · ${soPlanHtml}</div></div>`;
+   $('employeeProfile').innerHTML=`<h2 class="sa-route-emp-name">${esc(profile.real_name||'Sales employee')}</h2><div class="sa-route-emp-sub">Telegram ID ${esc(profile.telegram_id||'—')} · Position: ${esc(profile.position||profile.role||'unavailable')}</div><div class="sa-route-summary-block"><div class="sa-route-summary-title">Employee route · ${journey.length} Check In</div><div>${empCountInRange} employees in range · ${districts} districts · ${communes} communes</div><div id="routeTotalDistance">Route distance · ${esc(distLabel)}</div><div>First ${esc(first?.pin_time||'—')} · Latest ${esc(latest?.pin_time||'—')}</div><div>Status · ${esc(routeState)}</div><div style="margin-top:3px;">Plan by SO · ${soPlanHtml}</div>${p516SummaryHtml}</div>`;
    refreshEmployeeReasons(profile);
    const station=(raw.dealers||[]).find(d=>d.dealer===profile.dealer&&(!profile.region||d.region===profile.region));
    const dealerCard=`<div class="sa-tl-item sa-tl-dealer"><div class="sa-tl-dot is-dealer" aria-hidden="true">🏢</div><div class="sa-tl-content"><div class="sa-tl-title">Dealer · ${esc(profile.dealer||'—')}</div><div class="sa-tl-meta">${esc(profile.region||'—')} · ${station?`${Number(station.latitude).toFixed(5)}, ${Number(station.longitude).toFixed(5)}`:'Coordinates missing'}</div></div></div>`;
@@ -1616,9 +1638,11 @@ function render(){
      const mhVal=offHit?.mh||'—';
      const mhLow=String(mhVal).toLowerCase();
      const mhCls=mhLow==='normal'?'is-normal':mhLow==='critical'?'is-critical':mhLow==='emergency'?'is-emergency':'is-none';
+     const p516Hit=document.documentElement.classList.contains('horeca-map')?null:lookupPriority516(x);
+     const p516Row=document.documentElement.classList.contains('horeca-map')?'':`<div><b>Priority 516:</b> ${p516Hit?`<span style="display:inline-block;padding:1px 7px;border-radius:999px;font-size:11px;font-weight:700;background:#dcfce7;color:#166534;">✅ In 516${p516Hit.grade?` (Grade ${esc(p516Hit.grade)})`:''}</span>`:`<span style="display:inline-block;padding:1px 7px;border-radius:999px;font-size:11px;font-weight:700;background:#fee2e2;color:#991b1b;">❌ Outside 516</span>`}</div>`;
      const outletLine=x.outlet_name?`<div class="sa-tl-outlet">${esc(x.outlet_name)}</div>`:'';
      const kmTxt=distance!=null?`${estimated?'≈ ':''}${Number(distance).toFixed(2)} km ${i===0?'from dealer':'from previous stop'}`:(i===0?'— from dealer':'— from previous stop');
-      return `<div class="sa-tl-item${String(x.pin_id)===String(focusedPinId)?' active':''}" data-stop-pin="${esc(x.pin_id)}"><div class="sa-tl-dot">${i+1}</div><div class="sa-tl-content"><div class="sa-tl-title">${esc(from)} → Outlet ${i+1}</div><div class="sa-tl-meta">${esc(x.pin_time||'—')}</div><div class="sa-tl-plan-box"><div><b>Actual (${esc(dmy)}):</b> ${esc(locParts)}</div><div><b>Plan (${esc(dmy)}):</b> ${esc(planText)}</div><div><b>Plan Check:</b> <span class="sa-plan-status-pill ${planCls}">${esc(planStatus)}</span></div><div><b>Market Health (NEW):</b> <span class="sa-mh-pill ${mhCls}">${esc(mhVal)}</span></div></div>${outletLine}<div class="sa-tl-dist" data-stop-dist-idx="${i}">${esc(kmTxt)}</div><div class="sa-tl-coords">${Number(x.latitude).toFixed(5)}, ${Number(x.longitude).toFixed(5)} · ${esc(x.group_name||`${x.region}-${x.dealer}`)}</div><button type="button" class="sa-tl-map-link" data-pin-id="${esc(x.pin_id)}">Show on map ↗</button></div></div>`;
+      return `<div class="sa-tl-item${String(x.pin_id)===String(focusedPinId)?' active':''}" data-stop-pin="${esc(x.pin_id)}"><div class="sa-tl-dot">${i+1}</div><div class="sa-tl-content"><div class="sa-tl-title">${esc(from)} → Outlet ${i+1}</div><div class="sa-tl-meta">${esc(x.pin_time||'—')}</div><div class="sa-tl-plan-box"><div><b>Actual (${esc(dmy)}):</b> ${esc(locParts)}</div><div><b>Plan (${esc(dmy)}):</b> ${esc(planText)}</div><div><b>Plan Check:</b> <span class="sa-plan-status-pill ${planCls}">${esc(planStatus)}</span></div>${p516Row}<div><b>Market Health (NEW):</b> <span class="sa-mh-pill ${mhCls}">${esc(mhVal)}</span></div></div>${outletLine}<div class="sa-tl-dist" data-stop-dist-idx="${i}">${esc(kmTxt)}</div><div class="sa-tl-coords">${Number(x.latitude).toFixed(5)}, ${Number(x.longitude).toFixed(5)} · ${esc(x.group_name||`${x.region}-${x.dealer}`)}</div><button type="button" class="sa-tl-map-link" data-pin-id="${esc(x.pin_id)}">Show on map ↗</button></div></div>`;
    }).join('');
    $('journeys').innerHTML=`<div class="sa-tl-list">${dealerCard}${stopsHtml||'<div class="empty">No check-ins for this employee on the selected date.</div>'}</div>`;
    const roadPts=[];
