@@ -192,9 +192,10 @@ export default function CctvMapPage() {
   const [uploading, setUploading] = useState(false);
   const [notice, setNotice] = useState(null);
 
-  // 9 Filters (Date, Status, BU, Sub-Location, Asset Code, Inspected by + Province, District, Commune)
+  // 10 Filters (Date, Status, Device Type, BU, Sub-Location, Asset Code, Inspected by + Province, District, Commune)
   const [dateFilter, setDateFilter] = useState("ALL");
   const [statusFilter, setStatusFilter] = useState("ALL");
+  const [deviceTypeFilter, setDeviceTypeFilter] = useState("ALL");
   const [buFilter, setBuFilter] = useState("ALL");
   const [subLocationFilter, setSubLocationFilter] = useState("ALL");
   const [assetCodeFilter, setAssetCodeFilter] = useState("");
@@ -250,6 +251,7 @@ export default function CctvMapPage() {
   const filterOptions = useMemo(() => {
     const dates = new Set();
     const statuses = new Set();
+    const deviceTypes = new Map();
     const bus = new Set();
     const subLocs = new Map();
     const inspectors = new Set();
@@ -260,6 +262,7 @@ export default function CctvMapPage() {
     for (const it of items) {
       if (it._date_norm) dates.add(it._date_norm);
       if (it._status_norm) statuses.add(it._status_norm);
+      if (it.device_type) deviceTypes.set(it.device_type, (deviceTypes.get(it.device_type) || 0) + 1);
       if (it.bu) bus.add(it.bu);
       if (it.inspected_by) inspectors.add(it.inspected_by);
       if (it.sub_location && (buFilter === "ALL" || it.bu === buFilter)) {
@@ -280,6 +283,7 @@ export default function CctvMapPage() {
     return {
       dates: [...dates].sort((a, b) => b.localeCompare(a)),
       statuses: [...statuses].sort(),
+      deviceTypes: [...deviceTypes.entries()].sort((a, b) => b[1] - a[1]),
       bus: [...bus].sort(),
       subLocations: [...subLocs.entries()].sort((a, b) => a[0].localeCompare(b[0])),
       inspectors: [...inspectors].sort(),
@@ -315,6 +319,7 @@ export default function CctvMapPage() {
     return items.filter((it) => {
       if (dateFilter !== "ALL" && it._date_norm !== dateFilter) return false;
       if (statusFilter !== "ALL" && it._status_norm.toLowerCase() !== statusFilter.toLowerCase()) return false;
+      if (deviceTypeFilter !== "ALL" && String(it.device_type || "").toLowerCase() !== deviceTypeFilter.toLowerCase()) return false;
       if (buFilter !== "ALL" && it.bu !== buFilter) return false;
       if (subLocationFilter !== "ALL" && it.sub_location !== subLocationFilter) return false;
       if (inspectedByFilter !== "ALL" && it.inspected_by !== inspectedByFilter) return false;
@@ -327,13 +332,13 @@ export default function CctvMapPage() {
       }
       return true;
     });
-  }, [items, dateFilter, statusFilter, buFilter, subLocationFilter, inspectedByFilter, provinceFilter, districtFilter, communeFilter, assetCodeFilter]);
+  }, [items, dateFilter, statusFilter, deviceTypeFilter, buFilter, subLocationFilter, inspectedByFilter, provinceFilter, districtFilter, communeFilter, assetCodeFilter]);
 
   // Reset pagination when filters change
   useEffect(() => {
     setPageIdx(1);
     setSelectedSiteKey(null);
-  }, [dateFilter, statusFilter, buFilter, subLocationFilter, inspectedByFilter, provinceFilter, districtFilter, communeFilter, assetCodeFilter]);
+  }, [dateFilter, statusFilter, deviceTypeFilter, buFilter, subLocationFilter, inspectedByFilter, provinceFilter, districtFilter, communeFilter, assetCodeFilter]);
 
   // KPI summary
   const kpis = useMemo(() => {
@@ -520,6 +525,7 @@ export default function CctvMapPage() {
   function clearFilters() {
     setDateFilter("ALL");
     setStatusFilter("ALL");
+    setDeviceTypeFilter("ALL");
     setBuFilter("ALL");
     setSubLocationFilter("ALL");
     setAssetCodeFilter("");
@@ -710,13 +716,13 @@ export default function CctvMapPage() {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-      {/* Compact Single-Row Filter Bar (Date, Status, BU, Sub-Location, Asset Code, Inspected by, Province, District, Commune) */}
+      {/* Compact Single-Row Filter Bar (Date, Status, Device Type, BU, Sub-Location, Asset Code, Inspected by, Province, District, Commune) */}
       <div
         style={{
           ...cardStyle,
           padding: "7px 9px",
           display: "grid",
-          gridTemplateColumns: "repeat(9, minmax(88px, 1fr)) auto",
+          gridTemplateColumns: "repeat(10, minmax(78px, 1fr)) auto",
           gap: 6,
           alignItems: "end",
         }}
@@ -740,6 +746,18 @@ export default function CctvMapPage() {
             {filterOptions.statuses.map((s) => (
               <option key={s} value={s}>
                 {s}
+              </option>
+            ))}
+          </SearchableSelect>
+        </div>
+
+        <div>
+          <label style={labelStyle}>Device Type</label>
+          <SearchableSelect placeholder="Device type…" style={{ width: "100%", minWidth: 0 }} value={deviceTypeFilter} onChange={(e) => setDeviceTypeFilter(e.target.value)}>
+            <option value="ALL">All Devices ({filterOptions.deviceTypes.length})</option>
+            {filterOptions.deviceTypes.map(([dt, cnt]) => (
+              <option key={dt} value={dt}>
+                {dt} ({cnt.toLocaleString()})
               </option>
             ))}
           </SearchableSelect>

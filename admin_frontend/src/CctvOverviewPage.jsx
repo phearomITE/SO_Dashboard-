@@ -180,6 +180,7 @@ export default function CctvOverviewPage({ onOpenMap }) {
   // Master Filters
   const [dateFilter, setDateFilter] = useState("ALL");
   const [statusFilter, setStatusFilter] = useState("ALL");
+  const [deviceTypeFilter, setDeviceTypeFilter] = useState("ALL");
   const [buFilter, setBuFilter] = useState("ALL");
   const [subLocationFilter, setSubLocationFilter] = useState("ALL");
   const [assetCodeFilter, setAssetCodeFilter] = useState("");
@@ -336,6 +337,7 @@ export default function CctvOverviewPage({ onOpenMap }) {
   const opts = useMemo(() => {
     const dates = new Set();
     const statuses = new Set();
+    const deviceTypes = new Map();
     const bus = new Set();
     const subLocs = new Map();
     const inspectors = new Set();
@@ -345,6 +347,7 @@ export default function CctvOverviewPage({ onOpenMap }) {
     for (const it of effectiveItems) {
       if (it._date_norm) dates.add(it._date_norm);
       if (it._status_norm) statuses.add(it._status_norm);
+      if (it.device_type) deviceTypes.set(it.device_type, (deviceTypes.get(it.device_type) || 0) + 1);
       if (it.bu) bus.add(it.bu);
       if (it.inspected_by) inspectors.add(it.inspected_by);
       if (it.sub_location && (buFilter === "ALL" || it.bu === buFilter)) {
@@ -363,6 +366,7 @@ export default function CctvOverviewPage({ onOpenMap }) {
     return {
       dates: [...dates].sort((a, b) => b.localeCompare(a)),
       statuses: [...statuses].sort(),
+      deviceTypes: [...deviceTypes.entries()].sort((a, b) => b[1] - a[1]),
       bus: [...bus].sort(),
       subLocations: [...subLocs.entries()].sort((a, b) => a[0].localeCompare(b[0])),
       inspectors: [...inspectors].sort(),
@@ -377,6 +381,7 @@ export default function CctvOverviewPage({ onOpenMap }) {
     return effectiveItems.filter((it) => {
       if (dateFilter !== "ALL" && it._date_norm !== dateFilter) return false;
       if (statusFilter !== "ALL" && it._status_norm.toLowerCase() !== statusFilter.toLowerCase()) return false;
+      if (deviceTypeFilter !== "ALL" && String(it.device_type || "").toLowerCase() !== deviceTypeFilter.toLowerCase()) return false;
       if (buFilter !== "ALL" && it.bu !== buFilter) return false;
       if (subLocationFilter !== "ALL" && it.sub_location !== subLocationFilter) return false;
       if (inspectedByFilter !== "ALL" && it.inspected_by !== inspectedByFilter) return false;
@@ -389,7 +394,7 @@ export default function CctvOverviewPage({ onOpenMap }) {
       }
       return true;
     });
-  }, [effectiveItems, dateFilter, statusFilter, buFilter, subLocationFilter, inspectedByFilter, provinceFilter, districtFilter, communeFilter, assetCodeFilter]);
+  }, [effectiveItems, dateFilter, statusFilter, deviceTypeFilter, buFilter, subLocationFilter, inspectedByFilter, provinceFilter, districtFilter, communeFilter, assetCodeFilter]);
 
   const analytics = useMemo(() => {
     let working = 0;
@@ -447,6 +452,7 @@ export default function CctvOverviewPage({ onOpenMap }) {
     const isUnfiltered =
       dateFilter === "ALL" &&
       statusFilter === "ALL" &&
+      deviceTypeFilter === "ALL" &&
       buFilter === "ALL" &&
       subLocationFilter === "ALL" &&
       inspectedByFilter === "ALL" &&
@@ -490,7 +496,7 @@ export default function CctvOverviewPage({ onOpenMap }) {
       allSites,
       pieData,
     };
-  }, [filtered, dailyIssueByCode, unmatchedDailyDetails, dateFilter, statusFilter, buFilter, subLocationFilter, inspectedByFilter, provinceFilter, districtFilter, communeFilter, assetCodeFilter]);
+  }, [filtered, dailyIssueByCode, unmatchedDailyDetails, dateFilter, statusFilter, deviceTypeFilter, buFilter, subLocationFilter, inspectedByFilter, provinceFilter, districtFilter, communeFilter, assetCodeFilter]);
 
   // Sorted & filtered sites for Sub-Location Health Summary
   const displayedSites = useMemo(() => {
@@ -537,6 +543,7 @@ export default function CctvOverviewPage({ onOpenMap }) {
   function clearFilters() {
     setDateFilter("ALL");
     setStatusFilter("ALL");
+    setDeviceTypeFilter("ALL");
     setBuFilter("ALL");
     setSubLocationFilter("ALL");
     setAssetCodeFilter("");
@@ -673,13 +680,13 @@ export default function CctvOverviewPage({ onOpenMap }) {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-      {/* Compact 9-Filter Row */}
+      {/* Compact 10-Filter Row */}
       <div
         style={{
           ...cardStyle,
           padding: "7px 9px",
           display: "grid",
-          gridTemplateColumns: "repeat(9, minmax(85px, 1fr)) auto",
+          gridTemplateColumns: "repeat(10, minmax(78px, 1fr)) auto",
           gap: 6,
           alignItems: "end",
         }}
@@ -696,6 +703,13 @@ export default function CctvOverviewPage({ onOpenMap }) {
           <SearchableSelect placeholder="Search status…" style={{ width: "100%", minWidth: 0 }} value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
             <option value="ALL">All Status</option>
             {opts.statuses.map((s) => <option key={s} value={s}>{s}</option>)}
+          </SearchableSelect>
+        </div>
+        <div>
+          <label style={labelStyle}>Device Type</label>
+          <SearchableSelect placeholder="Device type…" style={{ width: "100%", minWidth: 0 }} value={deviceTypeFilter} onChange={(e) => setDeviceTypeFilter(e.target.value)}>
+            <option value="ALL">All Devices ({opts.deviceTypes.length})</option>
+            {opts.deviceTypes.map(([dt, cnt]) => <option key={dt} value={dt}>{dt} ({cnt.toLocaleString()})</option>)}
           </SearchableSelect>
         </div>
         <div>
@@ -818,6 +832,71 @@ export default function CctvOverviewPage({ onOpenMap }) {
           );
         })}
       </div>
+
+      {/* Device Type Quick Filter Pills (NVR / Camera / DVR) */}
+      {opts.deviceTypes.length > 0 && (
+        <div style={{ ...cardStyle, padding: "7px 12px", display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
+            <span style={{ fontSize: 11, fontWeight: 800, color: "#475569", marginRight: 2 }}>Device Type:</span>
+            <button
+              type="button"
+              onClick={() => setDeviceTypeFilter("ALL")}
+              style={{
+                height: 26,
+                padding: "0 10px",
+                borderRadius: 999,
+                border: deviceTypeFilter === "ALL" ? "1.5px solid #0f2b46" : "1px solid #d5e0ec",
+                background: deviceTypeFilter === "ALL" ? "#0f2b46" : "#fff",
+                color: deviceTypeFilter === "ALL" ? "#fff" : "#334155",
+                fontSize: 11,
+                fontWeight: 700,
+                cursor: "pointer",
+              }}
+            >
+              All ({effectiveItems.length.toLocaleString()})
+            </button>
+            {opts.deviceTypes.map(([dt, cnt]) => {
+              const on = deviceTypeFilter.toLowerCase() === dt.toLowerCase();
+              const pct = effectiveItems.length ? ((cnt / effectiveItems.length) * 100).toFixed(1) : "0.0";
+              const palette =
+                dt.toUpperCase() === "NVR"
+                  ? { c: "#1d4ed8", bg: "#eff6ff" }
+                  : dt.toUpperCase() === "CAMERA"
+                  ? { c: "#156454", bg: "#e7f5f0" }
+                  : { c: "#b45309", bg: "#fffbeb" };
+              return (
+                <button
+                  key={dt}
+                  type="button"
+                  onClick={() => setDeviceTypeFilter(on ? "ALL" : dt)}
+                  style={{
+                    height: 26,
+                    padding: "0 10px",
+                    borderRadius: 999,
+                    border: on ? `1.5px solid ${palette.c}` : "1px solid #d5e0ec",
+                    background: on ? palette.bg : "#fff",
+                    color: on ? palette.c : "#334155",
+                    fontSize: 11,
+                    fontWeight: 700,
+                    cursor: "pointer",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 5,
+                  }}
+                >
+                  <span style={{ width: 7, height: 7, borderRadius: "50%", background: palette.c }} />
+                  <span>{dt}: {cnt.toLocaleString()}</span>
+                  <span style={{ fontSize: 10, color: "#64748b", fontWeight: 600 }}>({pct}%)</span>
+                </button>
+              );
+            })}
+          </div>
+          <span style={{ fontSize: 11, color: "#64748b" }}>
+            Showing <strong>{analytics.total.toLocaleString()}</strong> devices
+            {deviceTypeFilter !== "ALL" ? ` (${deviceTypeFilter})` : ""}
+          </span>
+        </div>
+      )}
 
       {/* Daily CCTV Attendance Upload & Progress Visualization (Morning & Afternoon — 2x/day) */}
       <div style={{ ...cardStyle, padding: "12px 14px", display: "flex", flexDirection: "column", gap: 10 }}>
