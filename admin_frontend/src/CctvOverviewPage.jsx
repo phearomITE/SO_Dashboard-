@@ -294,13 +294,19 @@ export default function CctvOverviewPage({ onOpenMap }) {
     return list.map((r) => {
       const shortDay = formatChartDateLabel(r.date);
       const shiftTag = r.shift === "afternoon" ? "PM" : "AM";
+      const masterTotal = items.length > 0 ? items.length : Number(r.total_cameras || 0);
+      const nwCount = Number(r.detail_not_working || r.not_working || 0);
+      const wrkCount = Math.max(0, masterTotal - nwCount);
       return {
         ...r,
+        total_cameras: masterTotal,
+        working: wrkCount,
+        not_working: nwCount,
         label: chartShiftMode === "split" ? `${shortDay} ${shiftTag}` : shortDay,
-        uptime_pct: r.total_cameras > 0 ? Number(((r.working / r.total_cameras) * 100).toFixed(2)) : 0,
+        uptime_pct: masterTotal > 0 ? Number(((wrkCount / masterTotal) * 100).toFixed(2)) : 0,
       };
     });
-  }, [attendanceReports, chartShiftMode]);
+  }, [attendanceReports, chartShiftMode, items.length]);
 
   // Compare Morning vs Afternoon for the active report's date
   const activeDayShiftPair = useMemo(() => {
@@ -312,6 +318,18 @@ export default function CctvOverviewPage({ onOpenMap }) {
     };
   }, [attendanceReports, activeDailyReport]);
 
+  // Effective items: Master starts 100% Working, then active Daily Report Detail issues mark Not Working cameras
+  const effectiveItems = useMemo(() => {
+    return items.map((it) => {
+      const matchedDaily = it.asset_code ? dailyIssueByCode.get(it.asset_code.toUpperCase()) : null;
+      return {
+        ...it,
+        _dailyIssue: matchedDaily || null,
+        _status_norm: matchedDaily ? "Not Working" : "Working",
+      };
+    });
+  }, [items, dailyIssueByCode]);
+
   const opts = useMemo(() => {
     const dates = new Set();
     const statuses = new Set();
@@ -321,7 +339,7 @@ export default function CctvOverviewPage({ onOpenMap }) {
     const provinces = new Set();
     const districts = new Set();
     const communes = new Set();
-    for (const it of items) {
+    for (const it of effectiveItems) {
       if (it._date_norm) dates.add(it._date_norm);
       if (it._status_norm) statuses.add(it._status_norm);
       if (it.bu) bus.add(it.bu);
@@ -349,11 +367,11 @@ export default function CctvOverviewPage({ onOpenMap }) {
       districts: [...districts].sort(),
       communes: [...communes].sort(),
     };
-  }, [items, buFilter, provinceFilter, districtFilter]);
+  }, [effectiveItems, buFilter, provinceFilter, districtFilter]);
 
   const filtered = useMemo(() => {
     const q = assetCodeFilter.trim().toLowerCase();
-    return items.filter((it) => {
+    return effectiveItems.filter((it) => {
       if (dateFilter !== "ALL" && it._date_norm !== dateFilter) return false;
       if (statusFilter !== "ALL" && it._status_norm.toLowerCase() !== statusFilter.toLowerCase()) return false;
       if (buFilter !== "ALL" && it.bu !== buFilter) return false;
@@ -368,7 +386,7 @@ export default function CctvOverviewPage({ onOpenMap }) {
       }
       return true;
     });
-  }, [items, dateFilter, statusFilter, buFilter, subLocationFilter, inspectedByFilter, provinceFilter, districtFilter, communeFilter, assetCodeFilter]);
+  }, [effectiveItems, dateFilter, statusFilter, buFilter, subLocationFilter, inspectedByFilter, provinceFilter, districtFilter, communeFilter, assetCodeFilter]);
 
   const analytics = useMemo(() => {
     let working = 0;

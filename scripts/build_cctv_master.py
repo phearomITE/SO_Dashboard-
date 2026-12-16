@@ -176,7 +176,8 @@ def build_master(lookup: CommuneLookup) -> dict[str, Any]:
             qty = int(float(qty_raw)) if qty_raw is not None else 1
         except (TypeError, ValueError):
             qty = 1
-        status = str(get(r, c_status) or "Unknown").strip()
+        # Master baseline: all cameras start as Working; daily Detail uploads mark Not Working cameras
+        status = "Working"
         items.append({
             "sno": str(get(r, c_sno) or "").strip(),
             "reporting_date": fmt_master_date(get(r, c_rep)),
@@ -323,10 +324,10 @@ def build_daily_seed(master_total: int) -> dict[str, Any]:
 
     if not report_date:
         report_date = "2026-12-02"
-    if total_cameras <= 0:
-        total_cameras = master_total
-        total_not_working = sum(d["not_working"] for d in details)
-        total_working = max(0, total_cameras - total_not_working)
+    detail_nw_sum = sum(d["not_working"] for d in details)
+    total_cameras = master_total if master_total > 0 else max(total_cameras, detail_nw_sum)
+    total_not_working = detail_nw_sum
+    total_working = max(0, total_cameras - total_not_working)
 
     now_iso = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     report = {

@@ -158,6 +158,14 @@ export function matchDetailToMaster(detail, index) {
   if (index.byExact.has(raw)) return index.byExact.get(raw);
   const compact = normalizeAssetKey(raw);
   if (index.byCompact.has(compact)) return index.byCompact.get(compact);
+  // Handle single-digit trailing number e.g. CMI-CMC4-3 -> CMI-CMC4-03
+  const padMatch = raw.match(/^(.*-)(\d)$/);
+  if (padMatch) {
+    const padded = `${padMatch[1]}0${padMatch[2]}`;
+    if (index.byExact.has(padded)) return index.byExact.get(padded);
+    const padCompact = normalizeAssetKey(padded);
+    if (index.byCompact.has(padCompact)) return index.byCompact.get(padCompact);
+  }
   // Handle CMI-RT-03 -> CMI-CRT-03 alias
   if (raw.startsWith("CMI-RT-")) {
     const alt = raw.replace(/^CMI-RT-/, "CMI-CRT-");
@@ -366,11 +374,10 @@ export async function parseDailyAttendanceWorkbook(file, masterTotalCount = 0) {
     reportDate = extractDateFromFilename(file.name) || new Date().toISOString().slice(0, 10);
   }
   const detailNotWorkingSum = details.reduce((a, d) => a + (Number(d.not_working) || 1), 0);
-  if (totalCameras <= 0) {
-    totalCameras = masterTotalCount > 0 ? masterTotalCount : detailNotWorkingSum;
-    totalNotWorking = detailNotWorkingSum;
-    totalWorking = Math.max(0, totalCameras - totalNotWorking);
-  }
+  // Always align Total Cameras to Master CCTV total so KPIs & Daily Progress Chart match 100%
+  totalCameras = masterTotalCount > 0 ? masterTotalCount : (totalCameras > 0 ? totalCameras : detailNotWorkingSum);
+  totalNotWorking = detailNotWorkingSum;
+  totalWorking = Math.max(0, totalCameras - totalNotWorking);
 
   return {
     date: reportDate,
