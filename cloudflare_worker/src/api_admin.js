@@ -2329,6 +2329,71 @@ async function handleHorecaRoster(request, env, path, actor) {
 }
 
 // --- MAIN ADMIN ROUTER ---
+async function handlePerformanceCommuneProgress(request, env) {
+  const db = env.DB;
+  const url = new URL(request.url);
+  const today = formatIctDate();
+  const start = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get("start") || "")
+    ? url.searchParams.get("start")
+    : `${today.slice(0, 7)}-01`;
+  const end = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get("end") || "")
+    ? url.searchParams.get("end")
+    : today;
+  const startTs = `${start} 00:00:00`;
+  const endTs = `${addDaysIso(end, 1)} 00:00:00`;
+
+  const [evRes, rosterRes] = await Promise.all([
+    db
+      .prepare(
+        `SELECT
+           COALESCE(json_extract(data, '$.geo.commune_code'), '') AS com_code,
+           COALESCE(json_extract(data, '$.geo.province'), '') AS province,
+           COALESCE(json_extract(data, '$.geo.commune'), '') AS commune,
+           uid,
+           COALESCE(json_extract(data, '$.person.employee'), '') AS emp,
+           COALESCE(json_extract(data, '$.person.name'), '') AS name,
+           COUNT(*) AS visits,
+           MAX(at) AS last_at
+         FROM so_events_v1
+         WHERE kind = 'pin' AND at >= ? AND at < ?
+           AND (json_extract(data, '$.sales_channel') IS NULL OR json_extract(data, '$.sales_channel') = 'gt')
+         GROUP BY com_code, province, commune, uid, emp`
+      )
+      .bind(startTs, endTs)
+      .all(),
+    db.prepare("SELECT uid, employee, name FROM so_roster_v1 WHERE active = 1").all().catch(() => ({ results: [] })),
+  ]);
+
+  const nameByUid = new Map();
+  const nameByEmp = new Map();
+  for (const r of rosterRes.results || []) {
+    if (r.uid && r.name) nameByUid.set(String(r.uid), r.name);
+    if (r.employee && r.name) nameByEmp.set(String(r.employee), r.name);
+  }
+
+  const rows = (evRes.results || []).map((r) => {
+    const emp = String(r.emp || "").trim();
+    const uidS = String(r.uid || "").trim();
+    const label = nameByEmp.get(emp) || nameByUid.get(uidS) || String(r.name || "").trim() || emp || uidS || "SO";
+    return {
+      com_code: String(r.com_code || "").trim(),
+      province: String(r.province || "").trim(),
+      commune: String(r.commune || "").trim(),
+      so: label,
+      visits: Number(r.visits || 0),
+      last_at: String(r.last_at || "").slice(0, 16),
+    };
+  });
+
+  return jsonResp({
+    ok: true,
+    start,
+    end,
+    count: rows.length,
+    rows,
+  });
+}
+
 export async function handleAdminRoutes(request, env, path) {
   const db = env.DB;
   const method = request.method.toUpperCase();
@@ -2533,6 +2598,11 @@ export async function handleAdminRoutes(request, env, path) {
   // Performance Plan Coverage & Daily Visit (Full-Month SQL GROUP BY)
   if (path === "/api/v1/admin/performance/plan-coverage" && method === "GET") {
     return handlePerformancePlanCoverage(request, env);
+  }
+
+  // Performance Progress Commune — Priority 516 Communes (Fast SQL GROUP BY)
+  if (path === "/api/v1/admin/performance/commune-progress" && method === "GET") {
+    return handlePerformanceCommuneProgress(request, env);
   }
 
   // Performance (180s KV cache)

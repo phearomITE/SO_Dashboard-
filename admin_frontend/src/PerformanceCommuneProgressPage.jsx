@@ -37,7 +37,7 @@ export default function PerformanceCommuneProgressPage({ onSwitchSubPage }) {
   const [viewMode, setViewMode] = useState("communes"); // "communes" | "summary"
 
   const [priorityData, setPriorityData] = useState([]);
-  const [checkins, setCheckins] = useState([]);
+  const [visitGroups, setVisitGroups] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -61,15 +61,15 @@ export default function PerformanceCommuneProgressPage({ onSwitchSubPage }) {
     if (!start || !end || end < start) return;
     setLoading(true);
     setError("");
-    const q = new URLSearchParams({ start, end, channel: "gt" });
-    sessionFetch(`/api/v1/dashboard/snapshot?${q}`)
+    const q = new URLSearchParams({ start, end });
+    sessionFetch(`/api/v1/admin/performance/commune-progress?${q}`)
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`Request failed (${r.status})`))))
       .then((d) => {
-        if (active) setCheckins(Array.isArray(d.checkins) ? d.checkins : []);
+        if (active) setVisitGroups(Array.isArray(d.rows) ? d.rows : []);
       })
       .catch((e) => {
         if (active) {
-          setCheckins([]);
+          setVisitGroups([]);
           setError(e.message || "Failed to load visit data");
         }
       })
@@ -81,39 +81,40 @@ export default function PerformanceCommuneProgressPage({ onSwitchSubPage }) {
     };
   }, [start, end]);
 
-  const { enrichedRows, regionOptions, dealerOptions, provinceOptions, districtOptions } = useMemo(() => {
+  const { enrichedRows, regionOptions, dealerOptions, provinceOptions, districtOptions, gradeOptions } = useMemo(() => {
     const byCode = new Map();
     const byName = new Map();
+    const byCommOnly = new Map();
 
     const recordVisit = (map, key, c) => {
       if (!key) return;
       let rec = map.get(key);
       if (!rec) {
-        rec = { visits: 0, users: new Map(), lastAt: "" };
+        rec = { visits: 0, users: new Set(), lastAt: "" };
         map.set(key, rec);
       }
-      rec.visits += 1;
-      const empKey = String(c.employee_id || c.telegram_id || c.real_name || "");
-      const empLabel = c.real_name || c.employee_id || "SO";
-      if (empKey) rec.users.set(empKey, empLabel);
-      const at = String(c.pin_at || "");
+      rec.visits += Number(c.visits || 0);
+      if (c.so) rec.users.add(c.so);
+      const at = String(c.last_at || "");
       if (at && at > rec.lastAt) rec.lastAt = at;
     };
 
-    for (const c of checkins) {
-      const cc = normCode(c.commune_code);
+    for (const c of visitGroups) {
+      const cc = normCode(c.com_code);
       if (cc) recordVisit(byCode, cc, c);
-      const nk = `${normGeo(c.province)}|${normGeo(c.commune)}`;
-      if (c.commune) recordVisit(byName, nk, c);
+      if (c.commune) {
+        recordVisit(byName, `${normGeo(c.province)}|${normGeo(c.commune)}`, c);
+        recordVisit(byCommOnly, normGeo(c.commune), c);
+      }
     }
 
     const rows = priorityData.map((p) => {
       const cc = normCode(p.com_code);
       const nk = `${normGeo(p.province)}|${normGeo(p.commune)}`;
-      const hit = (cc && byCode.get(cc)) || byName.get(nk) || null;
+      const hit = (cc && byCode.get(cc)) || byName.get(nk) || byCommOnly.get(normGeo(p.commune)) || null;
       const visits = hit ? hit.visits : 0;
       const visited = visits > 0;
-      const users = hit ? [...hit.users.values()].sort() : [];
+      const users = hit ? [...hit.users].sort() : [];
       return {
         ...p,
         commune_cover: 1,
@@ -159,6 +160,7 @@ export default function PerformanceCommuneProgressPage({ onSwitchSubPage }) {
         ),
       ].sort(),
     ];
+    const grades = ["All", ...[...new Set(rows.map((r) => r.grade).filter(Boolean))].sort()];
 
     return {
       enrichedRows: rows,
@@ -166,8 +168,9 @@ export default function PerformanceCommuneProgressPage({ onSwitchSubPage }) {
       dealerOptions: dealers,
       provinceOptions: provinces,
       districtOptions: districts,
+      gradeOptions: grades,
     };
-  }, [priorityData, checkins, region, dealer, province]);
+  }, [priorityData, visitGroups, region, dealer, province]);
 
   const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -385,10 +388,9 @@ export default function PerformanceCommuneProgressPage({ onSwitchSubPage }) {
           <label className="field">
             <span>Grade</span>
             <select value={grade} onChange={(e) => setGrade(e.target.value)}>
-              <option value="All">All Grades</option>
-              <option value="A">Grade A</option>
-              <option value="B">Grade B</option>
-              <option value="C">Grade C</option>
+              {gradeOptions.map((g) => (
+                <option key={g} value={g}>{g === "All" ? "All Grades" : `Grade ${g}`}</option>
+              ))}
             </select>
           </label>
           <label className="field">
