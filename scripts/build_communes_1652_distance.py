@@ -1,14 +1,15 @@
 """Build communes-1652-distance.json for the Performance -> 1652 Communes Distance sub-page.
 
-Computes for all 1,652 Cambodia communes:
-- Region (canonical R1-R8)
-- Dealer (all 65 Dealers)
-- District Code & District (from Commune Priority1 / Beer Perf. by Commune)
-- Commune Code & Commune (from Commune Priority1 / Beer Perf. by Commune)
+Computes for all 1,652 Cambodia communes using the exact geometric center point (area-weighted
+polygon centroid) from D:/Plan_SO/Commune_Boundary.kml:
+- Region (R1-R8 from Commune_Boundary.kml)
+- Dealer (all 65 Dealers from Commune_Boundary.kml)
+- District Code & District (English, aligned with Commune Priority1 & Commune_Boundary.kml)
+- Commune Code & Commune (English, aligned with Commune Priority1 & Commune_Boundary.kml)
 - Status ("First Priority" | "Second Priority" | "Normal" from Commune Priority1)
-- From CMFB to Commune (km, from Factory 11.49108, 104.897841)
-- From Dealer to Commune (km, from d:/Plan_SO/Location_all 65 Dealer.csv)
-- Google Maps Route CMFB & Google Maps Route Dealer (driving directions URLs)
+- From CMFB to Commune (km, from Factory 11.49108, 104.897841 to commune boundary center)
+- From Dealer to Commune (km, from d:/Plan_SO/Location_all 65 Dealer.csv to commune boundary center)
+- Google Maps Route CMFB & Google Maps Route Dealer (driving directions URLs to commune center)
 """
 
 from __future__ import annotations
@@ -17,12 +18,12 @@ import csv
 import json
 import math
 import re
+import xml.etree.ElementTree as ET
 from pathlib import Path
 import openpyxl
 
 ROOT = Path(__file__).resolve().parent.parent
-COMMUNES_JSON = ROOT / "app" / "static" / "cambodia-communes.json"
-PRIORITY_516_JSON = ROOT / "app" / "static" / "commune-priority-516.json"
+COMMUNE_BOUNDARY_KML = Path(r"D:\Plan_SO\Commune_Boundary.kml")
 COMMUNE_PRIORITY_XLSX = ROOT / "data" / "Commune Priority.xlsx"
 DEALERS_CSV = Path(r"d:\Plan_SO\Location_all 65 Dealer.csv")
 
@@ -34,6 +35,18 @@ OUT_PATHS = [
     ROOT / "cloudflare_worker" / "public" / "static" / "communes-1652-distance.json",
 ]
 
+KML_NS = {"k": "http://www.opengis.net/kml/2.2"}
+
+
+def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    r = 6371.0088
+    p1 = math.radians(lat1)
+    p2 = math.radians(lat2)
+    dp = math.radians(lat2 - lat1)
+    dl = math.radians(lon2 - lon1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return round(2 * r * math.asin(math.sqrt(min(1.0, a))), 2)
+
 
 def gmaps_route_url(lat1: float, lon1: float, lat2: float, lon2: float) -> str:
     return (
@@ -42,6 +55,79 @@ def gmaps_route_url(lat1: float, lon1: float, lat2: float, lon2: float) -> str:
         f"&destination={lat2:.6f},{lon2:.6f}"
         f"&travelmode=driving"
     )
+
+
+def norm_code(raw: str) -> str:
+    s = re.sub(r"\D+", "", str(raw or "").strip())
+    return s.lstrip("0") or "0" if s else ""
+
+
+def ring_area_and_centroid(pts: list[tuple[float, float]]) -> tuple[float, float, float]:
+    """Return (abs_area, centroid_lon, centroid_lat) for a polygon ring [(lon, lat), ...]."""
+    if len(pts) < 3:
+        if not pts:
+            return 0.0, 0.0, 0.0
+        return 0.0, sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts)
+
+    if pts[0] != pts[-1]:
+        pts = pts + [pts[0]]
+
+    cross_sum = 0.0
+    cx_sum = 0.0
+    cy_sum = 0.0
+    for i in range(len(pts) - 1):
+        x0, y0 = pts[i]
+        x1, y1 = pts[i + 1]
+        cross = x0 * y1 - x1 * y0
+        cross_sum += cross
+        cx_sum += (x0 + x1) * cross
+        cy_sum += (y0 + y1) * cross
+
+    area = 0.5 * cross_sum
+    if abs(area) < 1e-12:
+        uniq = pts[:-1]
+        return 0.0, sum(p[0] for p in uniq) / len(uniq), sum(p[1] for p in uniq) / len(uniq)
+    return abs(area), cx_sum / (6.0 * area), cy_sum / (6.0 * area)
+
+
+def placemark_boundary_center(pm: ET.Element) -> tuple[float | None, float | None]:
+    """Compute area-weighted geometric center (lat, lon) across all outer rings of a Placemark."""
+    total_area = 0.0
+    weighted_lon = 0.0
+    weighted_lat = 0.0
+    fallback_pts: list[tuple[float, float]] = []
+
+    for coords_el in pm.findall(".//k:outerBoundaryIs/k:LinearRing/k:coordinates", KML_NS):
+        raw = (coords_el.text or "").strip()
+        if not raw:
+            continue
+        pts: list[tuple[float, float]] = []
+        for token in raw.split():
+            parts = token.split(",")
+            if len(parts) >= 2:
+                try:
+                    lon = float(parts[0])
+                    lat = float(parts[1])
+                    pts.append((lon, lat))
+                except ValueError:
+                    continue
+        if not pts:
+            continue
+        fallback_pts.extend(pts)
+        area, clon, clat = ring_area_and_centroid(pts)
+        if area > 0:
+            total_area += area
+            weighted_lon += clon * area
+            weighted_lat += clat * area
+
+    if total_area > 0:
+        return round(weighted_lat / total_area, 6), round(weighted_lon / total_area, 6)
+    if fallback_pts:
+        return (
+            round(sum(p[1] for p in fallback_pts) / len(fallback_pts), 6),
+            round(sum(p[0] for p in fallback_pts) / len(fallback_pts), 6),
+        )
+    return None, None
 
 
 def load_commune_priority_excel(xlsx_path: Path) -> dict[str, dict]:
@@ -80,30 +166,12 @@ def load_commune_priority_excel(xlsx_path: Path) -> dict[str, dict]:
     return out
 
 
-def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
-    r = 6371.0088
-    p1 = math.radians(lat1)
-    p2 = math.radians(lat2)
-    dp = math.radians(lat2 - lat1)
-    dl = math.radians(lon2 - lon1)
-    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
-    return round(2 * r * math.asin(math.sqrt(min(1.0, a))), 2)
-
-
-def norm_code(raw: str) -> str:
-    s = re.sub(r"\D+", "", str(raw or "").strip())
-    return s.lstrip("0") or "0" if s else ""
-
-
 def load_65_dealers(csv_path: Path) -> dict[str, dict]:
     dealers: dict[str, dict] = {}
     with csv_path.open("r", encoding="utf-8-sig", newline="") as f:
         reader = csv.reader(f)
-        header = next(reader, None)
+        next(reader, None)
         cur_name = ""
-        cur_lat = None
-        cur_lon = None
-        cur_reg = ""
         for row in reader:
             if not row:
                 continue
@@ -113,7 +181,7 @@ def load_65_dealers(csv_path: Path) -> dict[str, dict]:
                 m = re.search(r"POINT\s*\(\s*([-\d.]+)\s+([-\d.]+)\s*\)", wkt)
                 if name and m:
                     lon, lat = float(m.group(1)), float(m.group(2))
-                    cur_name, cur_lat, cur_lon, cur_reg = name, lat, lon, ""
+                    cur_name = name
                     dealers[name] = {"dealer": name, "lat": lat, "lon": lon, "region": ""}
             elif wkt.startswith("Region:") and cur_name:
                 m_reg = re.search(r"Region:\s*(R\d+)", wkt, re.I)
@@ -131,49 +199,47 @@ def load_65_dealers(csv_path: Path) -> dict[str, dict]:
 
 
 def main() -> None:
-    communes = json.loads(COMMUNES_JSON.read_text(encoding="utf-8"))
-    p516 = json.loads(PRIORITY_516_JSON.read_text(encoding="utf-8"))
+    if not COMMUNE_BOUNDARY_KML.exists():
+        raise FileNotFoundError(f"Missing KML boundary file: {COMMUNE_BOUNDARY_KML}")
+
     priority_excel = load_commune_priority_excel(COMMUNE_PRIORITY_XLSX)
     dealers = load_65_dealers(DEALERS_CSV)
-
-    # Canonical Region (R1-R8) per dealer from Priority 516 dataset (most up-to-date)
-    canonical_reg_by_dealer: dict[str, str] = {}
-    for it in p516.get("items", []):
-        dlr = str(it.get("dealer", "")).strip().upper()
-        reg = str(it.get("region", "")).strip().upper()
-        if dlr and reg:
-            canonical_reg_by_dealer[dlr] = reg
+    root = ET.fromstring(COMMUNE_BOUNDARY_KML.read_text(encoding="utf-8"))
 
     rows = []
     missing_dealer_coords = set()
-    for cm in communes:
-        raw_com_code = str(cm.get("c", "")).strip()
+    missing_centers = 0
+
+    for pm in root.findall(".//k:Placemark", KML_NS):
+        sd = {el.attrib.get("name", ""): (el.text or "").strip() for el in pm.findall(".//k:SimpleData", KML_NS)}
+        raw_com_code = sd.get("COM_CODE", "")
         key = norm_code(raw_com_code)
         xls = priority_excel.get(key)
+
+        region = sd.get("REGION", "").upper()
+        dealer = sd.get("DEALER", "").upper()
 
         if xls:
             dist_code = xls["district_code"]
             district = xls["district"]
             com_code = xls["commune_code"]
             commune = xls["commune"]
-            province = xls["province"] or str(cm.get("p", "")).strip()
+            province = xls["province"] or sd.get("PRO_NAME", "")
             grade = xls["grade"]
             status = xls["status"]
         else:
             com_code = raw_com_code.lstrip("0") or raw_com_code
-            dist_code = (raw_com_code[:4].lstrip("0") or raw_com_code[:4]) if len(raw_com_code) >= 4 else com_code
-            district = str(cm.get("d", "")).strip()
-            commune = str(cm.get("n", "")).strip()
-            province = str(cm.get("p", "")).strip()
+            raw_dis_code = sd.get("DIS_CODE", "")
+            dist_code = raw_dis_code.lstrip("0") or raw_dis_code
+            district = sd.get("DIS_NAME", "")
+            commune = sd.get("COM_NAME", "")
+            province = sd.get("PRO_NAME", "")
             grade = ""
             status = "Normal"
 
-        dealer = str(cm.get("dl", "")).strip().upper()
-        region = canonical_reg_by_dealer.get(dealer) or dealers.get(dealer, {}).get("region") or ""
-
-        ct = cm.get("ct") or []
-        lat = float(ct[0]) if len(ct) >= 2 else None
-        lon = float(ct[1]) if len(ct) >= 2 else None
+        lat, lon = placemark_boundary_center(pm)
+        if lat is None or lon is None:
+            missing_centers += 1
 
         cmfb_km = haversine_km(CMFB_LAT, CMFB_LON, lat, lon) if (lat is not None and lon is not None) else None
         cmfb_route = gmaps_route_url(CMFB_LAT, CMFB_LON, lat, lon) if (lat is not None and lon is not None) else ""
@@ -198,6 +264,8 @@ def main() -> None:
             "commune": commune,
             "grade": grade,
             "status": status,
+            "center_lat": lat,
+            "center_lon": lon,
             "cmfb_km": cmfb_km,
             "dealer_km": dealer_km,
             "cmfb_route_url": cmfb_route,
@@ -217,6 +285,7 @@ def main() -> None:
 
     payload = {
         "factory": {"name": "CMFB", "lat": CMFB_LAT, "lon": CMFB_LON},
+        "source": "Commune_Boundary.kml (area-weighted polygon centroid) + Commune Priority1 + Location_all 65 Dealer.csv",
         "dealers_count": len(dealers),
         "total": len(rows),
         "first_priority": first_n,
@@ -232,10 +301,13 @@ def main() -> None:
         print(f"Wrote {p} ({len(text):,} bytes)")
 
     missing_routes = sum(1 for r in rows if not r["cmfb_route_url"] or not r["dealer_route_url"])
+    avg_cmfb = round(sum(r["cmfb_km"] for r in rows if r["cmfb_km"] is not None) / len(rows), 2)
+    avg_dlr = round(sum(r["dealer_km"] for r in rows if r["dealer_km"] is not None) / len(rows), 2)
     print(
         f"Total: {payload['total']} | First Priority: {first_n} | Second Priority: {second_n} | "
-        f"Normal: {normal_n} | Dealers: {len(dealers)} | Missing dealer coords: {missing_dealer_coords} | "
-        f"Missing routes: {missing_routes}"
+        f"Normal: {normal_n} | Dealers: {len(dealers)} | Missing centers: {missing_centers} | "
+        f"Missing dealer coords: {missing_dealer_coords} | Missing routes: {missing_routes} | "
+        f"Avg CMFB: {avg_cmfb} km | Avg Dealer: {avg_dlr} km"
     )
 
 
