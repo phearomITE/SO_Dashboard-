@@ -887,9 +887,19 @@ async function handleCommand(env, msg, text, atTs) {
     return reply(`Missing-report follow-up questions: ${q.missing_report_followup ? "ON" : "OFF"}`);
   }
 
-  if (cmd === "eport_commune" || cmd === "export_commune") {
-    const dayIso = parts.find((x) => /^\d{4}-\d{2}-\d{2}$/.test(x)) || formatIctDate();
-    const regFilter = (parts.find((x) => /^R\d+$/i.test(x)) || "").toUpperCase();
+  const communeCmdMatch = text.trim().match(/^\/(?:eport|export)_commune(?:@\w+)?(?:[_\s-]+(.*))?$/i);
+  if (communeCmdMatch) {
+    const extra = String(communeCmdMatch[1] || "").trim();
+    let dayIso = formatIctDate();
+    const ymd = extra.match(/\b(20\d{2})[-/.](\d{1,2})[-/.](\d{1,2})\b/);
+    const dmy = extra.match(/\b(\d{1,2})[-/.](\d{1,2})[-/.](20\d{2})\b/);
+    if (ymd) {
+      dayIso = `${ymd[1]}-${String(ymd[2]).padStart(2, "0")}-${String(ymd[3]).padStart(2, "0")}`;
+    } else if (dmy) {
+      dayIso = `${dmy[3]}-${String(dmy[2]).padStart(2, "0")}-${String(dmy[1]).padStart(2, "0")}`;
+    }
+    const regMatch = extra.match(/\b(R\d+)\b/i);
+    const regFilter = regMatch ? regMatch[1].toUpperCase() : "";
     try {
       const priorityIdx = await loadPriority516Index(env);
       const exportData = await buildCommuneExportData(db, dayIso, priorityIdx, regFilter);
