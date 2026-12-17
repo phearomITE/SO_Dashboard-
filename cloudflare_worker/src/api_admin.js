@@ -210,7 +210,7 @@ async function handlePerformance(request, env) {
   const summaryOnly = url.searchParams.get("summary") === "1";
 
   const nowIctHm = formatIctTimestamp().slice(11, 16);
-  const perfCacheKey = `perf_v4:${start}:${end}:${regFilter || ""}:${dlrFilter || ""}:${summaryOnly ? "s" : "f"}:${today}:${nowIctHm >= EARLY_FINISH_CUTOFF ? "closed" : "open"}`;
+  const perfCacheKey = `perf_v5:${start}:${end}:${regFilter || ""}:${dlrFilter || ""}:${summaryOnly ? "s" : "f"}:${today}:${nowIctHm >= EARLY_FINISH_CUTOFF ? "closed" : "open"}`;
   const perfTtlSec = isReadSaverActive() ? 600 : end >= today ? 180 : 1800;
   const memHit = PERF_CACHE.get(perfCacheKey);
   if (memHit && Date.now() - memHit.ts < perfTtlSec * 1000) {
@@ -350,7 +350,7 @@ async function handlePerformance(request, env) {
     const pkey = pkeyOf(ev.emp, ev.uid);
     if (!pkey) continue;
     const rObj = pkey.startsWith("emp:") ? rosterByEmp.get(pkey.slice(4)) : null;
-    if (!rObj && !isReporter(ev.pos)) continue;
+    if (!rObj) continue; // Align with Reason Summary, Map GT, Report GP & Commune First Check (active GT SO/SS roster only)
     const gCode = String(grp?.code || "");
     const [gReg, gDlr] = gCode.includes("-") ? gCode.split("-", 2) : ["", ""];
     const reg = (rObj?.region || ev.preg || gReg || "").toUpperCase();
