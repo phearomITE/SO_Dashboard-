@@ -243,7 +243,11 @@ export default function PerformanceLocationPage({ onSwitchSubPage }) {
     const byFull = new Map();
     const byName = new Map();
     const activeGt = [];
-    for (const it of rosterItems) {
+    // Prefer exact active GT SO/SS roster returned by /api/v1/admin/performance (244 SOs)
+    // Fall back to /api/v1/admin/roster only if performance individuals are not yet loaded.
+    const sourceList =
+      Array.isArray(data?.individuals) && data.individuals.length > 0 ? data.individuals : rosterItems;
+    for (const it of sourceList) {
       if (it.active === false) continue;
       const pos = String(it.position || "SO").trim().toUpperCase();
       if (pos !== "SO" && pos !== "SS") continue;
@@ -252,6 +256,7 @@ export default function PerformanceLocationPage({ onSwitchSubPage }) {
       const reg = String(it.region || "").trim().toUpperCase();
       const dlr = String(it.dealer || "").trim().toUpperCase();
       if (!reg) continue;
+      if (emp && byEmp.has(emp)) continue;
       const rec = { employee_id: emp, name: name || emp, region: reg, dealer: dlr || "—", position: pos };
       activeGt.push(rec);
       if (emp) byEmp.set(emp, rec);
@@ -260,7 +265,7 @@ export default function PerformanceLocationPage({ onSwitchSubPage }) {
       if (nk && !byName.has(nk)) byName.set(nk, rec);
     }
     return { byEmp, byFull, byName, activeGt };
-  }, [rosterItems]);
+  }, [data?.individuals, rosterItems]);
 
   // Enriched commune-level rows
   const enrichedRows = useMemo(() => {
