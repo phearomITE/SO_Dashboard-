@@ -1076,9 +1076,9 @@ export async function runPriority516DealerReminders(env) {
   }
 
   const [enabled, workingDays, holiday, alertRules] = await Promise.all([
-    isAutomationEnabled(db),
-    getWorkingDays(db),
-    getKhmerHolidayName(db, dayIso),
+    isAutomationEnabled(db).catch(() => true),
+    getWorkingDays(db).catch(() => ({ mon: true, tue: true, wed: true, thu: true, fri: true, sat: false, sun: false })),
+    getKhmerHolidayName(db, dayIso).catch(() => null),
     db.prepare("SELECT data FROM so_states_v1 WHERE key = 'plan_alert_overrides_v1'").first().then((r) => parseJson(r?.data, {})).catch(() => ({})),
   ]);
   const isWorking = Boolean(workingDays[WEEKDAY_KEYS[weekdayPy(dayIso)]]);
@@ -1090,10 +1090,21 @@ export async function runPriority516DealerReminders(env) {
   await putState(db, stateKey, { sent_at: formatIctIso(), slot, day: dayIso }).catch(() => {});
   if (env.SO_CACHE) await env.SO_CACHE.put(stateKey, "1", { expirationTtl: 86400 }).catch(() => {});
 
-  const [groupsRes, priorityIdx] = await Promise.all([
-    db.prepare("SELECT id, code, title FROM so_groups_v1 WHERE active = 1 ORDER BY code, title").all(),
-    loadPriority516Index(env),
-  ]);
+  // Load active groups with KV fallback so 07:30 AM & 01:00 PM reminders still send even if D1 hits daily read quota
+  let groupRows = [];
+  try {
+    const groupsRes = await db.prepare("SELECT id, code, title FROM so_groups_v1 WHERE active = 1 ORDER BY code, title").all();
+    groupRows = groupsRes.results || [];
+    if (groupRows.length && env.SO_CACHE) {
+      await env.SO_CACHE.put("cache:active_groups_v1", JSON.stringify(groupRows), { expirationTtl: 48 * 3600 }).catch(() => {});
+    }
+  } catch {
+    if (env.SO_CACHE) {
+      const cached = await env.SO_CACHE.get("cache:active_groups_v1").catch(() => null);
+      if (cached) groupRows = parseJson(cached, []);
+    }
+  }
+  const priorityIdx = await loadPriority516Index(env);
 
   const visitedCodesByChat = new Map();
   const visitedNamesByChat = new Map();
@@ -1126,7 +1137,7 @@ export async function runPriority516DealerReminders(env) {
 
   let sentCount = 0;
   const seenDealerChat = new Set();
-  for (const g of groupsRes.results || []) {
+  for (const g of groupRows || []) {
     const cid = Number(g.id || 0);
     if (!cid || EXCLUDED_CHAT_IDS.has(cid) || isTestGroup(g.title, g.code) || horecaGroupInfo(g.title, g.code)) continue;
     const raw = String(g.code || g.title || "").trim();

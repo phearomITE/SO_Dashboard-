@@ -67,6 +67,31 @@ const REASON_THANK_YOU = [
   "បានទទួលចម្លើយរបស់បងហើយ អរគុណច្រើនបង🙏",
 ];
 
+async function kvStateGet(env, key, fallback = null) {
+  if (env.SO_CACHE) {
+    try {
+      const raw = await env.SO_CACHE.get(key);
+      if (raw != null) return JSON.parse(raw);
+    } catch {}
+  }
+  if (env.DB) {
+    try {
+      const val = await getState(env.DB, key, null);
+      if (val != null) return val;
+    } catch {}
+  }
+  return fallback;
+}
+
+async function kvStatePut(env, key, val, ttlSec = 7 * 86400) {
+  if (env.SO_CACHE) {
+    await env.SO_CACHE.put(key, JSON.stringify(val), { expirationTtl: ttlSec }).catch(() => {});
+  }
+  if (env.DB) {
+    await putState(env.DB, key, val).catch(() => {});
+  }
+}
+
 export async function tgCall(env, method, payload = {}) {
   const token = env.TELEGRAM_BOT_TOKEN;
   if (!token) throw new Error("TELEGRAM_BOT_TOKEN secret not configured");
@@ -585,14 +610,14 @@ async function sendPinOperationalAlerts(env, chatId, msg, uid, atTs, person, gro
     }
   }
 
-  // 1b. Priority 516 Wrong-Commune Khmer Question (once per SO per day, active GT SO/SS only)
+  // 1b. Priority 516 Wrong-Commune Khmer Question (once per SO per day, active GT SO/SS only — works even when D1 hits quota)
   if (data.sales_channel !== HORECA && (geo?.commune || geo?.commune_code)) {
     const posNorm = normalizePosition(person?.position);
     const isGtSale = Boolean(person?.employee) && (posNorm === "SO" || posNorm === "SS");
     if (isGtSale) {
       const [qSettings, alertRules, priorityIdx] = await Promise.all([
-        getQuestionSettings(db),
-        getState(db, "plan_alert_overrides_v1", {}),
+        getQuestionSettings(db).catch(() => ({ wrong_plan: true })),
+        getState(db, "plan_alert_overrides_v1", {}).catch(() => ({})),
         loadPriority516Index(env),
       ]);
       const empId = String(person?.employee || "").trim().toUpperCase();
@@ -603,7 +628,7 @@ async function sendPinOperationalAlerts(env, chatId, msg, uid, atTs, person, gro
       const in516 = isCommuneInPriority516(priorityIdx, geo.commune_code, geo.province, geo.commune);
       if (!in516 && qSettings.wrong_plan !== false && !isAllMuted && !isDayMuted && !isEmpMuted && !isEmpDayMuted) {
         const askKey = `wrong_516_ask:${dayIso}:${empId || uid}`;
-        const existingAsk = await getState(db, askKey, {});
+        const existingAsk = (await kvStateGet(env, askKey, {})) || {};
         if (!existingAsk?.asked) {
           const communeKh = escapeHtml(geo.commune || "មិនស្គាល់");
           const distKh = escapeHtml(geo.district || geo.province || "");
@@ -637,12 +662,12 @@ async function sendPinOperationalAlerts(env, chatId, msg, uid, atTs, person, gro
             asked_at: formatIctIso(),
             reason: "",
           };
-          await putState(db, askKey, askRecord).catch(() => {});
+          await kvStatePut(env, askKey, askRecord, 7 * 86400);
           if (askMid > 0) {
-            await putState(db, `wrong_516_mid:${chatId}:${askMid}`, { ask_key: askKey, uid, emp: empId }).catch(() => {});
+            await kvStatePut(env, `wrong_516_mid:${chatId}:${askMid}`, { ask_key: askKey, uid, emp: empId }, 2 * 86400);
           }
           // Mirror concise Khmer alert to Group_SO_Controll -> Wrong_Plan topic
-          const wrongPlanTopic = await getCentralTopicId(db, env, "wrong_plan");
+          const wrongPlanTopic = await getCentralTopicId(db, env, "wrong_plan").catch(() => 0);
           const ctrlAlert =
             `🚨 <b>Check-In ក្រៅឃុំអាទិភាព 516</b>\n` +
             `📅 ថ្ងៃទី: ${escapeHtml(dateDmy)}\n` +
@@ -1079,8 +1104,8 @@ async function handleCommand(env, msg, text, atTs) {
     const dayIso = parts.find((x) => /^\d{4}-\d{2}-\d{2}$/.test(x)) || formatIctDate();
     const dayStart = `${dayIso} 00:00:00`;
     const dayEnd = `${addDaysIso(dayIso, 1)} 00:00:00`;
-    const [groupsRes, mtRes, evRes, kvDayRaw] = await Promise.all([
-      db.prepare("SELECT id, code, title FROM so_groups_v1 WHERE active = 1 ORDER BY code, title").all(),
+    const [groupsRes, mtRes, evRes, kvDayRaw, kvGroupsRaw] = await Promise.all([
+      db.prepare("SELECT id, code, title FROM so_groups_v1 WHERE active = 1 ORDER BY code, title").all().catch(() => ({ results: null })),
       db
         .prepare(
           `SELECT key, data FROM so_states_v1
@@ -1088,7 +1113,8 @@ async function handleCommand(env, msg, text, atTs) {
               OR (key LIKE 'morning_talk:%' AND json_extract(data, '$.at') >= ? AND json_extract(data, '$.at') < ?)`
         )
         .bind(`morning_talk:%:${dayIso}`, dayStart, dayEnd)
-        .all(),
+        .all()
+        .catch(() => ({ results: [] })),
       db
         .prepare(
           `SELECT chat, at, json_extract(data, '$.text') AS txt
@@ -1101,7 +1127,14 @@ async function handleCommand(env, msg, text, atTs) {
         .all()
         .catch(() => ({ results: [] })),
       env.SO_CACHE ? env.SO_CACHE.get(`morning_talk_day:${dayIso}`).catch(() => null) : Promise.resolve(null),
+      env.SO_CACHE ? env.SO_CACHE.get("cache:active_groups_v1").catch(() => null) : Promise.resolve(null),
     ]);
+    if (Array.isArray(groupsRes.results) && groupsRes.results.length && env.SO_CACHE) {
+      await env.SO_CACHE.put("cache:active_groups_v1", JSON.stringify(groupsRes.results), { expirationTtl: 48 * 3600 }).catch(() => {});
+    }
+    const groupRows = Array.isArray(groupsRes.results) && groupsRes.results.length
+      ? groupsRes.results
+      : parseJson(kvGroupsRaw, []);
 
     const sentByChat = new Map();
     const kvDay = parseJson(kvDayRaw, {});
@@ -1134,7 +1167,7 @@ async function handleCommand(env, msg, text, atTs) {
       }
     }
 
-    const activeGroups = (groupsRes.results || []).filter(
+    const activeGroups = (groupRows || []).filter(
       (g) => !EXCLUDED_CHAT_IDS.has(Number(g.id)) && !isTestGroup(g.title, g.code)
     );
 
@@ -1665,14 +1698,14 @@ export async function handleTelegramWebhook(request, env, ctx) {
           const empKeyNow = String(person?.employee || "").trim().toUpperCase();
           const findWrong516Target = async () => {
             if (data.reply) {
-              const link = await getState(db, `wrong_516_mid:${chatId}:${data.reply}`, null).catch(() => null);
+              const link = await kvStateGet(env, `wrong_516_mid:${chatId}:${data.reply}`, null);
               if (link?.ask_key) {
-                const rec = await getState(db, link.ask_key, null).catch(() => null);
+                const rec = await kvStateGet(env, link.ask_key, null);
                 if (rec?.asked) return { key: link.ask_key, rec };
               }
             }
             const directKey = `wrong_516_ask:${dayIsoNow}:${empKeyNow || uid}`;
-            const direct = await getState(db, directKey, null).catch(() => null);
+            const direct = await kvStateGet(env, directKey, null);
             if (direct?.asked && !direct.reason && Number(direct.chat_id) === chatId) {
               return { key: directKey, rec: direct };
             }
@@ -1688,7 +1721,7 @@ export async function handleTelegramWebhook(request, env, ctx) {
               reason_at: formatIctIso(),
               reason_mid: Number(msg.message_id || 0),
             };
-            await putState(db, target.key, updated).catch(() => {});
+            await kvStatePut(env, target.key, updated, 7 * 86400);
             await sendMessageRetry(env, {
               chat_id: chatId,
               text:
