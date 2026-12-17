@@ -273,23 +273,24 @@ export default function PerformanceLocationPage({ onSwitchSubPage }) {
       const commActual = hit?.n || r.commune_actual || "—";
       const commCode = hit?.c ? normCode6(hit.c) : normCode6(r.commune_code);
       const mhActual = hit?.mh || mhByCode.get(commCode) || mhByName.get(String(commActual).toLowerCase()) || "—";
-      const onPlan = isOnPlan516(commCode, prov, commActual);
-
-      const empRaw = String(r.employee_id || "").trim().toUpperCase();
-      const regRaw = String(r.region || "").trim().toUpperCase();
-      const dlrRaw = String(r.dealer || "").trim().toUpperCase();
-      const nk = normPersonKey(r.name);
       const ros =
         (empRaw && rosterLookup.byEmp.get(empRaw)) ||
         (nk && regRaw && dlrRaw && rosterLookup.byFull.get(`${regRaw}|${dlrRaw}|${nk}`)) ||
         (nk && rosterLookup.byName.get(nk)) ||
         null;
 
+      // Match Master Sale GT: exclude non-roster / unregistered Telegram IDs (ID = "—")
+      if (rosterLookup.activeGt.length > 0 && !ros) continue;
+
       const empId = ros?.employee_id || empRaw || "—";
       const position = ros?.position || "SO";
       const reg = ros?.region || regRaw || "—";
       const dlr = ros?.dealer || dlrRaw || "—";
       const name = ros?.name || r.name || "—";
+
+      const onPlan =
+        isOnPlan516(hit?.c, prov, commActual) ||
+        isOnPlan516(r.commune_code, r.province, r.commune_actual);
 
       const key = `${r.date}|${empId !== "—" ? empId : name}|${reg}|${dlr}|${commCode || commActual}`.toLowerCase();
       let cur = merged.get(key);
@@ -354,6 +355,7 @@ export default function PerformanceLocationPage({ onSwitchSubPage }) {
       const key = r.employee_id && r.employee_id !== "—" ? r.employee_id : `${r.region}|${r.dealer}|${normPersonKey(r.name)}`;
       let row = byPerson.get(key);
       if (!row) {
+        if (rosterLookup.activeGt.length > 0) continue; // Keep active Master Sale GT roster only
         row = {
           key,
           region: r.region,
