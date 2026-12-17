@@ -1000,30 +1000,37 @@ async function handleCommand(env, msg, text, atTs) {
   if (remind516Match) {
     const extra = String(remind516Match[1] || "").trim();
     const isPm = /\b(pm|afternoon|13|1pm)\b/i.test(extra);
+    const isAll = /\ball\b/i.test(extra);
     const slot = isPm ? "afternoon" : "morning";
+    const slotLabel = isPm ? "វេនរសៀល 1:00 PM" : "វេនព្រឹក 7:30 AM";
     const dayIso = formatIctDate();
-    const grp = await getGroupCached(db, chatId).catch(() => null);
-    const explicit = extra.match(/\b(R\d+)\s*[-_/ ]\s*([A-Z0-9]+)\b/i);
-    const fromTitle = String(grp?.code || grp?.title || msg.chat.title || "").match(/\b(R\d+)\s*[-_/ ]\s*([A-Z0-9]+)\b/i);
-    const mCode = explicit || fromTitle;
-    if (!mCode) {
-      return reply("សូមវាយបញ្ជាក់ក្រុម Dealer ឧទាហរណ៍៖ /remind_516 R1-CA1 ឬ /remind_516 R1-CA1 pm");
-    }
-    const region = mCode[1].toUpperCase();
-    const dealer = mCode[2].toUpperCase();
-    const priorityIdx = await loadPriority516Index(env);
-    const communes = priorityIdx.byDealer?.get(`${region}-${dealer}`) || [];
-    if (!communes.length) {
-      return reply(`មិនមានឃុំអាទិភាព 516 សម្រាប់ ${region}-${dealer} ទេ។`);
-    }
-    const visitedCodes = new Set();
-    const visitedNames = new Set();
-    if (isPm) {
+
+    const loadAllActiveGroups = async () => {
+      try {
+        const res = await db.prepare("SELECT id, code, title FROM so_groups_v1 WHERE active = 1 ORDER BY code, title").all();
+        const rows = res.results || [];
+        if (rows.length && env.SO_CACHE) {
+          await env.SO_CACHE.put("cache:active_groups_v1", JSON.stringify(rows), { expirationTtl: 48 * 3600 }).catch(() => {});
+        }
+        return rows;
+      } catch {
+        const cached = env.SO_CACHE ? await env.SO_CACHE.get("cache:active_groups_v1").catch(() => null) : null;
+        return cached ? parseJson(cached, []) : [];
+      }
+    };
+
+    const loadVisitedSets = async () => {
+      const byChatCodes = new Map();
+      const byChatNames = new Map();
+      const allCodes = new Set();
+      const allNames = new Set();
+      if (!isPm) return { byChatCodes, byChatNames, allCodes, allNames };
       const dayStart = `${dayIso} 00:00:00`;
       const dayEnd = `${addDaysIso(dayIso, 1)} 00:00:00`;
       const pins = await db
         .prepare(
-          `SELECT COALESCE(json_extract(data, '$.geo.commune_code'), '') AS com_code,
+          `SELECT chat,
+                  COALESCE(json_extract(data, '$.geo.commune_code'), '') AS com_code,
                   COALESCE(json_extract(data, '$.geo.commune'), '') AS commune
            FROM so_events_v1
            WHERE kind = 'pin' AND at >= ? AND at < ?
@@ -1033,13 +1040,115 @@ async function handleCommand(env, msg, text, atTs) {
         .all()
         .catch(() => ({ results: [] }));
       for (const p of pins.results || []) {
+        const cid = Number(p.chat || 0);
         const c = String(p.com_code || "").replace(/\D+/g, "").replace(/^0+/, "");
-        if (c) visitedCodes.add(c);
         const nm = String(p.commune || "").normalize("NFKC").trim().toLowerCase().replace(/\b(sangkat|khum|commune)\b/g, "").replace(/[^a-z0-9\u1780-\u17ff]+/g, " ").trim();
-        if (nm) visitedNames.add(nm);
+        if (c) allCodes.add(c);
+        if (nm) allNames.add(nm);
+        if (cid) {
+          if (!byChatCodes.has(cid)) byChatCodes.set(cid, new Set());
+          if (!byChatNames.has(cid)) byChatNames.set(cid, new Set());
+          if (c) byChatCodes.get(cid).add(c);
+          if (nm) byChatNames.get(cid).add(nm);
+        }
+      }
+      return { byChatCodes, byChatNames, allCodes, allNames };
+    };
+
+    const priorityIdx = await loadPriority516Index(env);
+
+    // Admin broadcast to all active Dealer groups: /remind_516 all [pm]
+    if (isAll) {
+      if (!isAdmin) return reply("មានតែ Admin ទេដែលអាចផ្ញើទៅគ្រប់ក្រុម Dealer បាន។");
+      const [allGroups, visited] = await Promise.all([loadAllActiveGroups(), loadVisitedSets()]);
+      let sentCount = 0;
+      const seen = new Set();
+      for (const g of allGroups) {
+        const cid = Number(g.id || 0);
+        if (!cid || EXCLUDED_CHAT_IDS.has(cid) || isTestGroup(g.title, g.code) || horecaGroupInfo(g.title, g.code)) continue;
+        const mG = String(g.code || g.title || "").match(/\b(R\d+)\s*[-_/ ]\s*([A-Z0-9]+)\b/i);
+        if (!mG) continue;
+        const reg = mG[1].toUpperCase();
+        const dlr = mG[2].toUpperCase();
+        const key = `${reg}-${dlr}`;
+        if (seen.has(`${cid}:${key}`)) continue;
+        seen.add(`${cid}:${key}`);
+        const communes = priorityIdx.byDealer?.get(key) || [];
+        if (!communes.length) continue;
+        const body = formatPriority516ReminderKhmer({
+          region: reg,
+          dealer: dlr,
+          communes,
+          visitedCodes: visited.byChatCodes.get(cid) || new Set(),
+          visitedNames: visited.byChatNames.get(cid) || new Set(),
+          slot,
+          dayIso,
+        });
+        const sent = await sendMessageRetry(env, { chat_id: cid, text: body, parse_mode: "HTML", disable_web_page_preview: true }).catch(() => null);
+        if (sent?.ok) sentCount += 1;
+      }
+      return reply(`✅ បានផ្ញើជូនដំណឹងឃុំអាទិភាព 516 (${slotLabel}) ទៅក្រុម Dealer ចំនួន <b>${sentCount} ក្រុម</b> រួចរាល់ហើយ 🙏`, true);
+    }
+
+    const grp = await getGroupCached(db, chatId).catch(() => null);
+    const explicit = extra.match(/\b(R\d+)\s*[-_/ ]\s*([A-Z0-9]+)\b/i);
+    const fromTitle = String(grp?.code || grp?.title || msg.chat.title || "").match(/\b(R\d+)\s*[-_/ ]\s*([A-Z0-9]+)\b/i);
+    const mCode = explicit || fromTitle;
+    if (!mCode) {
+      return reply("សូមវាយបញ្ជាក់ក្រុម Dealer ឧទាហរណ៍៖ /remind_516 R1-CA1 ឬ /remind_516 R1-CA1 pm ឬ /remind_516 all");
+    }
+    const region = mCode[1].toUpperCase();
+    const dealer = mCode[2].toUpperCase();
+    const dealerKey = `${region}-${dealer}`;
+    const communes = priorityIdx.byDealer?.get(dealerKey) || [];
+    if (!communes.length) {
+      return reply(`មិនមានឃុំអាទិភាព 516 សម្រាប់ ${dealerKey} ទេ។`);
+    }
+
+    const visited = await loadVisitedSets();
+
+    // If Admin explicitly named a Dealer group (e.g. /remind_516 R1-CA1 from Group_SO_Controll or DM), send directly to that Dealer group!
+    if (explicit) {
+      const allGroups = await loadAllActiveGroups();
+      const targetGroup = allGroups.find((g) => {
+        const cid = Number(g.id || 0);
+        if (!cid || EXCLUDED_CHAT_IDS.has(cid) || isTestGroup(g.title, g.code) || horecaGroupInfo(g.title, g.code)) return false;
+        const mg = String(g.code || g.title || "").match(/\b(R\d+)\s*[-_/ ]\s*([A-Z0-9]+)\b/i);
+        return mg && `${mg[1].toUpperCase()}-${mg[2].toUpperCase()}` === dealerKey;
+      });
+      if (targetGroup && Number(targetGroup.id) !== chatId) {
+        const targetCid = Number(targetGroup.id);
+        const body = formatPriority516ReminderKhmer({
+          region,
+          dealer,
+          communes,
+          visitedCodes: visited.byChatCodes.get(targetCid) || visited.allCodes,
+          visitedNames: visited.byChatNames.get(targetCid) || visited.allNames,
+          slot,
+          dayIso,
+        });
+        const sent = await sendMessageRetry(env, {
+          chat_id: targetCid,
+          text: body,
+          parse_mode: "HTML",
+          disable_web_page_preview: true,
+        }).catch(() => null);
+        if (sent?.ok) {
+          return reply(`✅ បានផ្ញើជូនដំណឹងឃុំអាទិភាព 516 (${slotLabel}) ទៅក្រុម <b>${escapeHtml(targetGroup.title || dealerKey)}</b> រួចរាល់ហើយ 🙏`, true);
+        }
+        return reply(`❌ មិនអាចផ្ញើទៅក្រុម ${targetGroup.title || dealerKey} បានទេ (${sent?.description || "Telegram error"})`);
       }
     }
-    const body = formatPriority516ReminderKhmer({ region, dealer, communes, visitedCodes, visitedNames, slot, dayIso });
+
+    const body = formatPriority516ReminderKhmer({
+      region,
+      dealer,
+      communes,
+      visitedCodes: visited.byChatCodes.get(chatId) || visited.allCodes,
+      visitedNames: visited.byChatNames.get(chatId) || visited.allNames,
+      slot,
+      dayIso,
+    });
     return reply(body, true);
   }
 
