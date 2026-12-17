@@ -1089,9 +1089,20 @@ function Master({ channel, onOpenPlan }) {
       region, [...new Set(data.filter(row => row.region === region).map(row => row.dealer).filter(Boolean))].sort(),
     ])
   ), [data]);
-  const activeSales=data.filter(u=>u.active&&["SO","SS"].includes(String(u.role||"").toUpperCase()));
-  const newJoinCount=activeSales.filter(u=>u.statusMaster==="New Join").length;
-  const masterCount=activeSales.filter(u=>u.statusMaster==="In Master").length;
+  const isSaleRole = (role) => {
+    const p = String(role || "").trim().toUpperCase();
+    return p === "SO" || p === "SS" || /^S[OS]\b/.test(p) || p.includes("SALE OFFICER") || p.includes("SALES OFFICER") || p.includes("SALE SUPERVISOR") || p.includes("SALES SUPERVISOR");
+  };
+  const activeSales = data.filter((u) => u.active && isSaleRole(u.role));
+  const salesByRegion = useMemo(() => {
+    const map = new Map();
+    for (const u of activeSales) {
+      const reg = String(u.region || "").trim().toUpperCase();
+      if (!reg) continue;
+      map.set(reg, (map.get(reg) || 0) + 1);
+    }
+    return [...map.entries()].sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true }));
+  }, [activeSales]);
   const rosterMetric = (count) => loading ? "Loading…" : rosterAvailable ? count.toLocaleString() : "—";
   return (
     <>
@@ -1136,10 +1147,56 @@ function Master({ channel, onOpenPlan }) {
       
       {feedback && <p className="api-success" role="status">{feedback}</p>}
       {error && <p className="api-error" role="alert">{error}</p>}
-      <div className="metrics master-metrics">
-        <Metric name="Total Sale" value={rosterMetric(activeSales.length)} />
-        <Metric name="Total Sale New Join" value={rosterMetric(newJoinCount)} />
-        <Metric name="Total Sale Master" value={rosterMetric(masterCount)} />
+      <div
+        className="metrics master-metrics"
+        style={{
+          display: "grid",
+          gridTemplateColumns: `minmax(130px, 1.2fr) repeat(${Math.max(1, salesByRegion.length)}, minmax(82px, 1fr))`,
+          gap: 8,
+        }}
+      >
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => { setRegion("All Regions"); setDealer("All Dealers"); }}
+          onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setRegion("All Regions"); setDealer("All Dealers"); } }}
+          style={{
+            cursor: "pointer",
+            borderRadius: 12,
+            outline: region === "All Regions" ? "1.5px solid #156454" : "none",
+          }}
+        >
+          <Metric name="Total Sale" value={rosterMetric(activeSales.length)} />
+        </div>
+        {salesByRegion.map(([reg, cnt]) => {
+          const active = region === reg;
+          return (
+            <div
+              key={reg}
+              role="button"
+              tabIndex={0}
+              onClick={() => {
+                setRegion((cur) => (cur === reg ? "All Regions" : reg));
+                setDealer("All Dealers");
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  setRegion((cur) => (cur === reg ? "All Regions" : reg));
+                  setDealer("All Dealers");
+                }
+              }}
+              title={active ? "Click to show all regions" : `Click to filter ${reg}`}
+              style={{
+                cursor: "pointer",
+                borderRadius: 12,
+                outline: active ? "1.5px solid #156454" : "none",
+              }}
+            >
+              <Metric name={reg} value={rosterMetric(cnt)} />
+            </div>
+          );
+        })}
       </div>
       <div className="panel controls master-controls">
         <RegionDealerFilters {...{ region, setRegion, dealer, setDealer }} options={horeca ? channelOptions : undefined} />
