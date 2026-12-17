@@ -1,5 +1,14 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { DownloadSimple, MapPin, Compass, Buildings, CheckCircle, ArrowCounterClockwise } from "@phosphor-icons/react";
+import {
+  DownloadSimple,
+  MapPin,
+  Compass,
+  Buildings,
+  CheckCircle,
+  Star,
+  ArrowCounterClockwise,
+  ArrowSquareOut,
+} from "@phosphor-icons/react";
 import SearchableSelect from "./SearchableSelect.jsx";
 import { downloadXlsx } from "./styledExcelExport.js";
 
@@ -8,6 +17,12 @@ function distStyle(km) {
   if (km <= 15) return { bg: "#dcfce7", color: "#15803d" };
   if (km <= 40) return { bg: "#dbeafe", color: "#1d4ed8" };
   return { bg: "#fef3c7", color: "#92400e" };
+}
+
+function statusStyle(status) {
+  if (status === "First Priority") return { bg: "#dcfce7", color: "#15803d" };
+  if (status === "Second Priority") return { bg: "#dbeafe", color: "#1d4ed8" };
+  return { bg: "#f1f5f9", color: "#475569" };
 }
 
 export default function PerformanceCommunes1652Page({ onSwitchSubPage }) {
@@ -100,7 +115,8 @@ export default function PerformanceCommunes1652Page({ onSwitchSubPage }) {
   }, [items, region, dealer, district, status, search]);
 
   const stats = useMemo(() => {
-    let p516 = 0;
+    let firstPriority = 0;
+    let secondPriority = 0;
     let normal = 0;
     let cmfbSum = 0;
     let cmfbN = 0;
@@ -109,8 +125,10 @@ export default function PerformanceCommunes1652Page({ onSwitchSubPage }) {
     const byDealer = new Map();
 
     for (const r of filtered) {
-      if (r.status === "Priority 516") p516 += 1;
+      if (r.status === "First Priority") firstPriority += 1;
+      else if (r.status === "Second Priority") secondPriority += 1;
       else normal += 1;
+
       if (r.cmfb_km != null) {
         cmfbSum += r.cmfb_km;
         cmfbN += 1;
@@ -119,16 +137,33 @@ export default function PerformanceCommunes1652Page({ onSwitchSubPage }) {
         dlrSum += r.dealer_km;
         dlrN += 1;
       }
+
       const key = `${r.region}|${r.dealer}`;
       let g = byDealer.get(key);
       if (!g) {
-        g = { region: r.region, dealer: r.dealer, total: 0, p516: 0, normal: 0, cmfbSum: 0, cmfbN: 0, dlrSum: 0, dlrN: 0, dlrMax: 0 };
+        g = {
+          region: r.region,
+          dealer: r.dealer,
+          total: 0,
+          firstPriority: 0,
+          secondPriority: 0,
+          normal: 0,
+          cmfbSum: 0,
+          cmfbN: 0,
+          dlrSum: 0,
+          dlrN: 0,
+          dlrMax: 0,
+        };
         byDealer.set(key, g);
       }
       g.total += 1;
-      if (r.status === "Priority 516") g.p516 += 1;
+      if (r.status === "First Priority") g.firstPriority += 1;
+      else if (r.status === "Second Priority") g.secondPriority += 1;
       else g.normal += 1;
-      if (r.cmfb_km != null) { g.cmfbSum += r.cmfb_km; g.cmfbN += 1; }
+      if (r.cmfb_km != null) {
+        g.cmfbSum += r.cmfb_km;
+        g.cmfbN += 1;
+      }
       if (r.dealer_km != null) {
         g.dlrSum += r.dealer_km;
         g.dlrN += 1;
@@ -141,7 +176,8 @@ export default function PerformanceCommunes1652Page({ onSwitchSubPage }) {
         region: g.region,
         dealer: g.dealer,
         total: g.total,
-        p516: g.p516,
+        firstPriority: g.firstPriority,
+        secondPriority: g.secondPriority,
         normal: g.normal,
         avgCmfb: g.cmfbN ? Number((g.cmfbSum / g.cmfbN).toFixed(2)) : 0,
         avgDealer: g.dlrN ? Number((g.dlrSum / g.dlrN).toFixed(2)) : 0,
@@ -151,7 +187,8 @@ export default function PerformanceCommunes1652Page({ onSwitchSubPage }) {
 
     return {
       total: filtered.length,
-      p516,
+      firstPriority,
+      secondPriority,
       normal,
       avgCmfb: cmfbN ? (cmfbSum / cmfbN).toFixed(2) : "0.00",
       avgDealer: dlrN ? (dlrSum / dlrN).toFixed(2) : "0.00",
@@ -175,10 +212,10 @@ export default function PerformanceCommunes1652Page({ onSwitchSubPage }) {
 
   function handleExportExcel() {
     const hdrStyle = { bg: "#156454", color: "#FFFFFF", bold: true, align: "center" };
-    const titleStyle = { bg: "#0F2B46", color: "#FFFFFF", bold: true, align: "left", fontSize: 13 };
-    const subStyle = { bg: "#E7F5F0", color: "#0F2B46", bold: true, align: "left", fontSize: 10 };
+    const titleStyle = { bg: "#0F2B46", color: "#FFFFFF", bold: true, align: "left", size: 13 };
+    const subStyle = { bg: "#E7F5F0", color: "#0F2B46", bold: true, align: "left", size: 10 };
 
-    // Sheet 1: "1652 commune" (exact 9 requested columns + colored dashboard formatting)
+    // Sheet 1: "1652 commune" (11 columns with colored dashboard styling + clickable Google Maps route links)
     const headers = [
       "Region",
       "Dealer",
@@ -189,22 +226,25 @@ export default function PerformanceCommunes1652Page({ onSwitchSubPage }) {
       "Status",
       "From CMFB to Commune",
       "From Dealer to Commune",
+      "Google Maps Route CMFB",
+      "Google Maps Route Dealer",
     ];
     const titleRow = headers.map((_, i) => ({
-      v: i === 0 ? `1,652 Communes Distance Matrix — Factory CMFB (${factory.lat}, ${factory.lon}) & 65 Dealers` : "",
+      v: i === 0 ? `1,652 Communes Distance & Route Matrix — Factory CMFB (${factory.lat}, ${factory.lon}) & 65 Dealers` : "",
       ...titleStyle,
     }));
     const subRow = headers.map((_, i) => ({
-      v: i === 0
-        ? `Total: ${stats.total.toLocaleString()} Communes  |  Priority 516: ${stats.p516.toLocaleString()}  |  Normal: ${stats.normal.toLocaleString()}  |  Avg CMFB→Commune: ${stats.avgCmfb} km  |  Avg Dealer→Commune: ${stats.avgDealer} km`
-        : "",
+      v:
+        i === 0
+          ? `Total: ${stats.total.toLocaleString()}  |  First Priority: ${stats.firstPriority.toLocaleString()}  |  Second Priority: ${stats.secondPriority.toLocaleString()}  |  Normal: ${stats.normal.toLocaleString()}  |  Avg CMFB→Commune: ${stats.avgCmfb} km  |  Avg Dealer→Commune: ${stats.avgDealer} km`
+          : "",
       ...subStyle,
     }));
     const hdrRow = headers.map((h) => ({ v: h, ...hdrStyle }));
 
     const bodyRows = filtered.map((r, idx) => {
       const bg = idx % 2 === 0 ? "#FFFFFF" : "#F8FAFC";
-      const isP = r.status === "Priority 516";
+      const st = statusStyle(r.status);
       const ds = distStyle(r.dealer_km);
       return [
         { v: r.region || "—", bg, color: "#156454", bold: true, align: "center" },
@@ -212,14 +252,8 @@ export default function PerformanceCommunes1652Page({ onSwitchSubPage }) {
         { v: r.district_code || "—", bg, color: "#475569", align: "center" },
         { v: r.district || "—", bg, color: "#0F2B46" },
         { v: r.commune_code || "—", bg, color: "#475569", align: "center" },
-        { v: r.commune || "—", bg, color: "#0F2B46", bold: isP },
-        {
-          v: r.status,
-          bg: isP ? "#DCFCE7" : "#F1F5F9",
-          color: isP ? "#15803D" : "#475569",
-          bold: true,
-          align: "center",
-        },
+        { v: r.commune || "—", bg, color: "#0F2B46", bold: r.status === "First Priority" },
+        { v: r.status, bg: st.bg, color: st.color, bold: true, align: "center" },
         {
           v: r.cmfb_km != null ? `${r.cmfb_km.toFixed(2)} km` : "—",
           bg: "#F0FDFA",
@@ -234,6 +268,12 @@ export default function PerformanceCommunes1652Page({ onSwitchSubPage }) {
           bold: true,
           align: "center",
         },
+        r.cmfb_route_url
+          ? { v: "Open CMFB Route", href: r.cmfb_route_url, bg: "#EFF6FF", color: "#1D4ED8", bold: true, align: "center" }
+          : { v: "—", bg, color: "#94A3B8", align: "center" },
+        r.dealer_route_url
+          ? { v: "Open Dealer Route", href: r.dealer_route_url, bg: "#ECFDF5", color: "#0F766E", bold: true, align: "center" }
+          : { v: "—", bg, color: "#94A3B8", align: "center" },
       ];
     });
 
@@ -244,15 +284,27 @@ export default function PerformanceCommunes1652Page({ onSwitchSubPage }) {
       { v: "", bg: "#E7F5F0" },
       { v: "", bg: "#E7F5F0" },
       { v: `${stats.total.toLocaleString()} Communes`, bg: "#E7F5F0", color: "#0F2B46", bold: true },
-      { v: `516: ${stats.p516} | Normal: ${stats.normal}`, bg: "#DCFCE7", color: "#15803D", bold: true, align: "center" },
+      { v: `1st: ${stats.firstPriority} | 2nd: ${stats.secondPriority} | N: ${stats.normal}`, bg: "#DCFCE7", color: "#15803D", bold: true, align: "center" },
       { v: `Avg ${stats.avgCmfb} km`, bg: "#CCFBF1", color: "#115E59", bold: true, align: "center" },
       { v: `Avg ${stats.avgDealer} km`, bg: "#DBEAFE", color: "#1D4ED8", bold: true, align: "center" },
+      { v: "", bg: "#E7F5F0" },
+      { v: "", bg: "#E7F5F0" },
     ];
 
     // Sheet 2: Summary by Dealer
-    const sumHeaders = ["Region", "Dealer", "Total Communes", "Priority 516", "Normal", "Avg CMFB to Commune (km)", "Avg Dealer to Commune (km)", "Max Dealer to Commune (km)"];
+    const sumHeaders = [
+      "Region",
+      "Dealer",
+      "Total Communes",
+      "First Priority",
+      "Second Priority",
+      "Normal",
+      "Avg CMFB to Commune (km)",
+      "Avg Dealer to Commune (km)",
+      "Max Dealer to Commune (km)",
+    ];
     const sumTitle = sumHeaders.map((_, i) => ({
-      v: i === 0 ? "Summary by Dealer — 1,652 Communes Distance" : "",
+      v: i === 0 ? "Summary by Dealer — 1,652 Communes Distance & Priority" : "",
       ...titleStyle,
     }));
     const sumHdr = sumHeaders.map((h) => ({ v: h, ...hdrStyle }));
@@ -262,7 +314,8 @@ export default function PerformanceCommunes1652Page({ onSwitchSubPage }) {
         { v: g.region, bg, color: "#156454", bold: true, align: "center" },
         { v: g.dealer, bg, color: "#0F2B46", bold: true, align: "center" },
         { v: g.total, bg, bold: true, align: "center", numFmt: "int" },
-        { v: g.p516, bg: "#DCFCE7", color: "#15803D", bold: true, align: "center", numFmt: "int" },
+        { v: g.firstPriority, bg: "#DCFCE7", color: "#15803D", bold: true, align: "center", numFmt: "int" },
+        { v: g.secondPriority, bg: "#DBEAFE", color: "#1D4ED8", bold: true, align: "center", numFmt: "int" },
         { v: g.normal, bg: "#F1F5F9", color: "#475569", align: "center", numFmt: "int" },
         { v: `${g.avgCmfb.toFixed(2)} km`, bg: "#F0FDFA", color: "#0F766E", bold: true, align: "center" },
         { v: `${g.avgDealer.toFixed(2)} km`, bg: "#DBEAFE", color: "#1D4ED8", bold: true, align: "center" },
@@ -275,17 +328,19 @@ export default function PerformanceCommunes1652Page({ onSwitchSubPage }) {
       {
         name: "1652 commune",
         rows: [titleRow, subRow, hdrRow, ...bodyRows, totalRow],
-        colWidths: [10, 12, 14, 24, 15, 26, 15, 22, 22],
+        colWidths: [10, 12, 14, 24, 15, 26, 17, 22, 22, 24, 24],
         merges: [
-          { s: { r: 0, c: 0 }, e: { r: 0, c: 8 } },
-          { s: { r: 1, c: 0 }, e: { r: 1, c: 8 } },
+          [1, 1, 1, 11],
+          [2, 1, 2, 11],
         ],
+        freeze: { rows: 3 },
       },
       {
         name: "Summary by Dealer",
         rows: [sumTitle, sumHdr, ...sumBody],
-        colWidths: [12, 14, 16, 15, 13, 24, 24, 24],
-        merges: [{ s: { r: 0, c: 0 }, e: { r: 0, c: 7 } }],
+        colWidths: [12, 14, 16, 15, 16, 13, 24, 24, 24],
+        merges: [[1, 1, 1, 9]],
+        freeze: { rows: 2 },
       },
     ]);
   }
@@ -305,9 +360,9 @@ export default function PerformanceCommunes1652Page({ onSwitchSubPage }) {
 
       <div className="sa-perf-header">
         <div>
-          <h2 style={{ margin: 0 }}>1,652 Communes · Distance Matrix (CMFB &amp; 65 Dealers)</h2>
+          <h2 style={{ margin: 0 }}>1,652 Communes · Distance &amp; Route Matrix (CMFB &amp; 65 Dealers)</h2>
           <p className="muted" style={{ margin: "4px 0 0", fontSize: 13 }}>
-            Factory CMFB: <code>({factory.lat}, {factory.lon})</code> · Distance from CMFB &amp; assigned Dealer to all 1,652 Cambodia communes.
+            Factory CMFB: <code>({factory.lat}, {factory.lon})</code> · Priority Status from <strong>Commune Priority1</strong> (First Priority / Second Priority / Normal) with direct Google Maps routes.
           </p>
         </div>
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
@@ -337,7 +392,7 @@ export default function PerformanceCommunes1652Page({ onSwitchSubPage }) {
         style={{
           padding: "10px 12px",
           display: "grid",
-          gridTemplateColumns: "135px 145px 175px 145px minmax(160px, 1fr) auto",
+          gridTemplateColumns: "130px 140px 170px 155px minmax(160px, 1fr) auto",
           gap: 8,
           alignItems: "end",
         }}
@@ -367,7 +422,8 @@ export default function PerformanceCommunes1652Page({ onSwitchSubPage }) {
           <span>Status</span>
           <select value={status} onChange={(e) => setStatus(e.target.value)}>
             <option value="ALL">All Status</option>
-            <option value="Priority 516">Priority 516</option>
+            <option value="First Priority">First Priority</option>
+            <option value="Second Priority">Second Priority</option>
             <option value="Normal">Normal</option>
           </select>
         </label>
@@ -392,20 +448,19 @@ export default function PerformanceCommunes1652Page({ onSwitchSubPage }) {
 
       {error && <p className="api-error" role="alert">{error}</p>}
 
-      {/* Clickable KPI Row */}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(5, minmax(0, 1fr))", gap: 10 }}>
+      {/* Clickable 6-Card KPI Row */}
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(6, minmax(0, 1fr))", gap: 9 }}>
         {[
           { label: "Total Communes", value: stats.total.toLocaleString(), color: "#0f2b46", bg: "#eef5ff", icon: MapPin, clickStatus: "ALL" },
-          { label: "Priority 516", value: stats.p516.toLocaleString(), color: "#15803d", bg: "#dcfce7", icon: CheckCircle, clickStatus: "Priority 516" },
-          { label: "Normal Communes", value: stats.normal.toLocaleString(), color: "#475569", bg: "#f1f5f9", icon: Buildings, clickStatus: "Normal" },
-          { label: "Avg CMFB → Commune", value: `${stats.avgCmfb} km`, color: "#0f766e", bg: "#f0fdfa", icon: Compass },
-          { label: "Avg Dealer → Commune", value: `${stats.avgDealer} km`, color: "#1d4ed8", bg: "#dbeafe", icon: Compass },
+          { label: "First Priority", value: stats.firstPriority.toLocaleString(), color: "#15803d", bg: "#dcfce7", icon: CheckCircle, clickStatus: "First Priority" },
+          { label: "Second Priority", value: stats.secondPriority.toLocaleString(), color: "#1d4ed8", bg: "#dbeafe", icon: Star, clickStatus: "Second Priority" },
+          { label: "Normal", value: stats.normal.toLocaleString(), color: "#475569", bg: "#f1f5f9", icon: Buildings, clickStatus: "Normal" },
+          { label: "Avg CMFB → Com", value: `${stats.avgCmfb} km`, color: "#0f766e", bg: "#f0fdfa", icon: Compass },
+          { label: "Avg Dealer → Com", value: `${stats.avgDealer} km`, color: "#1d4ed8", bg: "#eff6ff", icon: Compass },
         ].map((k) => {
           const Icon = k.icon;
           const clickable = Boolean(k.clickStatus);
-          const active =
-            (k.clickStatus === "Priority 516" && status === "Priority 516") ||
-            (k.clickStatus === "Normal" && status === "Normal");
+          const active = clickable && k.clickStatus !== "ALL" && status === k.clickStatus;
           return (
             <div
               key={k.label}
@@ -420,20 +475,20 @@ export default function PerformanceCommunes1652Page({ onSwitchSubPage }) {
                 background: "#fff",
                 border: active ? `1.5px solid ${k.color}` : "1px solid #e4ebf4",
                 borderRadius: 11,
-                padding: "10px 13px",
+                padding: "9px 11px",
                 display: "flex",
                 alignItems: "center",
-                gap: 10,
+                gap: 9,
                 cursor: clickable ? "pointer" : "default",
                 boxShadow: active ? `0 0 0 3px ${k.bg}` : "0 2px 8px rgba(22,48,82,.04)",
               }}
             >
-              <div style={{ width: 32, height: 32, borderRadius: 8, background: k.bg, color: k.color, display: "grid", placeItems: "center", flexShrink: 0 }}>
-                <Icon size={17} weight="duotone" />
+              <div style={{ width: 30, height: 30, borderRadius: 8, background: k.bg, color: k.color, display: "grid", placeItems: "center", flexShrink: 0 }}>
+                <Icon size={16} weight="duotone" />
               </div>
               <div style={{ minWidth: 0 }}>
-                <div style={{ fontSize: 11, fontWeight: 600, color: "#64748b", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{k.label}</div>
-                <div style={{ fontSize: 18, fontWeight: 800, color: k.color }}>{loading ? "…" : k.value}</div>
+                <div style={{ fontSize: 10.5, fontWeight: 600, color: "#64748b", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{k.label}</div>
+                <div style={{ fontSize: 16.5, fontWeight: 800, color: k.color, whiteSpace: "nowrap" }}>{loading ? "…" : k.value}</div>
               </div>
             </div>
           );
@@ -445,36 +500,38 @@ export default function PerformanceCommunes1652Page({ onSwitchSubPage }) {
         {viewMode === "communes" ? (
           <>
             <div style={{ overflowX: "auto" }}>
-              <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12.5 }}>
+              <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12.2 }}>
                 <thead>
                   <tr style={{ background: "#156454", color: "#ffffff", textAlign: "left" }}>
-                    <th style={{ padding: "9px 10px", textAlign: "center" }}>Region</th>
-                    <th style={{ padding: "9px 10px", textAlign: "center" }}>Dealer</th>
-                    <th style={{ padding: "9px 10px", textAlign: "center" }}>District Code</th>
-                    <th style={{ padding: "9px 10px" }}>District</th>
-                    <th style={{ padding: "9px 10px", textAlign: "center" }}>Commune Code</th>
-                    <th style={{ padding: "9px 10px" }}>Commune</th>
-                    <th style={{ padding: "9px 10px", textAlign: "center" }}>Status</th>
-                    <th style={{ padding: "9px 10px", textAlign: "center" }}>From CMFB to Commune</th>
-                    <th style={{ padding: "9px 10px", textAlign: "center" }}>From Dealer to Commune</th>
+                    <th style={{ padding: "9px 8px", textAlign: "center", whiteSpace: "nowrap" }}>Region</th>
+                    <th style={{ padding: "9px 8px", textAlign: "center", whiteSpace: "nowrap" }}>Dealer</th>
+                    <th style={{ padding: "9px 8px", textAlign: "center", whiteSpace: "nowrap" }}>District Code</th>
+                    <th style={{ padding: "9px 8px", whiteSpace: "nowrap" }}>District</th>
+                    <th style={{ padding: "9px 8px", textAlign: "center", whiteSpace: "nowrap" }}>Commune Code</th>
+                    <th style={{ padding: "9px 8px", whiteSpace: "nowrap" }}>Commune</th>
+                    <th style={{ padding: "9px 8px", textAlign: "center", whiteSpace: "nowrap" }}>Status</th>
+                    <th style={{ padding: "9px 8px", textAlign: "center", whiteSpace: "nowrap" }}>From CMFB to Commune</th>
+                    <th style={{ padding: "9px 8px", textAlign: "center", whiteSpace: "nowrap" }}>From Dealer to Commune</th>
+                    <th style={{ padding: "9px 8px", textAlign: "center", whiteSpace: "nowrap" }}>Google Maps Route CMFB</th>
+                    <th style={{ padding: "9px 8px", textAlign: "center", whiteSpace: "nowrap" }}>Google Maps Route Dealer</th>
                   </tr>
                 </thead>
                 <tbody>
                   {loading ? (
                     <tr>
-                      <td colSpan={9} style={{ padding: 24, textAlign: "center", color: "#64748b" }}>
-                        Loading 1,652 communes distance matrix…
+                      <td colSpan={11} style={{ padding: 24, textAlign: "center", color: "#64748b" }}>
+                        Loading 1,652 communes distance &amp; route matrix…
                       </td>
                     </tr>
                   ) : !pagedRows.length ? (
                     <tr>
-                      <td colSpan={9} style={{ padding: 24, textAlign: "center", color: "#64748b" }}>
+                      <td colSpan={11} style={{ padding: 24, textAlign: "center", color: "#64748b" }}>
                         No communes match the current filters.
                       </td>
                     </tr>
                   ) : (
                     pagedRows.map((r, i) => {
-                      const isP = r.status === "Priority 516";
+                      const st = statusStyle(r.status);
                       const ds = distStyle(r.dealer_km);
                       return (
                         <tr
@@ -484,28 +541,28 @@ export default function PerformanceCommunes1652Page({ onSwitchSubPage }) {
                             background: i % 2 === 0 ? "#ffffff" : "#f8fafc",
                           }}
                         >
-                          <td style={{ padding: "7px 10px", textAlign: "center", fontWeight: 800, color: "#156454" }}>{r.region || "—"}</td>
-                          <td style={{ padding: "7px 10px", textAlign: "center", fontWeight: 700, color: "#0f2b46" }}>{r.dealer || "—"}</td>
-                          <td style={{ padding: "7px 10px", textAlign: "center", color: "#475569", fontFamily: "monospace" }}>{r.district_code}</td>
-                          <td style={{ padding: "7px 10px", color: "#0f2b46" }}>{r.district}</td>
-                          <td style={{ padding: "7px 10px", textAlign: "center", color: "#475569", fontFamily: "monospace" }}>{r.commune_code}</td>
-                          <td style={{ padding: "7px 10px", fontWeight: isP ? 700 : 500, color: "#0f2b46" }}>{r.commune}</td>
-                          <td style={{ padding: "7px 10px", textAlign: "center" }}>
+                          <td style={{ padding: "7px 8px", textAlign: "center", fontWeight: 800, color: "#156454" }}>{r.region || "—"}</td>
+                          <td style={{ padding: "7px 8px", textAlign: "center", fontWeight: 700, color: "#0f2b46" }}>{r.dealer || "—"}</td>
+                          <td style={{ padding: "7px 8px", textAlign: "center", color: "#475569", fontFamily: "monospace" }}>{r.district_code}</td>
+                          <td style={{ padding: "7px 8px", color: "#0f2b46" }}>{r.district}</td>
+                          <td style={{ padding: "7px 8px", textAlign: "center", color: "#475569", fontFamily: "monospace" }}>{r.commune_code}</td>
+                          <td style={{ padding: "7px 8px", fontWeight: r.status === "First Priority" ? 700 : 500, color: "#0f2b46" }}>{r.commune}</td>
+                          <td style={{ padding: "7px 8px", textAlign: "center", whiteSpace: "nowrap" }}>
                             <span
                               style={{
                                 padding: "2px 9px",
                                 borderRadius: 999,
                                 fontSize: 11,
                                 fontWeight: 800,
-                                background: isP ? "#dcfce7" : "#f1f5f9",
-                                color: isP ? "#15803d" : "#475569",
+                                background: st.bg,
+                                color: st.color,
                                 display: "inline-block",
                               }}
                             >
                               {r.status}
                             </span>
                           </td>
-                          <td style={{ padding: "7px 10px", textAlign: "center" }}>
+                          <td style={{ padding: "7px 8px", textAlign: "center", whiteSpace: "nowrap" }}>
                             <span
                               style={{
                                 padding: "2px 8px",
@@ -519,7 +576,7 @@ export default function PerformanceCommunes1652Page({ onSwitchSubPage }) {
                               {r.cmfb_km != null ? `${r.cmfb_km.toFixed(2)} km` : "—"}
                             </span>
                           </td>
-                          <td style={{ padding: "7px 10px", textAlign: "center" }}>
+                          <td style={{ padding: "7px 8px", textAlign: "center", whiteSpace: "nowrap" }}>
                             <span
                               style={{
                                 padding: "2px 8px",
@@ -532,6 +589,56 @@ export default function PerformanceCommunes1652Page({ onSwitchSubPage }) {
                             >
                               {r.dealer_km != null ? `${r.dealer_km.toFixed(2)} km` : "—"}
                             </span>
+                          </td>
+                          <td style={{ padding: "7px 8px", textAlign: "center", whiteSpace: "nowrap" }}>
+                            {r.cmfb_route_url ? (
+                              <a
+                                href={r.cmfb_route_url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                style={{
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  gap: 4,
+                                  padding: "3px 9px",
+                                  borderRadius: 6,
+                                  background: "#eff6ff",
+                                  color: "#1d4ed8",
+                                  fontWeight: 700,
+                                  fontSize: 11,
+                                  textDecoration: "none",
+                                  border: "1px solid #bfdbfe",
+                                }}
+                                title={`Open driving route from CMFB to ${r.commune}`}
+                              >
+                                Route <ArrowSquareOut size={12} weight="bold" />
+                              </a>
+                            ) : "—"}
+                          </td>
+                          <td style={{ padding: "7px 8px", textAlign: "center", whiteSpace: "nowrap" }}>
+                            {r.dealer_route_url ? (
+                              <a
+                                href={r.dealer_route_url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                style={{
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  gap: 4,
+                                  padding: "3px 9px",
+                                  borderRadius: 6,
+                                  background: "#ecfdf5",
+                                  color: "#0f766e",
+                                  fontWeight: 700,
+                                  fontSize: 11,
+                                  textDecoration: "none",
+                                  border: "1px solid #a7f3d0",
+                                }}
+                                title={`Open driving route from Dealer ${r.dealer} to ${r.commune}`}
+                              >
+                                Route <ArrowSquareOut size={12} weight="bold" />
+                              </a>
+                            ) : "—"}
                           </td>
                         </tr>
                       );
@@ -563,14 +670,15 @@ export default function PerformanceCommunes1652Page({ onSwitchSubPage }) {
             <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12.5 }}>
               <thead>
                 <tr style={{ background: "#156454", color: "#ffffff", textAlign: "left" }}>
-                  <th style={{ padding: "9px 12px", textAlign: "center" }}>Region</th>
-                  <th style={{ padding: "9px 12px", textAlign: "center" }}>Dealer</th>
-                  <th style={{ padding: "9px 12px", textAlign: "center" }}>Total Communes</th>
-                  <th style={{ padding: "9px 12px", textAlign: "center" }}>Priority 516</th>
-                  <th style={{ padding: "9px 12px", textAlign: "center" }}>Normal</th>
-                  <th style={{ padding: "9px 12px", textAlign: "center" }}>Avg CMFB → Commune</th>
-                  <th style={{ padding: "9px 12px", textAlign: "center" }}>Avg Dealer → Commune</th>
-                  <th style={{ padding: "9px 12px", textAlign: "center" }}>Max Dealer → Commune</th>
+                  <th style={{ padding: "9px 10px", textAlign: "center" }}>Region</th>
+                  <th style={{ padding: "9px 10px", textAlign: "center" }}>Dealer</th>
+                  <th style={{ padding: "9px 10px", textAlign: "center" }}>Total Communes</th>
+                  <th style={{ padding: "9px 10px", textAlign: "center" }}>First Priority</th>
+                  <th style={{ padding: "9px 10px", textAlign: "center" }}>Second Priority</th>
+                  <th style={{ padding: "9px 10px", textAlign: "center" }}>Normal</th>
+                  <th style={{ padding: "9px 10px", textAlign: "center" }}>Avg CMFB → Commune</th>
+                  <th style={{ padding: "9px 10px", textAlign: "center" }}>Avg Dealer → Commune</th>
+                  <th style={{ padding: "9px 10px", textAlign: "center" }}>Max Dealer → Commune</th>
                 </tr>
               </thead>
               <tbody>
@@ -585,14 +693,15 @@ export default function PerformanceCommunes1652Page({ onSwitchSubPage }) {
                     style={{ borderBottom: "1px solid #eef2f7", background: i % 2 === 0 ? "#ffffff" : "#f8fafc", cursor: "pointer" }}
                     title="Click to inspect this Dealer's communes"
                   >
-                    <td style={{ padding: "8px 12px", textAlign: "center", fontWeight: 800, color: "#156454" }}>{g.region}</td>
-                    <td style={{ padding: "8px 12px", textAlign: "center", fontWeight: 700, color: "#0f2b46" }}>{g.dealer}</td>
-                    <td style={{ padding: "8px 12px", textAlign: "center", fontWeight: 700 }}>{g.total}</td>
-                    <td style={{ padding: "8px 12px", textAlign: "center", fontWeight: 800, color: "#15803d" }}>{g.p516}</td>
-                    <td style={{ padding: "8px 12px", textAlign: "center", color: "#64748b" }}>{g.normal}</td>
-                    <td style={{ padding: "8px 12px", textAlign: "center", fontWeight: 700, color: "#0f766e" }}>{g.avgCmfb.toFixed(2)} km</td>
-                    <td style={{ padding: "8px 12px", textAlign: "center", fontWeight: 700, color: "#1d4ed8" }}>{g.avgDealer.toFixed(2)} km</td>
-                    <td style={{ padding: "8px 12px", textAlign: "center", fontWeight: 700, color: g.maxDealer > 50 ? "#b45309" : "#334155" }}>{g.maxDealer.toFixed(2)} km</td>
+                    <td style={{ padding: "8px 10px", textAlign: "center", fontWeight: 800, color: "#156454" }}>{g.region}</td>
+                    <td style={{ padding: "8px 10px", textAlign: "center", fontWeight: 700, color: "#0f2b46" }}>{g.dealer}</td>
+                    <td style={{ padding: "8px 10px", textAlign: "center", fontWeight: 700 }}>{g.total}</td>
+                    <td style={{ padding: "8px 10px", textAlign: "center", fontWeight: 800, color: "#15803d" }}>{g.firstPriority}</td>
+                    <td style={{ padding: "8px 10px", textAlign: "center", fontWeight: 800, color: "#1d4ed8" }}>{g.secondPriority}</td>
+                    <td style={{ padding: "8px 10px", textAlign: "center", color: "#64748b" }}>{g.normal}</td>
+                    <td style={{ padding: "8px 10px", textAlign: "center", fontWeight: 700, color: "#0f766e" }}>{g.avgCmfb.toFixed(2)} km</td>
+                    <td style={{ padding: "8px 10px", textAlign: "center", fontWeight: 700, color: "#1d4ed8" }}>{g.avgDealer.toFixed(2)} km</td>
+                    <td style={{ padding: "8px 10px", textAlign: "center", fontWeight: 700, color: g.maxDealer > 50 ? "#b45309" : "#334155" }}>{g.maxDealer.toFixed(2)} km</td>
                   </tr>
                 ))}
               </tbody>

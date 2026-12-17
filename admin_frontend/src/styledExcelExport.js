@@ -140,15 +140,15 @@ function normHex(hex) {
  */
 export function buildXlsxBytes(sheets) {
   // Style registry (deduplicated fonts, fills, cellXfs)
-  const fonts = [{ bold: false, color: "FF0F172A", size: 10 }];
-  const fontMap = new Map([["0|FF0F172A|10", 0]]);
-  const getFont = (bold, color, size) => {
+  const fonts = [{ bold: false, underline: false, color: "FF0F172A", size: 10 }];
+  const fontMap = new Map([["0|0|FF0F172A|10", 0]]);
+  const getFont = (bold, color, size, underline = false) => {
     const c = normHex(color) || "FF0F172A";
     const sz = size || 10;
-    const k = `${bold ? 1 : 0}|${c}|${sz}`;
+    const k = `${bold ? 1 : 0}|${underline ? 1 : 0}|${c}|${sz}`;
     if (fontMap.has(k)) return fontMap.get(k);
     const id = fonts.length;
-    fonts.push({ bold: Boolean(bold), color: c, size: sz });
+    fonts.push({ bold: Boolean(bold), underline: Boolean(underline), color: c, size: sz });
     fontMap.set(k, id);
     return id;
   };
@@ -169,7 +169,7 @@ export function buildXlsxBytes(sheets) {
   const xfs = [{ fontId: 0, fillId: 0, borderId: 1, align: "left", numFmtId: 0 }];
   const xfMap = new Map([["0|0|1|left|0", 0]]);
   const getXf = (st) => {
-    const fontId = getFont(st?.bold, st?.color, st?.size);
+    const fontId = getFont(st?.bold, st?.color, st?.size || st?.fontSize, Boolean(st?.underline || st?.href));
     const fillId = getFill(st?.bg);
     const borderId = st?.border === false ? 0 : 1;
     const align = st?.align || "left";
@@ -221,7 +221,12 @@ export function buildXlsxBytes(sheets) {
         const val = isObj ? rawCell.v : rawCell;
         const styleId = isObj ? getXf(rawCell) : 0;
         const ref = `${colLetter(cIdx + 1)}${rNum}`;
-        if (val === "" || val === null || val === undefined) {
+        if (isObj && rawCell.href) {
+          const hrefEsc = xmlEsc(String(rawCell.href).replaceAll('"', '""'));
+          const label = val !== undefined && val !== null && val !== "" ? String(val) : String(rawCell.href);
+          const labelEsc = xmlEsc(label.replaceAll('"', '""'));
+          cellXmls.push(`<c r="${ref}" t="str" s="${styleId}"><f>HYPERLINK("${hrefEsc}","${labelEsc}")</f><v>${xmlEsc(label)}</v></c>`);
+        } else if (val === "" || val === null || val === undefined) {
           if (styleId !== 0) cellXmls.push(`<c r="${ref}" s="${styleId}"/>`);
         } else if (typeof val === "number" && Number.isFinite(val)) {
           cellXmls.push(`<c r="${ref}" s="${styleId}"><v>${val}</v></c>`);
@@ -248,7 +253,7 @@ ${mergesXml}
     sheetEntries.push({ name: `xl/worksheets/sheet${sheetIdx}.xml`, content: sheetXml });
   });
 
-  const fontsXml = fonts.map((f) => `<font>${f.bold ? "<b/>" : ""}<sz val="${f.size}"/><color rgb="${f.color}"/><name val="Calibri"/></font>`).join("");
+  const fontsXml = fonts.map((f) => `<font>${f.bold ? "<b/>" : ""}${f.underline ? "<u/>" : ""}<sz val="${f.size}"/><color rgb="${f.color}"/><name val="Calibri"/></font>`).join("");
   const fillsXml = fills.map((f) => {
     if (f === "none") return `<fill><patternFill patternType="none"/></fill>`;
     if (f === "gray125") return `<fill><patternFill patternType="gray125"/></fill>`;
