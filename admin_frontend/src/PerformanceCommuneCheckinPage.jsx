@@ -106,28 +106,38 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
   const kpis = useMemo(() => {
     let onPlan = 0;
     let wrongPlan = 0;
+    let noCheckin = 0;
     let visits = 0;
     const regMap = new Map();
     for (const r of filteredRows) {
       visits += Number(r.outlet_visit || 0);
       if (r.status === "On Plan") onPlan += 1;
-      else wrongPlan += 1;
+      else if (r.status === "Wrong Plan") wrongPlan += 1;
+      else noCheckin += 1;
       let rg = regMap.get(r.region);
       if (!rg) {
-        rg = { region: r.region, total_so: 0, on_plan: 0, wrong_plan: 0, outlet_visit: 0 };
+        rg = { region: r.region, total_so: 0, checked_in: 0, on_plan: 0, wrong_plan: 0, no_checkin: 0, outlet_visit: 0 };
         regMap.set(r.region, rg);
       }
       rg.total_so += 1;
       rg.outlet_visit += Number(r.outlet_visit || 0);
-      if (r.status === "On Plan") rg.on_plan += 1;
-      else rg.wrong_plan += 1;
+      if (r.status === "On Plan") {
+        rg.on_plan += 1;
+        rg.checked_in += 1;
+      } else if (r.status === "Wrong Plan") {
+        rg.wrong_plan += 1;
+        rg.checked_in += 1;
+      } else {
+        rg.no_checkin += 1;
+      }
     }
     const total = filteredRows.length;
-    const pct = total ? Number(((onPlan / total) * 100).toFixed(1)) : 0;
+    const checkedIn = onPlan + wrongPlan;
+    const pct = checkedIn ? Number(((onPlan / checkedIn) * 100).toFixed(1)) : 0;
     const summaryRows = [...regMap.values()].sort((a, b) =>
       a.region.localeCompare(b.region, undefined, { numeric: true })
     );
-    return { total, onPlan, wrongPlan, pct, visits, summaryRows };
+    return { total, checkedIn, onPlan, wrongPlan, noCheckin, pct, visits, summaryRows };
   }, [filteredRows]);
 
   async function handleExportExcel() {
@@ -238,6 +248,7 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
             <option value="ALL">All Status</option>
             <option value="On Plan">On Plan</option>
             <option value="Wrong Plan">Wrong Plan</option>
+            <option value="No Check-In">No Check-In</option>
           </select>
         </label>
         <label className="field" style={{ margin: 0 }}>
@@ -262,18 +273,20 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
       {error && <p className="api-error" role="alert">{error}</p>}
 
       {/* Clickable KPI Cards */}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 10 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(5, minmax(0, 1fr))", gap: 10 }}>
         {[
-          { label: `SO Checked In (${formatDmy(date)})`, value: kpis.total.toLocaleString(), color: "#0f2b46", bg: "#eef5ff", icon: Users, clickStatus: "ALL" },
+          { label: `Total SO Roster (${formatDmy(date)})`, value: kpis.total.toLocaleString(), color: "#0f2b46", bg: "#eef5ff", icon: Users, clickStatus: "ALL" },
           { label: `On Plan in 516 (${kpis.pct}%)`, value: kpis.onPlan.toLocaleString(), color: "#15803d", bg: "#ecfdf5", icon: CheckCircle, clickStatus: "On Plan" },
           { label: "Wrong Plan (Outside 516)", value: kpis.wrongPlan.toLocaleString(), color: "#dc2626", bg: "#fef2f2", icon: WarningCircle, clickStatus: "Wrong Plan" },
+          { label: "No Check-In", value: kpis.noCheckin.toLocaleString(), color: "#64748b", bg: "#f1f5f9", icon: Users, clickStatus: "No Check-In" },
           { label: "Total Outlet Visit", value: kpis.visits.toLocaleString(), color: "#156454", bg: "#e7f5f0", icon: MapPin },
         ].map((k) => {
           const Icon = k.icon;
           const clickable = Boolean(k.clickStatus);
           const isActive =
             (k.clickStatus === "On Plan" && statusFilter === "On Plan") ||
-            (k.clickStatus === "Wrong Plan" && statusFilter === "Wrong Plan");
+            (k.clickStatus === "Wrong Plan" && statusFilter === "Wrong Plan") ||
+            (k.clickStatus === "No Check-In" && statusFilter === "No Check-In");
           return (
             <div
               key={k.label}
@@ -339,7 +352,10 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
                   </tr>
                 ) : (
                   filteredRows.map((r, i) => {
-                    const ok = r.status === "On Plan";
+                    const isOn = r.status === "On Plan";
+                    const isWrong = r.status === "Wrong Plan";
+                    const badgeBg = isOn ? "#dcfce7" : isWrong ? "#fee2e2" : "#f1f5f9";
+                    const badgeColor = isOn ? "#15803d" : isWrong ? "#b91c1c" : "#64748b";
                     return (
                       <tr
                         key={`${r.region}-${r.dealer}-${r.sale_name}-${i}`}
@@ -361,10 +377,10 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
                               borderRadius: 999,
                               fontSize: 11.5,
                               fontWeight: 800,
-                              background: ok ? "#dcfce7" : "#fee2e2",
-                              color: ok ? "#15803d" : "#b91c1c",
+                              background: badgeBg,
+                              color: badgeColor,
                               display: "inline-block",
-                              minWidth: 84,
+                              minWidth: 88,
                             }}
                           >
                             {r.status}

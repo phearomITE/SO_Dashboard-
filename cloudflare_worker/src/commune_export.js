@@ -1,7 +1,9 @@
 // Priority 516 Commune First Check-In Excel (.xlsx) Export Builder
 // Zero external dependencies — generates a styled multi-sheet OOXML workbook for Telegram /eport_commune
 
-import { addDaysIso, parseJson } from "./db.js";
+import { addDaysIso, EXCLUDED_CHAT_IDS, isTestGroup, parseJson } from "./db.js";
+import { isCambodiaCoord, normalizePosition } from "./rules.js";
+import { horecaGroupInfo } from "./sales_channel.js";
 
 function escXml(s) {
   return String(s ?? "")
@@ -81,20 +83,19 @@ export async function buildCommuneExportData(db, dayIso, priorityIndex, regionFi
   const dayEnd = `${addDaysIso(dayIso, 1)} 00:00:00`;
   const regWant = String(regionFilter || "").trim().toUpperCase();
 
-  const [evRes, rosterRes] = await Promise.all([
+  const [evRes, rosterRes, grpRes] = await Promise.all([
     db
       .prepare(
         `SELECT
+           chat,
            uid,
            at,
            mid,
+           COALESCE(json_extract(data, '$.lat'), '') AS lat,
+           COALESCE(json_extract(data, '$.lon'), '') AS lon,
            COALESCE(json_extract(data, '$.person.employee'), '') AS emp,
-           COALESCE(json_extract(data, '$.person.name'), '') AS name,
-           COALESCE(json_extract(data, '$.person.region'), '') AS region,
-           COALESCE(json_extract(data, '$.person.dealer'), '') AS dealer,
            COALESCE(json_extract(data, '$.geo.commune_code'), '') AS com_code,
            COALESCE(json_extract(data, '$.geo.province'), '') AS province,
-           COALESCE(json_extract(data, '$.geo.district'), '') AS district,
            COALESCE(json_extract(data, '$.geo.commune'), '') AS commune
          FROM so_events_v1
          WHERE kind = 'pin' AND at >= ? AND at < ?
@@ -104,45 +105,78 @@ export async function buildCommuneExportData(db, dayIso, priorityIndex, regionFi
       .bind(dayStart, dayEnd)
       .all(),
     db
-      .prepare("SELECT uid, employee, name, region, dealer FROM so_roster_v1 WHERE active = 1")
+      .prepare("SELECT uid, employee, name, region, dealer, position FROM so_roster_v1 WHERE active = 1 ORDER BY region, dealer, name")
+      .all()
+      .catch(() => ({ results: [] })),
+    db
+      .prepare("SELECT id, code, title, active FROM so_groups_v1")
       .all()
       .catch(() => ({ results: [] })),
   ]);
 
-  const byUid = new Map();
-  const byEmp = new Map();
-  for (const r of rosterRes.results || []) {
-    if (r.uid) byUid.set(String(r.uid), r);
-    if (r.employee) byEmp.set(String(r.employee).trim().toUpperCase(), r);
+  const excludedChats = new Set(EXCLUDED_CHAT_IDS);
+  for (const g of grpRes.results || []) {
+    if (isTestGroup(g.title, g.code) || horecaGroupInfo(g.title, g.code)) {
+      excludedChats.add(Number(g.id));
+    }
   }
 
+  // Exact same active GT Roster (SO/SS) used by Reason Summary & Master Sale GT
+  const rosterByEmp = new Map();
+  const rosterByUid = new Map();
   const bySale = new Map();
-  for (const ev of evRes.results || []) {
-    const empRaw = String(ev.emp || "").trim();
-    const empKey = empRaw.toUpperCase();
-    const uidKey = String(ev.uid || "").trim();
-    const ros = (empKey && byEmp.get(empKey)) || (uidKey && byUid.get(uidKey)) || null;
 
-    const region = String(ros?.region || ev.region || "").trim().toUpperCase() || "Other";
+  for (const r of rosterRes.results || []) {
+    const pos = normalizePosition(r.position);
+    if (pos !== "SO" && pos !== "SS") continue;
+    const region = String(r.region || "").trim().toUpperCase();
+    const dealer = String(r.dealer || "").trim().toUpperCase();
+    if (!region) continue;
     if (regWant && region !== regWant) continue;
-    const dealer = String(ros?.dealer || ev.dealer || "").trim().toUpperCase() || "—";
-    const saleName = String(ros?.name || ev.name || empRaw || uidKey || "SO").trim();
-    const key = empKey || uidKey || `${region}|${dealer}|${saleName}`;
-
-    let rec = bySale.get(key);
-    if (!rec) {
-      const firstCommune = String(ev.commune || "").trim() || "Unknown";
-      const onPlan = isCommuneInPriority516(priorityIndex, ev.com_code, ev.province, ev.commune);
-      rec = {
-        region,
-        dealer,
-        sale_name: saleName,
+    const empKey = String(r.employee || "").trim().toUpperCase();
+    const uidKey = r.uid ? String(r.uid).trim() : "";
+    const saleKey = empKey || (uidKey ? `UID:${uidKey}` : `${region}|${dealer}|${r.name || ""}`);
+    const norm = {
+      key: saleKey,
+      employee: empKey,
+      uid: uidKey,
+      region,
+      dealer: dealer || "—",
+      sale_name: String(r.name || empKey || uidKey || "SO").trim(),
+    };
+    if (empKey) rosterByEmp.set(empKey, norm);
+    if (uidKey && !rosterByUid.has(uidKey)) rosterByUid.set(uidKey, norm);
+    if (!bySale.has(saleKey)) {
+      bySale.set(saleKey, {
+        region: norm.region,
+        dealer: norm.dealer,
+        sale_name: norm.sale_name,
         outlet_visit: 0,
-        first_time_checkin: String(ev.at || "").slice(11, 16) || "—",
-        commune_first_check: firstCommune,
-        status: onPlan ? "On Plan" : "Wrong Plan",
-      };
-      bySale.set(key, rec);
+        first_time_checkin: "—",
+        commune_first_check: "—",
+        status: "No Check-In",
+      });
+    }
+  }
+
+  for (const ev of evRes.results || []) {
+    if (excludedChats.has(Number(ev.chat))) continue;
+    const lat = Number(ev.lat);
+    const lon = Number(ev.lon);
+    if (!isCambodiaCoord(lat, lon)) continue;
+
+    const empKey = String(ev.emp || "").trim().toUpperCase();
+    const uidKey = ev.uid ? String(ev.uid).trim() : "";
+    const ros = (empKey && rosterByEmp.get(empKey)) || (uidKey && rosterByUid.get(uidKey)) || null;
+    if (!ros) continue; // Ignore non-roster / SA / unregistered users (eliminates "Other" region & visit mismatch)
+
+    const rec = bySale.get(ros.key);
+    if (!rec) continue;
+    if (rec.outlet_visit === 0) {
+      rec.first_time_checkin = String(ev.at || "").slice(11, 16) || "—";
+      rec.commune_first_check = String(ev.commune || "").trim() || "Unknown";
+      const onPlan = isCommuneInPriority516(priorityIndex, ev.com_code, ev.province, ev.commune);
+      rec.status = onPlan ? "On Plan" : "Wrong Plan";
     }
     rec.outlet_visit += 1;
   }
@@ -156,24 +190,40 @@ export async function buildCommuneExportData(db, dayIso, priorityIndex, regionFi
   });
 
   const regMap = new Map();
+  let checkedInCount = 0;
   let onPlanCount = 0;
   let wrongPlanCount = 0;
+  let noCheckinCount = 0;
   let totalVisits = 0;
 
   for (const r of rows) {
     totalVisits += r.outlet_visit;
-    if (r.status === "On Plan") onPlanCount += 1;
-    else wrongPlanCount += 1;
+    if (r.status === "On Plan") {
+      onPlanCount += 1;
+      checkedInCount += 1;
+    } else if (r.status === "Wrong Plan") {
+      wrongPlanCount += 1;
+      checkedInCount += 1;
+    } else {
+      noCheckinCount += 1;
+    }
 
     let rg = regMap.get(r.region);
     if (!rg) {
-      rg = { region: r.region, total_so: 0, on_plan: 0, wrong_plan: 0, outlet_visit: 0 };
+      rg = { region: r.region, total_so: 0, checked_in: 0, on_plan: 0, wrong_plan: 0, no_checkin: 0, outlet_visit: 0 };
       regMap.set(r.region, rg);
     }
     rg.total_so += 1;
     rg.outlet_visit += r.outlet_visit;
-    if (r.status === "On Plan") rg.on_plan += 1;
-    else rg.wrong_plan += 1;
+    if (r.status === "On Plan") {
+      rg.on_plan += 1;
+      rg.checked_in += 1;
+    } else if (r.status === "Wrong Plan") {
+      rg.wrong_plan += 1;
+      rg.checked_in += 1;
+    } else {
+      rg.no_checkin += 1;
+    }
   }
 
   const summaryByRegion = [...regMap.values()].sort((a, b) =>
@@ -184,9 +234,11 @@ export async function buildCommuneExportData(db, dayIso, priorityIndex, regionFi
     date: dayIso,
     region_filter: regWant,
     total_so: rows.length,
+    checked_in_so: checkedInCount,
+    no_checkin_so: noCheckinCount,
     on_plan: onPlanCount,
     wrong_plan: wrongPlanCount,
-    on_plan_pct: rows.length ? Number(((onPlanCount / rows.length) * 100).toFixed(1)) : 0,
+    on_plan_pct: checkedInCount ? Number(((onPlanCount / checkedInCount) * 100).toFixed(1)) : 0,
     total_visits: totalVisits,
     rows,
     summary_by_region: summaryByRegion,
@@ -378,7 +430,7 @@ function buildDetailSheetXml(data) {
     const sC = z ? 6 : 4;
     const sL = z ? 7 : 5;
     const sN = z ? 13 : 12;
-    const sSt = r.status === "On Plan" ? 8 : 9;
+    const sSt = r.status === "On Plan" ? 8 : r.status === "Wrong Plan" ? 9 : sC;
     rowsXml.push(
       `<row r="${rn}" ht="20" customHeight="1">` +
         cStr(`A${rn}`, r.region, sC) +
