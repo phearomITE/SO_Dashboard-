@@ -241,6 +241,7 @@ export async function buildCommuneExportData(db, dayIso, priorityIndex, regionFi
       bySale.set(saleKey, {
         region: norm.region,
         dealer: norm.dealer,
+        employee_id: norm.employee || "—",
         sale_name: norm.sale_name,
         outlet_visit: 0,
         first_time_checkin: "—",
@@ -501,19 +502,20 @@ function buildDetailSheetXml(data) {
   const sub = `Date: ${formatDmy(data.date)} (ICT)   |   Total SO Checked In: ${data.total_so}   |   On Plan: ${data.on_plan} (${data.on_plan_pct}%)   |   Wrong Plan: ${data.wrong_plan}   |   Total Outlet Visits: ${data.total_visits}`;
 
   const rowsXml = [];
-  rowsXml.push(`<row r="1" ht="28" customHeight="1">${cStr("A1", title, 1)}${cStr("B1", "", 1)}${cStr("C1", "", 1)}${cStr("D1", "", 1)}${cStr("E1", "", 1)}${cStr("F1", "", 1)}${cStr("G1", "", 1)}${cStr("H1", "", 1)}</row>`);
-  rowsXml.push(`<row r="2" ht="20" customHeight="1">${cStr("A2", sub, 2)}${cStr("B2", "", 2)}${cStr("C2", "", 2)}${cStr("D2", "", 2)}${cStr("E2", "", 2)}${cStr("F2", "", 2)}${cStr("G2", "", 2)}${cStr("H2", "", 2)}</row>`);
+  rowsXml.push(`<row r="1" ht="28" customHeight="1">${cStr("A1", title, 1)}${cStr("B1", "", 1)}${cStr("C1", "", 1)}${cStr("D1", "", 1)}${cStr("E1", "", 1)}${cStr("F1", "", 1)}${cStr("G1", "", 1)}${cStr("H1", "", 1)}${cStr("I1", "", 1)}</row>`);
+  rowsXml.push(`<row r="2" ht="20" customHeight="1">${cStr("A2", sub, 2)}${cStr("B2", "", 2)}${cStr("C2", "", 2)}${cStr("D2", "", 2)}${cStr("E2", "", 2)}${cStr("F2", "", 2)}${cStr("G2", "", 2)}${cStr("H2", "", 2)}${cStr("I2", "", 2)}</row>`);
   rowsXml.push(`<row r="3" ht="8" customHeight="1"/>`);
   rowsXml.push(
     `<row r="4" ht="24" customHeight="1">` +
       cStr("A4", "Region", 3) +
       cStr("B4", "Dealer", 3) +
-      cStr("C4", "Sale Name", 3) +
-      cStr("D4", "Outlet Visit", 3) +
-      cStr("E4", "First Time Check In", 3) +
-      cStr("F4", "Commune First Check", 3) +
-      cStr("G4", "Status", 3) +
-      cStr("H4", "Reason", 3) +
+      cStr("C4", "Employees ID", 3) +
+      cStr("D4", "Sale Name", 3) +
+      cStr("E4", "Outlet Visit", 3) +
+      cStr("F4", "First Time Check In", 3) +
+      cStr("G4", "Commune First Check", 3) +
+      cStr("H4", "Status", 3) +
+      cStr("I4", "Reason", 3) +
       `</row>`
   );
 
@@ -528,12 +530,13 @@ function buildDetailSheetXml(data) {
       `<row r="${rn}" ht="20" customHeight="1">` +
         cStr(`A${rn}`, r.region, sC) +
         cStr(`B${rn}`, r.dealer, sC) +
-        cStr(`C${rn}`, r.sale_name, sL) +
-        cNum(`D${rn}`, r.outlet_visit, sN) +
-        cStr(`E${rn}`, r.first_time_checkin, sC) +
-        cStr(`F${rn}`, r.commune_first_check, sL) +
-        cStr(`G${rn}`, r.status, sSt) +
-        cStr(`H${rn}`, r.reason || "", sL) +
+        cStr(`C${rn}`, r.employee_id || "—", sC) +
+        cStr(`D${rn}`, r.sale_name, sL) +
+        cNum(`E${rn}`, r.outlet_visit, sN) +
+        cStr(`F${rn}`, r.first_time_checkin, sC) +
+        cStr(`G${rn}`, r.commune_first_check, sL) +
+        cStr(`H${rn}`, r.status, sSt) +
+        cStr(`I${rn}`, r.reason || "", sL) +
         `</row>`
     );
   });
@@ -544,14 +547,15 @@ function buildDetailSheetXml(data) {
     `<row r="${totRow}" ht="22" customHeight="1">` +
       cStr(`A${totRow}`, "Grand Total", 10) +
       cStr(`B${totRow}`, `${data.total_so} SO`, 10) +
-      cStr(`C${totRow}`, `On Plan: ${data.on_plan} (${data.on_plan_pct}%) | Wrong Plan: ${data.wrong_plan}`, 11) +
+      cStr(`C${totRow}`, "", 10) +
+      cStr(`D${totRow}`, `On Plan: ${data.on_plan} (${data.on_plan_pct}%) | Wrong Plan: ${data.wrong_plan}`, 11) +
       (data.rows.length
-        ? cFrm(`D${totRow}`, `SUM(D5:D${lastDataRow})`, data.total_visits, 14)
-        : cNum(`D${totRow}`, 0, 14)) +
-      cStr(`E${totRow}`, "", 10) +
-      cStr(`F${totRow}`, "", 11) +
-      cStr(`G${totRow}`, `${data.on_plan_pct}% On Plan`, 10) +
-      cStr(`H${totRow}`, "", 11) +
+        ? cFrm(`E${totRow}`, `SUM(E5:E${lastDataRow})`, data.total_visits, 14)
+        : cNum(`E${totRow}`, 0, 14)) +
+      cStr(`F${totRow}`, "", 10) +
+      cStr(`G${totRow}`, "", 11) +
+      cStr(`H${totRow}`, `${data.on_plan_pct}% On Plan`, 10) +
+      cStr(`I${totRow}`, "", 11) +
       `</row>`
   );
 
@@ -565,18 +569,19 @@ function buildDetailSheetXml(data) {
   <cols>
     <col min="1" max="1" width="11" customWidth="1"/>
     <col min="2" max="2" width="13" customWidth="1"/>
-    <col min="3" max="3" width="28" customWidth="1"/>
-    <col min="4" max="4" width="14" customWidth="1"/>
-    <col min="5" max="5" width="20" customWidth="1"/>
-    <col min="6" max="6" width="26" customWidth="1"/>
-    <col min="7" max="7" width="16" customWidth="1"/>
-    <col min="8" max="8" width="32" customWidth="1"/>
+    <col min="3" max="3" width="16" customWidth="1"/>
+    <col min="4" max="4" width="28" customWidth="1"/>
+    <col min="5" max="5" width="14" customWidth="1"/>
+    <col min="6" max="6" width="20" customWidth="1"/>
+    <col min="7" max="7" width="26" customWidth="1"/>
+    <col min="8" max="8" width="16" customWidth="1"/>
+    <col min="9" max="9" width="32" customWidth="1"/>
   </cols>
   <sheetData>${rowsXml.join("")}</sheetData>
-  <autoFilter ref="A4:H${lastDataRow}"/>
+  <autoFilter ref="A4:I${lastDataRow}"/>
   <mergeCells count="2">
-    <mergeCell ref="A1:H1"/>
-    <mergeCell ref="A2:H2"/>
+    <mergeCell ref="A1:I1"/>
+    <mergeCell ref="A2:I2"/>
   </mergeCells>
 </worksheet>`;
 }

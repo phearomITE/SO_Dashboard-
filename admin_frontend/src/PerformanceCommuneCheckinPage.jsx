@@ -96,7 +96,7 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
       if (dealerFilter !== "ALL" && r.dealer !== dealerFilter) return false;
       if (statusFilter !== "ALL" && r.status !== statusFilter) return false;
       if (q) {
-        const hay = `${r.region} ${r.dealer} ${r.sale_name} ${r.commune_first_check} ${r.status}`.toLowerCase();
+        const hay = `${r.region} ${r.dealer} ${r.employee_id || ""} ${r.sale_name} ${r.commune_first_check} ${r.status} ${r.reason || ""}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -253,12 +253,12 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
           </select>
         </label>
         <label className="field" style={{ margin: 0 }}>
-          <span>Search Sale / Commune</span>
+          <span>Search ID / Sale / Commune</span>
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Sale Name, Dealer, Commune..."
+            placeholder="Employee ID, Sale Name, Dealer, Commune..."
           />
         </label>
         <button
@@ -331,6 +331,7 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
                 <tr style={{ background: "#156454", color: "#ffffff", textAlign: "left" }}>
                   <th style={{ padding: "9px 12px" }}>Region</th>
                   <th style={{ padding: "9px 12px" }}>Dealer</th>
+                  <th style={{ padding: "9px 12px" }}>Employees ID</th>
                   <th style={{ padding: "9px 12px" }}>Sale Name</th>
                   <th style={{ padding: "9px 12px", textAlign: "center" }}>Outlet Visit</th>
                   <th style={{ padding: "9px 12px", textAlign: "center" }}>First Time Check In</th>
@@ -342,13 +343,13 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
               <tbody>
                 {loading ? (
                   <tr>
-                    <td colSpan={8} style={{ padding: 24, textAlign: "center", color: "#64748b" }}>
+                    <td colSpan={9} style={{ padding: 24, textAlign: "center", color: "#64748b" }}>
                       Loading Commune First Check-In report…
                     </td>
                   </tr>
                 ) : !filteredRows.length ? (
                   <tr>
-                    <td colSpan={8} style={{ padding: 24, textAlign: "center", color: "#64748b" }}>
+                    <td colSpan={9} style={{ padding: 24, textAlign: "center", color: "#64748b" }}>
                       No check-ins found for {formatDmy(date)}.
                     </td>
                   </tr>
@@ -360,7 +361,7 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
                     const badgeColor = isOn ? "#15803d" : isWrong ? "#b91c1c" : "#64748b";
                     return (
                       <tr
-                        key={`${r.region}-${r.dealer}-${r.sale_name}-${i}`}
+                        key={`${r.region}-${r.dealer}-${r.employee_id || r.sale_name}-${i}`}
                         style={{
                           borderBottom: "1px solid #eef2f7",
                           background: i % 2 === 0 ? "#ffffff" : "#f8fafc",
@@ -368,6 +369,7 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
                       >
                         <td style={{ padding: "8px 12px", fontWeight: 800, color: "#156454" }}>{r.region}</td>
                         <td style={{ padding: "8px 12px", fontWeight: 700, color: "#0f2b46" }}>{r.dealer}</td>
+                        <td style={{ padding: "8px 12px", fontFamily: "monospace", fontWeight: 600, color: "#475569" }}>{r.employee_id || "—"}</td>
                         <td style={{ padding: "8px 12px", fontWeight: 600, color: "#0f2b46" }}>{r.sale_name}</td>
                         <td style={{ padding: "8px 12px", textAlign: "center", fontWeight: 700 }}>{r.outlet_visit}</td>
                         <td style={{ padding: "8px 12px", textAlign: "center", color: "#334155", fontWeight: 600 }}>{r.first_time_checkin}</td>
@@ -401,6 +403,7 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
                   <tr style={{ background: "#e7f5f0", fontWeight: 800, color: "#0f2b46", borderTop: "2px solid #156454" }}>
                     <td style={{ padding: "9px 12px" }}>Grand Total</td>
                     <td style={{ padding: "9px 12px" }}>{kpis.total} SO</td>
+                    <td />
                     <td style={{ padding: "9px 12px", fontSize: 12 }}>
                       On Plan: {kpis.onPlan} ({kpis.pct}%) · Wrong Plan: {kpis.wrongPlan}
                     </td>
