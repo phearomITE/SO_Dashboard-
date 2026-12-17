@@ -666,8 +666,10 @@ async function sendPinOperationalAlerts(env, chatId, msg, uid, atTs, person, gro
           if (askMid > 0) {
             await kvStatePut(env, `wrong_516_mid:${chatId}:${askMid}`, { ask_key: askKey, uid, emp: empId }, 2 * 86400);
           }
-          // Mirror concise Khmer alert to Group_SO_Controll -> Wrong_Plan topic
-          const wrongPlanTopic = await getCentralTopicId(db, env, "wrong_plan").catch(() => 0);
+          // Mirror concise Khmer alert to Group_SO_Controll -> 516_Communes topic
+          let topic516 = Number((await kvStateGet(env, "communes_516_topic_id", 0)) || 0);
+          if (!topic516) topic516 = await getCentralTopicId(db, env, "communes_516").catch(() => 0);
+          if (!topic516) topic516 = await getCentralTopicId(db, env, "wrong_plan").catch(() => 0);
           const ctrlAlert =
             `🚨 <b>Check-In ក្រៅឃុំអាទិភាព 516</b>\n` +
             `📅 ថ្ងៃទី: ${escapeHtml(dateDmy)}\n` +
@@ -681,7 +683,7 @@ async function sendPinOperationalAlerts(env, chatId, msg, uid, atTs, person, gro
             text: ctrlAlert,
             parse_mode: "HTML",
             disable_web_page_preview: true,
-            ...(wrongPlanTopic > 0 ? { message_thread_id: wrongPlanTopic } : {}),
+            ...(topic516 > 0 ? { message_thread_id: topic516 } : {}),
           }).catch(() => {});
         }
       }
@@ -1499,6 +1501,14 @@ async function handleCommand(env, msg, text, atTs) {
       `✅ ទិន្នន័យស្នូលទាំងអស់ (Roster, Groups, Events, Plans, AL) ត្រូវបានការពារ ១០០%។`;
     return reply(msgText, true);
   }
+  if (cmd === "set_516_topic") {
+    if (!isAdmin) return reply("មានតែ Admin ទេដែលអាចកំណត់ Topic 516_Communes បាន។");
+    const tid = Number(msg.message_thread_id || 0);
+    await kvStatePut(env, "communes_516_topic_id", tid, 365 * 86400);
+    await putState(db, "central_topic:communes_516", { topic_id: tid, chat_id: chatId, updated_at: formatIctIso() }).catch(() => {});
+    return reply(`✅ បានភ្ជាប់ Topic <b>516_Communes</b> (Topic ID: <code>${tid}</code>) រួចរាល់ហើយ!`, true);
+  }
+
   if (cmd === "set_approve_topic") {
     const tid = Number(msg.message_thread_id || 0);
     if (!tid) return reply("Please send /set_approve_topic inside the Approve_View_Page topic.");
@@ -1676,11 +1686,20 @@ export async function handleTelegramWebhook(request, env, ctx) {
   const db = env.DB;
   let horeca = horecaGroupInfo(msg.chat.title);
 
-  // Auto-bind Approve_View_Page topic when any message arrives inside it in Group_SO_Controll
+  // Auto-bind Approve_View_Page and 516_Communes topics when any message arrives inside them in Group_SO_Controll
   const centralId = Number(env.CENTRAL_ALERT_CHAT_ID || -1003887339884);
   const topicName = String(msg.forum_topic_created?.name || msg.reply_to_message?.forum_topic_created?.name || "").trim();
   if (chatId === centralId && Number(msg.message_thread_id || 0) > 0 && topicName.toLowerCase() === "approve_view_page" && env.SO_CACHE) {
     ctx.waitUntil(env.SO_CACHE.put("approve_view_page_topic_id", String(msg.message_thread_id)));
+  }
+  if (chatId === centralId && Number(msg.message_thread_id || 0) > 0 && /^516[\s_-]*communes?$/i.test(topicName)) {
+    const tid516 = Number(msg.message_thread_id);
+    ctx.waitUntil(
+      Promise.all([
+        kvStatePut(env, "communes_516_topic_id", tid516, 365 * 86400),
+        putState(db, "central_topic:communes_516", { topic_id: tid516, chat_id: chatId, updated_at: formatIctIso() }).catch(() => {}),
+      ])
+    );
   }
 
   if (text.trim().startsWith("/")) {
@@ -1842,6 +1861,24 @@ export async function handleTelegramWebhook(request, env, ctx) {
               allow_sending_without_reply: true,
               ...(msg.message_thread_id ? { message_thread_id: msg.message_thread_id } : {}),
             }).catch(() => {});
+            // Mirror captured reason to Group_SO_Controll -> 516_Communes topic
+            try {
+              const cId = await getCentralChatId(db, env).catch(() => Number(env.CENTRAL_ALERT_CHAT_ID || -1003887339884));
+              let tid516 = Number((await kvStateGet(env, "communes_516_topic_id", 0)) || 0);
+              if (!tid516) tid516 = await getCentralTopicId(db, env, "communes_516").catch(() => 0);
+              const reasonMirror =
+                `✅ <b>ទទួលបានមូលហេតុ Check-In ក្រៅឃុំ 516</b>\n` +
+                `👤 SO: <b>${escapeHtml(updated.name || person?.name || String(uid))}</b> (${escapeHtml(updated.dealer || group?.code || "")})\n` +
+                `📍 ឃុំ: <b>${escapeHtml(updated.commune || "—")}</b>\n` +
+                `💬 មូលហេតុ: ${escapeHtml(updated.reason)}`;
+              await tgCall(env, "sendMessage", {
+                chat_id: cId,
+                text: reasonMirror,
+                parse_mode: "HTML",
+                disable_web_page_preview: true,
+                ...(tid516 > 0 ? { message_thread_id: tid516 } : {}),
+              }).catch(() => {});
+            } catch {}
             return true;
           };
 

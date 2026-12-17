@@ -88,6 +88,7 @@ export const TOPIC_CATEGORIES = [
   "banner_report",
   "parasol",
   "detect_error",
+  "communes_516",
 ];
 
 // Cambodia ICT = UTC+7 (no DST)
