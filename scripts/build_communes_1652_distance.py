@@ -18,6 +18,8 @@ import csv
 import json
 import math
 import re
+import time
+import urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
 import openpyxl
@@ -55,6 +57,43 @@ def gmaps_route_url(lat1: float, lon1: float, lat2: float, lon2: float) -> str:
         f"&destination={lat2:.6f},{lon2:.6f}"
         f"&travelmode=driving"
     )
+
+
+def osrm_table_distances_km(
+    origin_lat: float,
+    origin_lon: float,
+    dests: list[tuple[float, float]],
+    batch_size: int = 75,
+) -> list[float | None]:
+    """Query OSRM /table/v1/driving for real road driving distances (km) from one origin to many destinations."""
+    results: list[float | None] = [None] * len(dests)
+    for start in range(0, len(dests), batch_size):
+        chunk = dests[start : start + batch_size]
+        coords = [f"{origin_lon:.6f},{origin_lat:.6f}"] + [f"{lon:.6f},{lat:.6f}" for lat, lon in chunk]
+        dst_indices = ";".join(str(i) for i in range(1, len(chunk) + 1))
+        url = (
+            f"https://router.project-osrm.org/table/v1/driving/{';'.join(coords)}"
+            f"?sources=0&destinations={dst_indices}&annotations=distance"
+        )
+        ok = False
+        for attempt in range(3):
+            try:
+                req = urllib.request.Request(url, headers={"User-Agent": "SO-Alert-Dashboard/1.0"})
+                with urllib.request.urlopen(req, timeout=25) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                dists = (data.get("distances") or [[]])[0]
+                for i, meters in enumerate(dists):
+                    if meters is not None:
+                        results[start + i] = round(float(meters) / 1000.0, 2)
+                ok = True
+                break
+            except Exception as exc:
+                if attempt == 2:
+                    print(f"  [warn] OSRM table batch {start} failed: {exc}")
+                time.sleep(0.8 * (attempt + 1))
+        if ok:
+            time.sleep(0.12)
+    return results
 
 
 def norm_code(raw: str) -> str:
@@ -241,15 +280,15 @@ def main() -> None:
         if lat is None or lon is None:
             missing_centers += 1
 
-        cmfb_km = haversine_km(CMFB_LAT, CMFB_LON, lat, lon) if (lat is not None and lon is not None) else None
+        cmfb_air_km = haversine_km(CMFB_LAT, CMFB_LON, lat, lon) if (lat is not None and lon is not None) else None
         cmfb_route = gmaps_route_url(CMFB_LAT, CMFB_LON, lat, lon) if (lat is not None and lon is not None) else ""
 
         d_info = dealers.get(dealer)
         if d_info and lat is not None and lon is not None:
-            dealer_km = haversine_km(d_info["lat"], d_info["lon"], lat, lon)
+            dealer_air_km = haversine_km(d_info["lat"], d_info["lon"], lat, lon)
             dealer_route = gmaps_route_url(d_info["lat"], d_info["lon"], lat, lon)
         else:
-            dealer_km = None
+            dealer_air_km = None
             dealer_route = ""
             if dealer:
                 missing_dealer_coords.add(dealer)
@@ -266,11 +305,40 @@ def main() -> None:
             "status": status,
             "center_lat": lat,
             "center_lon": lon,
-            "cmfb_km": cmfb_km,
-            "dealer_km": dealer_km,
+            "cmfb_km": cmfb_air_km,
+            "dealer_km": dealer_air_km,
             "cmfb_route_url": cmfb_route,
             "dealer_route_url": dealer_route,
         })
+
+    # Compute REAL road driving distances via OSRM /table/v1/driving
+    print("Querying OSRM road distances: CMFB -> 1,652 communes...")
+    valid_idx = [i for i, r in enumerate(rows) if r["center_lat"] is not None and r["center_lon"] is not None]
+    cmfb_dests = [(rows[i]["center_lat"], rows[i]["center_lon"]) for i in valid_idx]
+    cmfb_road = osrm_table_distances_km(CMFB_LAT, CMFB_LON, cmfb_dests)
+    cmfb_road_ok = 0
+    for idx, km in zip(valid_idx, cmfb_road):
+        if km is not None:
+            rows[idx]["cmfb_km"] = km
+            cmfb_road_ok += 1
+
+    print("Querying OSRM road distances: 65 Dealers -> assigned communes...")
+    by_dealer: dict[str, list[int]] = {}
+    for i, r in enumerate(rows):
+        if r["dealer"] and r["center_lat"] is not None and r["center_lon"] is not None:
+            by_dealer.setdefault(r["dealer"], []).append(i)
+    dealer_road_ok = 0
+    for dlr, idxs in sorted(by_dealer.items()):
+        d_info = dealers.get(dlr)
+        if not d_info:
+            continue
+        dests = [(rows[i]["center_lat"], rows[i]["center_lon"]) for i in idxs]
+        dlr_road = osrm_table_distances_km(d_info["lat"], d_info["lon"], dests)
+        for idx, km in zip(idxs, dlr_road):
+            if km is not None:
+                rows[idx]["dealer_km"] = km
+                dealer_road_ok += 1
+    print(f"OSRM road distances computed: CMFB {cmfb_road_ok}/{len(rows)} | Dealer {dealer_road_ok}/{len(rows)}")
 
     rows.sort(key=lambda r: (
         int(r["region"][1:]) if re.match(r"^R\d+$", r["region"]) else 99,
