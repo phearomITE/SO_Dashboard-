@@ -42,6 +42,7 @@ import { latestBackupFailure, telegramDeliveryStatus } from "./recovery_diagnost
 import { recoveryWorkflowError } from "./recovery_identity.js";
 import { eventSalesChannel, GT, HORECA, horecaGroupInfo, HORECA_GROUP_PREFIX, loadHorecaRoster, prepareHorecaGroupFromEvent, renameHorecaRosterItem, requestSalesChannel, storeHorecaRosterEdit } from "./sales_channel.js";
 import { buildPlanDayRows, isPlanDate, isScheduledPlanMark, planKeys, readPlanDays, readPlanTargetsForDate, savePlanCellEdits, savePlanUpload, validatePlanUpload } from "./plan_store.js";
+import { buildCommuneExportData, buildCommuneXlsxBytes, loadPriority516Index } from "./commune_export.js";
 
 const POSITIONS = new Set(["SO", "SS", "SA", "SL", "ASM", "HOS"]);
 
@@ -2620,6 +2621,38 @@ export async function handleAdminRoutes(request, env, path) {
   // Performance Progress Commune — Priority 516 Communes (Fast SQL GROUP BY)
   if (path === "/api/v1/admin/performance/commune-progress" && method === "GET") {
     return handlePerformanceCommuneProgress(request, env);
+  }
+
+  // Performance Commune First Check-In (Priority 516 On Plan / Wrong Plan + Excel Export)
+  if (path === "/api/v1/admin/performance/commune-checkin" && method === "GET") {
+    const u = new URL(request.url);
+    const dayIso = /^\d{4}-\d{2}-\d{2}$/.test(u.searchParams.get("date") || "")
+      ? u.searchParams.get("date")
+      : formatIctDate();
+    const regFilter = String(u.searchParams.get("region") || "").trim().toUpperCase();
+    const priorityIdx = await loadPriority516Index(env);
+    const data = await buildCommuneExportData(db, dayIso, priorityIdx, regFilter === "ALL" ? "" : regFilter);
+    return jsonResp({ ok: true, ...data });
+  }
+  if (path === "/api/v1/admin/performance/commune-checkin/export" && method === "GET") {
+    const u = new URL(request.url);
+    const dayIso = /^\d{4}-\d{2}-\d{2}$/.test(u.searchParams.get("date") || "")
+      ? u.searchParams.get("date")
+      : formatIctDate();
+    const regFilter = String(u.searchParams.get("region") || "").trim().toUpperCase();
+    const cleanReg = regFilter && regFilter !== "ALL" ? regFilter : "";
+    const priorityIdx = await loadPriority516Index(env);
+    const data = await buildCommuneExportData(db, dayIso, priorityIdx, cleanReg);
+    const bytes = buildCommuneXlsxBytes(data);
+    const fileTag = cleanReg ? `${dayIso}_${cleanReg}` : dayIso;
+    return new Response(bytes, {
+      status: 200,
+      headers: {
+        "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "Content-Disposition": `attachment; filename="Commune_516_Report_${fileTag}.xlsx"`,
+        "Cache-Control": "no-store",
+      },
+    });
   }
 
   // Performance (180s KV cache)
