@@ -47,6 +47,7 @@ import { forwardCentralMessages, sendCentralAlert, sendMessageRetry } from "./te
 import { eventSalesChannel, GT, HORECA, horecaGroupInfo, HORECA_GROUP_PREFIX, prepareHorecaGroupFromEvent } from "./sales_channel.js";
 import { clearSnapshotCache } from "./api_dashboard.js";
 import { saveWrittenReason } from "./written_reasons.js";
+import { formatPriority516ReminderKhmer, loadPriority516Index } from "./commune_export.js";
 
 const QUESTIONS = [
   "បងមិចយូរទម្លាក់Report ម៉េស?មានបញ្ហាអ្វី?សូមផ្ដល់ចម្លើយផង🙏",
@@ -1050,6 +1051,118 @@ export async function replayKvQueuedEvents(env, { maxKeys = 200 } = {}) {
   return { queued: keys.length, replayed, inserted, reasons, adminReplayed, remaining: keys.length - removed, more_queued: listed.list_complete === false };
 }
 
+// Priority 516 Commune Dealer Group Reminders — 07:30 AM & 01:00 PM ICT (Khmer)
+export async function runPriority516DealerReminders(env) {
+  const now = nowIctDate();
+  const hr = now.getUTCHours();
+  const min = now.getUTCMinutes();
+  let slot = "";
+  if (hr === 7 && min >= 30 && min < 45) slot = "morning";
+  else if (hr === 13 && min >= 0 && min < 15) slot = "afternoon";
+  if (!slot) return { skipped: true, reason: "outside_window" };
+
+  const dayIso = formatIctDate(now);
+  const stateKey = `commune_516_remind:${dayIso}:${slot}`;
+  if (env.SO_CACHE) {
+    const kvDone = await env.SO_CACHE.get(stateKey).catch(() => null);
+    if (kvDone) return { skipped: true, reason: "already_sent_kv" };
+  }
+
+  const db = env.DB;
+  const existing = await db.prepare("SELECT data FROM so_states_v1 WHERE key = ?").bind(stateKey).first().catch(() => null);
+  if (existing?.data) {
+    if (env.SO_CACHE) await env.SO_CACHE.put(stateKey, "1", { expirationTtl: 86400 }).catch(() => {});
+    return { skipped: true, reason: "already_sent_db" };
+  }
+
+  const [enabled, workingDays, holiday, alertRules] = await Promise.all([
+    isAutomationEnabled(db),
+    getWorkingDays(db),
+    getKhmerHolidayName(db, dayIso),
+    db.prepare("SELECT data FROM so_states_v1 WHERE key = 'plan_alert_overrides_v1'").first().then((r) => parseJson(r?.data, {})).catch(() => ({})),
+  ]);
+  const isWorking = Boolean(workingDays[WEEKDAY_KEYS[weekdayPy(dayIso)]]);
+  if (!enabled || !isWorking || holiday || alertRules?.disabled_all) {
+    return { skipped: true, reason: holiday || (!enabled ? "paused" : alertRules?.disabled_all ? "plan_stopped" : "non_working_day") };
+  }
+
+  // Mark slot claimed immediately to prevent duplicate sends across concurrent cron ticks
+  await putState(db, stateKey, { sent_at: formatIctIso(), slot, day: dayIso }).catch(() => {});
+  if (env.SO_CACHE) await env.SO_CACHE.put(stateKey, "1", { expirationTtl: 86400 }).catch(() => {});
+
+  const [groupsRes, priorityIdx] = await Promise.all([
+    db.prepare("SELECT id, code, title FROM so_groups_v1 WHERE active = 1 ORDER BY code, title").all(),
+    loadPriority516Index(env),
+  ]);
+
+  const visitedCodesByChat = new Map();
+  const visitedNamesByChat = new Map();
+  if (slot === "afternoon") {
+    const dayStart = `${dayIso} 00:00:00`;
+    const dayEnd = `${addDaysIso(dayIso, 1)} 00:00:00`;
+    const pinsRes = await db
+      .prepare(
+        `SELECT chat,
+                COALESCE(json_extract(data, '$.geo.commune_code'), '') AS com_code,
+                COALESCE(json_extract(data, '$.geo.commune'), '') AS commune
+         FROM so_events_v1
+         WHERE kind = 'pin' AND at >= ? AND at < ?
+           AND (json_extract(data, '$.sales_channel') IS NULL OR json_extract(data, '$.sales_channel') = 'gt')`
+      )
+      .bind(dayStart, dayEnd)
+      .all()
+      .catch(() => ({ results: [] }));
+    for (const p of pinsRes.results || []) {
+      const cid = Number(p.chat || 0);
+      if (!cid) continue;
+      if (!visitedCodesByChat.has(cid)) visitedCodesByChat.set(cid, new Set());
+      if (!visitedNamesByChat.has(cid)) visitedNamesByChat.set(cid, new Set());
+      const c = String(p.com_code || "").replace(/\D+/g, "").replace(/^0+/, "");
+      if (c) visitedCodesByChat.get(cid).add(c);
+      const nm = String(p.commune || "").normalize("NFKC").trim().toLowerCase().replace(/\b(sangkat|khum|commune)\b/g, "").replace(/[^a-z0-9\u1780-\u17ff]+/g, " ").trim();
+      if (nm) visitedNamesByChat.get(cid).add(nm);
+    }
+  }
+
+  let sentCount = 0;
+  const seenDealerChat = new Set();
+  for (const g of groupsRes.results || []) {
+    const cid = Number(g.id || 0);
+    if (!cid || EXCLUDED_CHAT_IDS.has(cid) || isTestGroup(g.title, g.code) || horecaGroupInfo(g.title, g.code)) continue;
+    const raw = String(g.code || g.title || "").trim();
+    const mCode = raw.match(/\b(R\d+)\s*[-_/ ]\s*([A-Z0-9]+)\b/i);
+    if (!mCode) continue;
+    const region = mCode[1].toUpperCase();
+    const dealer = mCode[2].toUpperCase();
+    const key = `${region}-${dealer}`;
+    if (seenDealerChat.has(`${cid}:${key}`)) continue;
+    seenDealerChat.add(`${cid}:${key}`);
+
+    const communes = priorityIdx.byDealer?.get(key) || [];
+    if (!communes.length) continue;
+
+    const text = formatPriority516ReminderKhmer({
+      region,
+      dealer,
+      communes,
+      visitedCodes: visitedCodesByChat.get(cid) || new Set(),
+      visitedNames: visitedNamesByChat.get(cid) || new Set(),
+      slot,
+      dayIso,
+    });
+    const res = await sendMessageRetry(env, {
+      chat_id: cid,
+      text,
+      parse_mode: "HTML",
+      disable_web_page_preview: true,
+    }).catch(() => null);
+    if (res?.ok) sentCount += 1;
+  }
+
+  await putState(db, stateKey, { sent_at: formatIctIso(), slot, day: dayIso, groups_sent: sentCount }).catch(() => {});
+  return { ok: true, slot, day: dayIso, groups_sent: sentCount };
+}
+
 export async function handleScheduled(event, env, ctx) {
   const cron = event.cron || "*/5 * * * *";
   if (cron === "0 9 * * 1-5") {
@@ -1072,6 +1185,9 @@ export async function handleScheduled(event, env, ctx) {
       await runHermesQuotaGuard(env);
       await enforceHolidayPauseGuard(env);
       if (hr >= 7 && hr <= 19) {
+        await runPriority516DealerReminders(env).catch((err) => {
+          console.warn("Priority 516 reminder deferred:", err?.message);
+        });
         await runMissReportTick(env);
         if (!isReadSaverActive()) {
           await runHermesForwardingAudit(env, { rollingMinutes: 45 });

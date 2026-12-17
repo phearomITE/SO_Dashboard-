@@ -1,8 +1,8 @@
 // Priority 516 Commune First Check-In Excel (.xlsx) Export Builder
 // Zero external dependencies — generates a styled multi-sheet OOXML workbook for Telegram /eport_commune
 
-import { addDaysIso, EXCLUDED_CHAT_IDS, isTestGroup, parseJson } from "./db.js";
-import { isCambodiaCoord, normalizePosition } from "./rules.js";
+import { addDaysIso, EXCLUDED_CHAT_IDS, getStatesByPrefix, isTestGroup, parseJson } from "./db.js";
+import { escapeHtml, isCambodiaCoord, normalizePosition } from "./rules.js";
 import { horecaGroupInfo } from "./sales_channel.js";
 
 function escXml(s) {
@@ -38,6 +38,7 @@ export function buildPriority516Index(jsonObj) {
   const codes = new Set();
   const provComm = new Set();
   const commOnly = new Set();
+  const byDealer = new Map();
   const items = Array.isArray(jsonObj?.items) ? jsonObj.items : Array.isArray(jsonObj) ? jsonObj : [];
   for (const it of items) {
     const c = normCode(it?.com_code || it?.code || it?.c);
@@ -46,8 +47,85 @@ export function buildPriority516Index(jsonObj) {
     const cm = normName(it?.commune || it?.n);
     if (p && cm) provComm.add(`${p}|${cm}`);
     if (cm) commOnly.add(cm);
+
+    const reg = String(it?.region || "").trim().toUpperCase();
+    const dlr = String(it?.dealer || "").trim().toUpperCase();
+    if (reg && dlr) {
+      const key = `${reg}-${dlr}`;
+      if (!byDealer.has(key)) byDealer.set(key, []);
+      byDealer.get(key).push({
+        com_code: c,
+        region: reg,
+        dealer: dlr,
+        province: String(it?.province || "").trim(),
+        district: String(it?.district || "").trim(),
+        commune: String(it?.commune || "").trim(),
+        grade: String(it?.grade || "").trim(),
+        priority: String(it?.priority || "").trim(),
+      });
+    }
   }
-  return { codes, provComm, commOnly, total: items.length };
+  return { codes, provComm, commOnly, byDealer, items, total: items.length };
+}
+
+export function formatPriority516ReminderKhmer({
+  region,
+  dealer,
+  communes = [],
+  visitedCodes = new Set(),
+  visitedNames = new Set(),
+  slot = "morning",
+  dayIso = "",
+}) {
+  const isPm = slot === "afternoon" || slot === "pm";
+  const dmy = formatDmy(dayIso);
+  const groupLabel = `${region}-${dealer}`;
+
+  // Group communes cleanly by District
+  const byDist = new Map();
+  let visitedCount = 0;
+  for (const c of communes) {
+    const codeHit = c.com_code && visitedCodes.has(normCode(c.com_code));
+    const nameHit = c.commune && visitedNames.has(normName(c.commune));
+    const isVisited = Boolean(codeHit || nameHit);
+    if (isVisited) visitedCount += 1;
+    const dist = c.district || c.province || "ផ្សេងៗ";
+    if (!byDist.has(dist)) byDist.set(dist, []);
+    byDist.get(dist).push({ ...c, isVisited });
+  }
+
+  const lines = [];
+  if (isPm) {
+    lines.push(`📍 <b>ជូនដំណឹងឃុំអាទិភាព 516 — វេនរសៀល (1:00 PM)</b>`);
+  } else {
+    lines.push(`🌅 <b>ជូនដំណឹងឃុំអាទិភាព 516 — វេនព្រឹក (7:30 AM)</b>`);
+  }
+  lines.push(`📅 ថ្ងៃទី: <b>${escapeHtml(dmy)}</b> | ក្រុម: <b>${escapeHtml(groupLabel)}</b>`);
+  lines.push(`📌 សរុបឃុំអាទិភាព: <b>${communes.length} ឃុំ</b>`);
+  if (isPm) {
+    const remain = Math.max(0, communes.length - visitedCount);
+    lines.push(`✅ បានចុះរួចព្រឹកនេះ: <b>${visitedCount}/${communes.length}</b> | ⬜ នៅសល់: <b>${remain}</b>`);
+  }
+  lines.push("");
+
+  const sortedDists = [...byDist.keys()].sort((a, b) => a.localeCompare(b));
+  for (const dist of sortedDists) {
+    const list = byDist.get(dist);
+    lines.push(`🗺 <b>ស្រុក/ខណ្ឌ ${escapeHtml(dist)}</b> (${list.length})`);
+    for (const item of list) {
+      const icon = isPm ? (item.isVisited ? "✅" : "⬜") : "•";
+      const gradeTag = item.grade ? ` [${escapeHtml(item.grade)}]` : "";
+      lines.push(`  ${icon} ${escapeHtml(item.commune)}${gradeTag}`);
+    }
+  }
+
+  lines.push("");
+  if (isPm) {
+    lines.push(`សូមបងៗ SO ជួយផ្តោតការចុះ Check-In នៅឃុំដែលនៅសល់ (⬜) ក្នុងវេនរសៀលនេះផងបង 🙏`);
+  } else {
+    lines.push(`សូមបងៗ SO ទាំងអស់ជួយពិនិត្យ និងចុះ Check-In ក្នុងឃុំអាទិភាពខាងលើផងបង 🙏`);
+  }
+  return lines.join("\n");
 }
 
 export async function loadPriority516Index(env) {
@@ -83,7 +161,7 @@ export async function buildCommuneExportData(db, dayIso, priorityIndex, regionFi
   const dayEnd = `${addDaysIso(dayIso, 1)} 00:00:00`;
   const regWant = String(regionFilter || "").trim().toUpperCase();
 
-  const [evRes, rosterRes, grpRes] = await Promise.all([
+  const [evRes, rosterRes, grpRes, reasonStates] = await Promise.all([
     db
       .prepare(
         `SELECT
@@ -112,7 +190,19 @@ export async function buildCommuneExportData(db, dayIso, priorityIndex, regionFi
       .prepare("SELECT id, code, title, active FROM so_groups_v1")
       .all()
       .catch(() => ({ results: [] })),
+    getStatesByPrefix(db, `wrong_516_ask:${dayIso}:`).catch(() => ({})),
   ]);
+
+  const reasonByEmp = new Map();
+  const reasonByUid = new Map();
+  for (const st of Object.values(reasonStates || {})) {
+    const txt = String(st?.reason || "").trim();
+    if (!txt) continue;
+    const e = String(st?.emp || "").trim().toUpperCase();
+    const u = st?.uid ? String(st.uid).trim() : "";
+    if (e) reasonByEmp.set(e, txt);
+    if (u) reasonByUid.set(u, txt);
+  }
 
   const excludedChats = new Set(EXCLUDED_CHAT_IDS);
   for (const g of grpRes.results || []) {
@@ -147,6 +237,7 @@ export async function buildCommuneExportData(db, dayIso, priorityIndex, regionFi
     if (empKey) rosterByEmp.set(empKey, norm);
     if (uidKey && !rosterByUid.has(uidKey)) rosterByUid.set(uidKey, norm);
     if (!bySale.has(saleKey)) {
+      const capReason = (empKey && reasonByEmp.get(empKey)) || (uidKey && reasonByUid.get(uidKey)) || "";
       bySale.set(saleKey, {
         region: norm.region,
         dealer: norm.dealer,
@@ -155,6 +246,7 @@ export async function buildCommuneExportData(db, dayIso, priorityIndex, regionFi
         first_time_checkin: "—",
         commune_first_check: "—",
         status: "No Check-In",
+        reason: capReason,
       });
     }
   }
@@ -409,8 +501,8 @@ function buildDetailSheetXml(data) {
   const sub = `Date: ${formatDmy(data.date)} (ICT)   |   Total SO Checked In: ${data.total_so}   |   On Plan: ${data.on_plan} (${data.on_plan_pct}%)   |   Wrong Plan: ${data.wrong_plan}   |   Total Outlet Visits: ${data.total_visits}`;
 
   const rowsXml = [];
-  rowsXml.push(`<row r="1" ht="28" customHeight="1">${cStr("A1", title, 1)}${cStr("B1", "", 1)}${cStr("C1", "", 1)}${cStr("D1", "", 1)}${cStr("E1", "", 1)}${cStr("F1", "", 1)}${cStr("G1", "", 1)}</row>`);
-  rowsXml.push(`<row r="2" ht="20" customHeight="1">${cStr("A2", sub, 2)}${cStr("B2", "", 2)}${cStr("C2", "", 2)}${cStr("D2", "", 2)}${cStr("E2", "", 2)}${cStr("F2", "", 2)}${cStr("G2", "", 2)}</row>`);
+  rowsXml.push(`<row r="1" ht="28" customHeight="1">${cStr("A1", title, 1)}${cStr("B1", "", 1)}${cStr("C1", "", 1)}${cStr("D1", "", 1)}${cStr("E1", "", 1)}${cStr("F1", "", 1)}${cStr("G1", "", 1)}${cStr("H1", "", 1)}</row>`);
+  rowsXml.push(`<row r="2" ht="20" customHeight="1">${cStr("A2", sub, 2)}${cStr("B2", "", 2)}${cStr("C2", "", 2)}${cStr("D2", "", 2)}${cStr("E2", "", 2)}${cStr("F2", "", 2)}${cStr("G2", "", 2)}${cStr("H2", "", 2)}</row>`);
   rowsXml.push(`<row r="3" ht="8" customHeight="1"/>`);
   rowsXml.push(
     `<row r="4" ht="24" customHeight="1">` +
@@ -421,6 +513,7 @@ function buildDetailSheetXml(data) {
       cStr("E4", "First Time Check In", 3) +
       cStr("F4", "Commune First Check", 3) +
       cStr("G4", "Status", 3) +
+      cStr("H4", "Reason", 3) +
       `</row>`
   );
 
@@ -440,6 +533,7 @@ function buildDetailSheetXml(data) {
         cStr(`E${rn}`, r.first_time_checkin, sC) +
         cStr(`F${rn}`, r.commune_first_check, sL) +
         cStr(`G${rn}`, r.status, sSt) +
+        cStr(`H${rn}`, r.reason || "", sL) +
         `</row>`
     );
   });
@@ -457,6 +551,7 @@ function buildDetailSheetXml(data) {
       cStr(`E${totRow}`, "", 10) +
       cStr(`F${totRow}`, "", 11) +
       cStr(`G${totRow}`, `${data.on_plan_pct}% On Plan`, 10) +
+      cStr(`H${totRow}`, "", 11) +
       `</row>`
   );
 
@@ -475,12 +570,13 @@ function buildDetailSheetXml(data) {
     <col min="5" max="5" width="20" customWidth="1"/>
     <col min="6" max="6" width="26" customWidth="1"/>
     <col min="7" max="7" width="16" customWidth="1"/>
+    <col min="8" max="8" width="32" customWidth="1"/>
   </cols>
   <sheetData>${rowsXml.join("")}</sheetData>
-  <autoFilter ref="A4:G${lastDataRow}"/>
+  <autoFilter ref="A4:H${lastDataRow}"/>
   <mergeCells count="2">
-    <mergeCell ref="A1:G1"/>
-    <mergeCell ref="A2:G2"/>
+    <mergeCell ref="A1:H1"/>
+    <mergeCell ref="A2:H2"/>
   </mergeCells>
 </worksheet>`;
 }

@@ -335,18 +335,19 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
                   <th style={{ padding: "9px 12px", textAlign: "center" }}>First Time Check In</th>
                   <th style={{ padding: "9px 12px" }}>Commune First Check</th>
                   <th style={{ padding: "9px 12px", textAlign: "center" }}>Status</th>
+                  <th style={{ padding: "9px 12px" }}>Reason</th>
                 </tr>
               </thead>
               <tbody>
                 {loading ? (
                   <tr>
-                    <td colSpan={7} style={{ padding: 24, textAlign: "center", color: "#64748b" }}>
+                    <td colSpan={8} style={{ padding: 24, textAlign: "center", color: "#64748b" }}>
                       Loading Commune First Check-In report…
                     </td>
                   </tr>
                 ) : !filteredRows.length ? (
                   <tr>
-                    <td colSpan={7} style={{ padding: 24, textAlign: "center", color: "#64748b" }}>
+                    <td colSpan={8} style={{ padding: 24, textAlign: "center", color: "#64748b" }}>
                       No check-ins found for {formatDmy(date)}.
                     </td>
                   </tr>
@@ -386,6 +387,9 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
                             {r.status}
                           </span>
                         </td>
+                        <td style={{ padding: "8px 12px", color: r.reason ? "#0f2b46" : "#94a3b8", maxWidth: 260 }}>
+                          {r.reason || "—"}
+                        </td>
                       </tr>
                     );
                   })
@@ -402,6 +406,7 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
                     <td style={{ padding: "9px 12px", textAlign: "center" }}>{kpis.visits.toLocaleString()}</td>
                     <td colSpan={2} />
                     <td style={{ padding: "9px 12px", textAlign: "center", color: "#156454" }}>{kpis.pct}% On Plan</td>
+                    <td />
                   </tr>
                 </tfoot>
               )}

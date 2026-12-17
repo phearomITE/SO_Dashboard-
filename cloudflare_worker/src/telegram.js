@@ -51,7 +51,13 @@ import { recordBackupFailure } from "./recovery_diagnostics.js";
 import { findOpenReasonTarget, saveWrittenReason, writtenReasonText } from "./written_reasons.js";
 import { extractTelegramVoice, transcribeTelegramVoice } from "./voice_stt.js";
 import { forwardedVisit } from "./forwarded_visit.js";
-import { buildCommuneExportData, buildCommuneXlsxBytes, loadPriority516Index } from "./commune_export.js";
+import {
+  buildCommuneExportData,
+  buildCommuneXlsxBytes,
+  formatPriority516ReminderKhmer,
+  isCommuneInPriority516,
+  loadPriority516Index,
+} from "./commune_export.js";
 
 const REASON_THANK_YOU = [
   "សូមអរគុណច្រើនចំពោះការឆ្លើយតបបង🙏♥️",
@@ -579,6 +585,84 @@ async function sendPinOperationalAlerts(env, chatId, msg, uid, atTs, person, gro
     }
   }
 
+  // 1b. Priority 516 Wrong-Commune Khmer Question (once per SO per day, active GT SO/SS only)
+  if (data.sales_channel !== HORECA && (geo?.commune || geo?.commune_code)) {
+    const posNorm = normalizePosition(person?.position);
+    const isGtSale = Boolean(person?.employee) && (posNorm === "SO" || posNorm === "SS");
+    if (isGtSale) {
+      const [qSettings, alertRules, priorityIdx] = await Promise.all([
+        getQuestionSettings(db),
+        getState(db, "plan_alert_overrides_v1", {}),
+        loadPriority516Index(env),
+      ]);
+      const empId = String(person?.employee || "").trim().toUpperCase();
+      const isAllMuted = Boolean(alertRules?.disabled_all);
+      const isDayMuted = Array.isArray(alertRules?.disabled_days) && alertRules.disabled_days.includes(dayIso);
+      const isEmpMuted = empId && Array.isArray(alertRules?.disabled_employees) && alertRules.disabled_employees.includes(empId);
+      const isEmpDayMuted = empId && Boolean(alertRules?.disabled_emp_days?.[`${empId}:${dayIso}`]);
+      const in516 = isCommuneInPriority516(priorityIdx, geo.commune_code, geo.province, geo.commune);
+      if (!in516 && qSettings.wrong_plan !== false && !isAllMuted && !isDayMuted && !isEmpMuted && !isEmpDayMuted) {
+        const askKey = `wrong_516_ask:${dayIso}:${empId || uid}`;
+        const existingAsk = await getState(db, askKey, {});
+        if (!existingAsk?.asked) {
+          const communeKh = escapeHtml(geo.commune || "មិនស្គាល់");
+          const distKh = escapeHtml(geo.district || geo.province || "");
+          const soDisplay = escapeHtml(person?.name || String(uid));
+          const askText =
+            `📍 សួស្តីបង <b>${soDisplay}</b>\n` +
+            `ការ Check-In នៅឃុំ/សង្កាត់ <b>${communeKh}</b>${distKh ? ` (${distKh})` : ""} មិនស្ថិតក្នុងបញ្ជីឃុំអាទិភាព <b>516</b> ទេ។\n` +
+            `សូមបងជួយ <b>Reply</b> សារនេះ ដើម្បីបញ្ជាក់មូលហេតុផងបង (អក្សរ ឬ សំឡេង) 🙏`;
+          const sentAsk = await sendMessageRetry(env, {
+            chat_id: chatId,
+            text: askText,
+            parse_mode: "HTML",
+            reply_to_message_id: msg.message_id,
+            allow_sending_without_reply: true,
+            ...(msg.message_thread_id ? { message_thread_id: msg.message_thread_id } : {}),
+          }).catch(() => null);
+          const askMid = Number(sentAsk?.result?.message_id || 0);
+          const askRecord = {
+            asked: true,
+            ask_key: askKey,
+            chat_id: chatId,
+            uid,
+            emp: empId,
+            name: person?.name || "",
+            dealer: dealerKey || "",
+            commune: geo.commune || "",
+            district: geo.district || "",
+            province: geo.province || "",
+            pin_mid: Number(msg.message_id || 0),
+            ask_mid: askMid,
+            asked_at: formatIctIso(),
+            reason: "",
+          };
+          await putState(db, askKey, askRecord).catch(() => {});
+          if (askMid > 0) {
+            await putState(db, `wrong_516_mid:${chatId}:${askMid}`, { ask_key: askKey, uid, emp: empId }).catch(() => {});
+          }
+          // Mirror concise Khmer alert to Group_SO_Controll -> Wrong_Plan topic
+          const wrongPlanTopic = await getCentralTopicId(db, env, "wrong_plan");
+          const ctrlAlert =
+            `🚨 <b>Check-In ក្រៅឃុំអាទិភាព 516</b>\n` +
+            `📅 ថ្ងៃទី: ${escapeHtml(dateDmy)}\n` +
+            `👥 ក្រុម: ${escapeHtml(title)}\n` +
+            `👤 ${escapeHtml(posLabel)}: ${escapeHtml(who)}\n` +
+            `📍 ឃុំជាក់ស្តែង: <b>${escapeHtml(actualLoc)}</b>\n` +
+            `💬 ស្ថានភាព: Bot បានសួរមូលហេតុក្នុងក្រុមរួចហើយ (កំពុងរង់ចាំចម្លើយ)` +
+            (msgLink ? `\n🔗 ${msgLink}` : "");
+          await tgCall(env, "sendMessage", {
+            chat_id: centralChatId,
+            text: ctrlAlert,
+            parse_mode: "HTML",
+            disable_web_page_preview: true,
+            ...(wrongPlanTopic > 0 ? { message_thread_id: wrongPlanTopic } : {}),
+          }).catch(() => {});
+        }
+      }
+    }
+  }
+
   // 2. Distant Dealer Alert (First Check-in of the Day) -> Group_SO_Controll -> Distand_Dealer topic
   if (route?.kind === "dealer_to_first") {
     const dedupeKey = `dealer_first_alert:${dayIso}:${uid}`;
@@ -885,6 +969,53 @@ async function handleCommand(env, msg, text, atTs) {
   if (cmd === "ask_status") {
     const q = await getQuestionSettings(db);
     return reply(`Missing-report follow-up questions: ${q.missing_report_followup ? "ON" : "OFF"}`);
+  }
+
+  const remind516Match = text.trim().match(/^\/remind_516(?:@\w+)?(?:\s+(.*))?$/i);
+  if (remind516Match) {
+    const extra = String(remind516Match[1] || "").trim();
+    const isPm = /\b(pm|afternoon|13|1pm)\b/i.test(extra);
+    const slot = isPm ? "afternoon" : "morning";
+    const dayIso = formatIctDate();
+    const grp = await getGroupCached(db, chatId).catch(() => null);
+    const explicit = extra.match(/\b(R\d+)\s*[-_/ ]\s*([A-Z0-9]+)\b/i);
+    const fromTitle = String(grp?.code || grp?.title || msg.chat.title || "").match(/\b(R\d+)\s*[-_/ ]\s*([A-Z0-9]+)\b/i);
+    const mCode = explicit || fromTitle;
+    if (!mCode) {
+      return reply("សូមវាយបញ្ជាក់ក្រុម Dealer ឧទាហរណ៍៖ /remind_516 R1-CA1 ឬ /remind_516 R1-CA1 pm");
+    }
+    const region = mCode[1].toUpperCase();
+    const dealer = mCode[2].toUpperCase();
+    const priorityIdx = await loadPriority516Index(env);
+    const communes = priorityIdx.byDealer?.get(`${region}-${dealer}`) || [];
+    if (!communes.length) {
+      return reply(`មិនមានឃុំអាទិភាព 516 សម្រាប់ ${region}-${dealer} ទេ។`);
+    }
+    const visitedCodes = new Set();
+    const visitedNames = new Set();
+    if (isPm) {
+      const dayStart = `${dayIso} 00:00:00`;
+      const dayEnd = `${addDaysIso(dayIso, 1)} 00:00:00`;
+      const pins = await db
+        .prepare(
+          `SELECT COALESCE(json_extract(data, '$.geo.commune_code'), '') AS com_code,
+                  COALESCE(json_extract(data, '$.geo.commune'), '') AS commune
+           FROM so_events_v1
+           WHERE kind = 'pin' AND at >= ? AND at < ?
+             AND (json_extract(data, '$.sales_channel') IS NULL OR json_extract(data, '$.sales_channel') = 'gt')`
+        )
+        .bind(dayStart, dayEnd)
+        .all()
+        .catch(() => ({ results: [] }));
+      for (const p of pins.results || []) {
+        const c = String(p.com_code || "").replace(/\D+/g, "").replace(/^0+/, "");
+        if (c) visitedCodes.add(c);
+        const nm = String(p.commune || "").normalize("NFKC").trim().toLowerCase().replace(/\b(sangkat|khum|commune)\b/g, "").replace(/[^a-z0-9\u1780-\u17ff]+/g, " ").trim();
+        if (nm) visitedNames.add(nm);
+      }
+    }
+    const body = formatPriority516ReminderKhmer({ region, dealer, communes, visitedCodes, visitedNames, slot, dayIso });
+    return reply(body, true);
   }
 
   const communeCmdMatch = text.trim().match(/^\/(?:eport|export)_commune(?:@\w+)?(?:[_\s-]+(.*))?$/i);
@@ -1530,24 +1661,73 @@ export async function handleTelegramWebhook(request, env, ctx) {
           kind = "form";
         } else {
           if (forward) return;
+          const dayIsoNow = atTs.slice(0, 10);
+          const empKeyNow = String(person?.employee || "").trim().toUpperCase();
+          const findWrong516Target = async () => {
+            if (data.reply) {
+              const link = await getState(db, `wrong_516_mid:${chatId}:${data.reply}`, null).catch(() => null);
+              if (link?.ask_key) {
+                const rec = await getState(db, link.ask_key, null).catch(() => null);
+                if (rec?.asked) return { key: link.ask_key, rec };
+              }
+            }
+            const directKey = `wrong_516_ask:${dayIsoNow}:${empKeyNow || uid}`;
+            const direct = await getState(db, directKey, null).catch(() => null);
+            if (direct?.asked && !direct.reason && Number(direct.chat_id) === chatId) {
+              return { key: directKey, rec: direct };
+            }
+            return null;
+          };
+          const recordWrong516Reason = async (target, reasonTxt, inputType = "text") => {
+            const clean = String(reasonTxt || "").trim().slice(0, 500);
+            if (!clean || !target?.key) return false;
+            const updated = {
+              ...target.rec,
+              reason: inputType === "voice" ? `🎙️ ${clean}` : clean,
+              reason_type: inputType,
+              reason_at: formatIctIso(),
+              reason_mid: Number(msg.message_id || 0),
+            };
+            await putState(db, target.key, updated).catch(() => {});
+            await sendMessageRetry(env, {
+              chat_id: chatId,
+              text:
+                inputType === "voice"
+                  ? `សូមអរគុណបង! បានកត់ត្រាមូលហេតុរួចរាល់ហើយ 🙏\n🎙️ <i>${escapeHtml(clean)}</i>`
+                  : `សូមអរគុណបង! បានកត់ត្រាមូលហេតុរួចរាល់ហើយ 🙏`,
+              parse_mode: "HTML",
+              reply_to_message_id: msg.message_id,
+              allow_sending_without_reply: true,
+              ...(msg.message_thread_id ? { message_thread_id: msg.message_thread_id } : {}),
+            }).catch(() => {});
+            return true;
+          };
+
           const voiceInfo = extractTelegramVoice(msg);
           if (voiceInfo) {
             const replyAuthor = msg.reply_to_message?.from;
             const botId = Number(env.TELEGRAM_BOT_TOKEN?.split(":", 1)[0]);
             const replyToBot = Boolean(botId && Number(replyAuthor?.id) === botId);
             const salesGroup = Boolean(group || /\bR[1-8]\s*[-/ ]\s*[A-Z]{2,5}\d+\b/i.test(msg.chat.title || ""));
-            let hasTarget = false;
+            const wrong516Target = await findWrong516Target().catch(() => null);
+            let hasTarget = Boolean(wrong516Target);
             let d1ReadFailed = false;
-            try {
-              hasTarget = Boolean(await findOpenReasonTarget(db, { chat: chatId, uid, at: atTs, reply: data.reply }));
-            } catch {
-              d1ReadFailed = true;
+            if (!hasTarget) {
+              try {
+                hasTarget = Boolean(await findOpenReasonTarget(db, { chat: chatId, uid, at: atTs, reply: data.reply }));
+              } catch {
+                d1ReadFailed = true;
+              }
             }
             if (!hasTarget && !(d1ReadFailed && (replyToBot || salesGroup))) return;
 
             ctx.waitUntil((async () => {
               const stt = await transcribeTelegramVoice(env, voiceInfo);
               if (!stt?.text) return;
+              if (wrong516Target) {
+                await recordWrong516Reason(wrong516Target, stt.text, "voice");
+                return;
+              }
               const voiceReasonEvent = {
                 chat: chatId,
                 mid: Number(msg.message_id),
@@ -1583,6 +1763,11 @@ export async function handleTelegramWebhook(request, env, ctx) {
           }
 
           if (!writtenReasonText(text)) return;
+          const wrong516Target = await findWrong516Target().catch(() => null);
+          if (wrong516Target) {
+            await recordWrong516Reason(wrong516Target, text, "text");
+            return;
+          }
           const reasonEvent = {
             chat: chatId, mid: Number(msg.message_id), uid, at: atTs, kind: "written_reason",
             data: { ...data, group: group?.title || msg.chat.title || group?.code || "" },
