@@ -51,6 +51,7 @@ import { recordBackupFailure } from "./recovery_diagnostics.js";
 import { findOpenReasonTarget, saveWrittenReason, writtenReasonText } from "./written_reasons.js";
 import { extractTelegramVoice, transcribeTelegramVoice } from "./voice_stt.js";
 import { forwardedVisit } from "./forwarded_visit.js";
+import { buildCommuneExportData, buildCommuneXlsxBytes, loadPriority516Index } from "./commune_export.js";
 
 const REASON_THANK_YOU = [
   "សូមអរគុណច្រើនចំពោះការឆ្លើយតបបង🙏♥️",
@@ -856,7 +857,7 @@ async function handleCommand(env, msg, text, atTs) {
     }).catch(() => {});
 
   if (cmd === "start") {
-    return reply("SO Alert Bot (Cloudflare Workers + D1 Edge) is online 24/7.\nCommands: /myid, /chatid, /status, /bot_status, /summary_morning_talk, /al, /alert_interval, /stop_bot, /start_bot, /break_bot_1h, /stop_ask, /start_ask");
+    return reply("SO Alert Bot (Cloudflare Workers + D1 Edge) is online 24/7.\nCommands: /myid, /chatid, /status, /bot_status, /summary_morning_talk, /eport_commune, /al, /alert_interval, /stop_bot, /start_bot, /break_bot_1h, /stop_ask, /start_ask");
   }
   if (cmd === "myid") return reply(`Your Telegram ID: ${uid}`);
   if (cmd === "chatid") return reply(`Chat ID: ${chatId}${threadId ? `\nTopic ID: ${threadId}` : ""}`);
@@ -884,6 +885,53 @@ async function handleCommand(env, msg, text, atTs) {
   if (cmd === "ask_status") {
     const q = await getQuestionSettings(db);
     return reply(`Missing-report follow-up questions: ${q.missing_report_followup ? "ON" : "OFF"}`);
+  }
+
+  if (cmd === "eport_commune" || cmd === "export_commune") {
+    const dayIso = parts.find((x) => /^\d{4}-\d{2}-\d{2}$/.test(x)) || formatIctDate();
+    const regFilter = (parts.find((x) => /^R\d+$/i.test(x)) || "").toUpperCase();
+    try {
+      const priorityIdx = await loadPriority516Index(env);
+      const exportData = await buildCommuneExportData(db, dayIso, priorityIdx, regFilter);
+      const xlsxBytes = buildCommuneXlsxBytes(exportData);
+      const fileTag = regFilter ? `${dayIso}_${regFilter}` : dayIso;
+      const filename = `Commune_516_Report_${fileTag}.xlsx`;
+      const caption =
+        `📊 <b>Priority 516 Commune Check-In Report (${escapeHtml(formatDmyFromIso(dayIso))}${regFilter ? ` · ${escapeHtml(regFilter)}` : ""})</b>\n` +
+        `របាយការណ៍ Check-In ឃុំអាទិភាព 516\n\n` +
+        `👥 SO Checked In: <b>${exportData.total_so}</b>\n` +
+        `✅ On Plan (516): <b>${exportData.on_plan}</b> (${exportData.on_plan_pct}%)\n` +
+        `❌ Wrong Plan: <b>${exportData.wrong_plan}</b>\n` +
+        `📍 Total Outlet Visit: <b>${exportData.total_visits}</b>`;
+
+      const token = env.TELEGRAM_BOT_TOKEN;
+      if (!token) return reply("TELEGRAM_BOT_TOKEN not configured.");
+      const form = new FormData();
+      form.append("chat_id", String(chatId));
+      form.append("caption", caption);
+      form.append("parse_mode", "HTML");
+      form.append("reply_to_message_id", String(msg.message_id));
+      form.append("allow_sending_without_reply", "true");
+      if (threadId) form.append("message_thread_id", String(threadId));
+      form.append(
+        "document",
+        new Blob([xlsxBytes], {
+          type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        }),
+        filename
+      );
+      const res = await fetch(`https://api.telegram.org/bot${token}/sendDocument`, {
+        method: "POST",
+        body: form,
+      });
+      const out = await res.json().catch(() => ({}));
+      if (!res.ok || out?.ok === false) {
+        return reply(`Failed to send Excel file: ${out?.description || res.status}`);
+      }
+      return;
+    } catch (err) {
+      return reply(`Could not export commune report: ${err?.message || "Unknown error"}`);
+    }
   }
 
   if (cmd === "summary_morning_talk") {

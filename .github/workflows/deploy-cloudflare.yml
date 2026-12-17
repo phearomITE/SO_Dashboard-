@@ -39,6 +39,7 @@ jobs:
           cp app/static/dashboard.html cloudflare_worker/public/static/
           cp app/static/dashboard-*.css cloudflare_worker/public/static/
           cp app/static/cambodia-communes.json cloudflare_worker/public/static/
+          cp app/static/commune-priority-516.json cloudflare_worker/public/static/ || true
           cp app/static/chip_mong_foodbev* cloudflare_worker/public/static/ || true
           cp app/static/cctv-master.json cloudflare_worker/public/static/ || true
           cp app/static/cctv-attendance-seed.json cloudflare_worker/public/static/ || true

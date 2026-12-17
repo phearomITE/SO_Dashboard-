@@ -1,0 +1,556 @@
+// Priority 516 Commune First Check-In Excel (.xlsx) Export Builder
+// Zero external dependencies — generates a styled multi-sheet OOXML workbook for Telegram /eport_commune
+
+import { addDaysIso, parseJson } from "./db.js";
+
+function escXml(s) {
+  return String(s ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+}
+
+function formatDmy(iso) {
+  const m = String(iso || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : String(iso || "");
+}
+
+function normCode(raw) {
+  const s = String(raw || "").trim().replace(/\D+/g, "");
+  return s ? s.replace(/^0+/, "") || "0" : "";
+}
+
+function normName(raw) {
+  return String(raw || "")
+    .normalize("NFKC")
+    .trim()
+    .toLowerCase()
+    .replace(/\b(sangkat|khum|commune|krong|khan|district|province|city)\b/g, "")
+    .replace(/[^a-z0-9\u1780-\u17ff]+/g, " ")
+    .trim();
+}
+
+export function buildPriority516Index(jsonObj) {
+  const codes = new Set();
+  const provComm = new Set();
+  const commOnly = new Set();
+  const items = Array.isArray(jsonObj?.items) ? jsonObj.items : Array.isArray(jsonObj) ? jsonObj : [];
+  for (const it of items) {
+    const c = normCode(it?.com_code || it?.code || it?.c);
+    if (c) codes.add(c);
+    const p = normName(it?.province || it?.p);
+    const cm = normName(it?.commune || it?.n);
+    if (p && cm) provComm.add(`${p}|${cm}`);
+    if (cm) commOnly.add(cm);
+  }
+  return { codes, provComm, commOnly, total: items.length };
+}
+
+export async function loadPriority516Index(env) {
+  let raw = null;
+  if (env.ASSETS) {
+    try {
+      const res = await env.ASSETS.fetch(new Request("https://assets.local/static/commune-priority-516.json"));
+      if (res.ok) raw = await res.json();
+    } catch {}
+  }
+  if (!raw && env.SO_CACHE) {
+    try {
+      const txt = await env.SO_CACHE.get("asset:/static/commune-priority-516.json");
+      if (txt) raw = JSON.parse(txt);
+    } catch {}
+  }
+  return buildPriority516Index(raw);
+}
+
+export function isCommuneInPriority516(priorityIndex, comCode, province, commune) {
+  if (!priorityIndex) return false;
+  const c = normCode(comCode);
+  if (c && priorityIndex.codes.has(c)) return true;
+  const p = normName(province);
+  const cm = normName(commune);
+  if (p && cm && priorityIndex.provComm.has(`${p}|${cm}`)) return true;
+  if (cm && priorityIndex.commOnly.has(cm)) return true;
+  return false;
+}
+
+export async function buildCommuneExportData(db, dayIso, priorityIndex, regionFilter = "") {
+  const dayStart = `${dayIso} 00:00:00`;
+  const dayEnd = `${addDaysIso(dayIso, 1)} 00:00:00`;
+  const regWant = String(regionFilter || "").trim().toUpperCase();
+
+  const [evRes, rosterRes] = await Promise.all([
+    db
+      .prepare(
+        `SELECT
+           uid,
+           at,
+           mid,
+           COALESCE(json_extract(data, '$.person.employee'), '') AS emp,
+           COALESCE(json_extract(data, '$.person.name'), '') AS name,
+           COALESCE(json_extract(data, '$.person.region'), '') AS region,
+           COALESCE(json_extract(data, '$.person.dealer'), '') AS dealer,
+           COALESCE(json_extract(data, '$.geo.commune_code'), '') AS com_code,
+           COALESCE(json_extract(data, '$.geo.province'), '') AS province,
+           COALESCE(json_extract(data, '$.geo.district'), '') AS district,
+           COALESCE(json_extract(data, '$.geo.commune'), '') AS commune
+         FROM so_events_v1
+         WHERE kind = 'pin' AND at >= ? AND at < ?
+           AND (json_extract(data, '$.sales_channel') IS NULL OR json_extract(data, '$.sales_channel') = 'gt')
+         ORDER BY at ASC, mid ASC`
+      )
+      .bind(dayStart, dayEnd)
+      .all(),
+    db
+      .prepare("SELECT uid, employee, name, region, dealer FROM so_roster_v1 WHERE active = 1")
+      .all()
+      .catch(() => ({ results: [] })),
+  ]);
+
+  const byUid = new Map();
+  const byEmp = new Map();
+  for (const r of rosterRes.results || []) {
+    if (r.uid) byUid.set(String(r.uid), r);
+    if (r.employee) byEmp.set(String(r.employee).trim().toUpperCase(), r);
+  }
+
+  const bySale = new Map();
+  for (const ev of evRes.results || []) {
+    const empRaw = String(ev.emp || "").trim();
+    const empKey = empRaw.toUpperCase();
+    const uidKey = String(ev.uid || "").trim();
+    const ros = (empKey && byEmp.get(empKey)) || (uidKey && byUid.get(uidKey)) || null;
+
+    const region = String(ros?.region || ev.region || "").trim().toUpperCase() || "Other";
+    if (regWant && region !== regWant) continue;
+    const dealer = String(ros?.dealer || ev.dealer || "").trim().toUpperCase() || "—";
+    const saleName = String(ros?.name || ev.name || empRaw || uidKey || "SO").trim();
+    const key = empKey || uidKey || `${region}|${dealer}|${saleName}`;
+
+    let rec = bySale.get(key);
+    if (!rec) {
+      const firstCommune = String(ev.commune || "").trim() || "Unknown";
+      const onPlan = isCommuneInPriority516(priorityIndex, ev.com_code, ev.province, ev.commune);
+      rec = {
+        region,
+        dealer,
+        sale_name: saleName,
+        outlet_visit: 0,
+        first_time_checkin: String(ev.at || "").slice(11, 16) || "—",
+        commune_first_check: firstCommune,
+        status: onPlan ? "On Plan" : "Wrong Plan",
+      };
+      bySale.set(key, rec);
+    }
+    rec.outlet_visit += 1;
+  }
+
+  const rows = [...bySale.values()].sort((a, b) => {
+    const rc = a.region.localeCompare(b.region, undefined, { numeric: true });
+    if (rc !== 0) return rc;
+    const dc = a.dealer.localeCompare(b.dealer, undefined, { numeric: true });
+    if (dc !== 0) return dc;
+    return a.sale_name.localeCompare(b.sale_name);
+  });
+
+  const regMap = new Map();
+  let onPlanCount = 0;
+  let wrongPlanCount = 0;
+  let totalVisits = 0;
+
+  for (const r of rows) {
+    totalVisits += r.outlet_visit;
+    if (r.status === "On Plan") onPlanCount += 1;
+    else wrongPlanCount += 1;
+
+    let rg = regMap.get(r.region);
+    if (!rg) {
+      rg = { region: r.region, total_so: 0, on_plan: 0, wrong_plan: 0, outlet_visit: 0 };
+      regMap.set(r.region, rg);
+    }
+    rg.total_so += 1;
+    rg.outlet_visit += r.outlet_visit;
+    if (r.status === "On Plan") rg.on_plan += 1;
+    else rg.wrong_plan += 1;
+  }
+
+  const summaryByRegion = [...regMap.values()].sort((a, b) =>
+    a.region.localeCompare(b.region, undefined, { numeric: true })
+  );
+
+  return {
+    date: dayIso,
+    region_filter: regWant,
+    total_so: rows.length,
+    on_plan: onPlanCount,
+    wrong_plan: wrongPlanCount,
+    on_plan_pct: rows.length ? Number(((onPlanCount / rows.length) * 100).toFixed(1)) : 0,
+    total_visits: totalVisits,
+    rows,
+    summary_by_region: summaryByRegion,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Minimal CRC32 + Uncompressed ZIP archive builder (valid .xlsx everywhere)
+// ---------------------------------------------------------------------------
+const CRC_TABLE = new Uint32Array(256);
+for (let i = 0; i < 256; i++) {
+  let c = i;
+  for (let j = 0; j < 8; j++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  CRC_TABLE[i] = c >>> 0;
+}
+function crc32(bytes) {
+  let c = 0xffffffff;
+  for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+function buildZip(files) {
+  const enc = new TextEncoder();
+  const localParts = [];
+  const centralParts = [];
+  let offset = 0;
+  for (const [name, content] of files) {
+    const nameBytes = enc.encode(name);
+    const dataBytes = typeof content === "string" ? enc.encode(content) : content;
+    const crc = crc32(dataBytes);
+    const local = new Uint8Array(30 + nameBytes.length);
+    const lv = new DataView(local.buffer);
+    lv.setUint32(0, 0x04034b50, true);
+    lv.setUint16(4, 20, true);
+    lv.setUint16(8, 0, true);
+    lv.setUint32(14, crc, true);
+    lv.setUint32(18, dataBytes.length, true);
+    lv.setUint32(22, dataBytes.length, true);
+    lv.setUint16(26, nameBytes.length, true);
+    local.set(nameBytes, 30);
+    localParts.push(local, dataBytes);
+
+    const central = new Uint8Array(46 + nameBytes.length);
+    const cv = new DataView(central.buffer);
+    cv.setUint32(0, 0x02014b50, true);
+    cv.setUint16(4, 20, true);
+    cv.setUint16(6, 20, true);
+    cv.setUint32(16, crc, true);
+    cv.setUint32(20, dataBytes.length, true);
+    cv.setUint32(24, dataBytes.length, true);
+    cv.setUint16(28, nameBytes.length, true);
+    cv.setUint32(42, offset, true);
+    central.set(nameBytes, 46);
+    centralParts.push(central);
+    offset += local.length + dataBytes.length;
+  }
+  const centralSize = centralParts.reduce((s, p) => s + p.length, 0);
+  const eocd = new Uint8Array(22);
+  const ev = new DataView(eocd.buffer);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(8, files.length, true);
+  ev.setUint16(10, files.length, true);
+  ev.setUint32(12, centralSize, true);
+  ev.setUint32(16, offset, true);
+
+  const totalLen = offset + centralSize + 22;
+  const out = new Uint8Array(totalLen);
+  let pos = 0;
+  for (const p of localParts) { out.set(p, pos); pos += p.length; }
+  for (const p of centralParts) { out.set(p, pos); pos += p.length; }
+  out.set(eocd, pos);
+  return out;
+}
+
+function cStr(ref, val, style = 0) {
+  return `<c r="${ref}" t="inlineStr" s="${style}"><is><t xml:space="preserve">${escXml(val)}</t></is></c>`;
+}
+function cNum(ref, val, style = 0) {
+  return `<c r="${ref}" s="${style}"><v>${Number(val) || 0}</v></c>`;
+}
+function cFrm(ref, formula, cached, style = 0) {
+  return `<c r="${ref}" s="${style}"><f>${escXml(formula)}</f><v>${Number(cached) || 0}</v></c>`;
+}
+
+/**
+ * Styles index map (styles.xml):
+ * 0: Default
+ * 1: Title Banner (Emerald #156454 fill, White Bold 13pt, center)
+ * 2: Subtitle KPI Strip (Mint #E7F5F0 fill, Dark Navy #0F2B46 Bold 10pt, left)
+ * 3: Table Header (Emerald #156454 fill, White Bold 10.5pt, center, border)
+ * 4: Data Center (White fill, border, center)
+ * 5: Data Left (White fill, border, left)
+ * 6: Data Center Zebra (#F8FAFC fill, border, center)
+ * 7: Data Left Zebra (#F8FAFC fill, border, left)
+ * 8: Status On Plan (Green #DCFCE7 fill, Dark Green #15803D Bold, center, border)
+ * 9: Status Wrong Plan (Red #FEE2E2 fill, Crimson #B91C1C Bold, center, border)
+ * 10: Total Row Center (#E7F5F0 fill, Bold #0F2B46, center, top-medium border)
+ * 11: Total Row Left (#E7F5F0 fill, Bold #0F2B46, left, top-medium border)
+ * 12: Data Number Center (White, #,##0, center, border)
+ * 13: Data Number Center Zebra (#F8FAFC, #,##0, center, border)
+ * 14: Total Number Center (#E7F5F0, #,##0, Bold, center, top-medium border)
+ * 15: Percent Center (White, 0.0%, center, border)
+ * 16: Percent Center Zebra (#F8FAFC, 0.0%, center, border)
+ * 17: Total Percent Center (#E7F5F0, 0.0%, Bold, center, top-medium border)
+ */
+const STYLES_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <numFmts count="2">
+    <numFmt numFmtId="164" formatCode="#,##0"/>
+    <numFmt numFmtId="165" formatCode="0.0%"/>
+  </numFmts>
+  <fonts count="6">
+    <font><sz val="10"/><color rgb="FF0F2B46"/><name val="Calibri"/></font>
+    <font><b/><sz val="13"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>
+    <font><b/><sz val="10"/><color rgb="FF0F2B46"/><name val="Calibri"/></font>
+    <font><b/><sz val="10.5"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>
+    <font><b/><sz val="10"/><color rgb="FF15803D"/><name val="Calibri"/></font>
+    <font><b/><sz val="10"/><color rgb="FFB91C1C"/><name val="Calibri"/></font>
+  </fonts>
+  <fills count="7">
+    <fill><patternFill patternType="none"/></fill>
+    <fill><patternFill patternType="gray125"/></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FF156454"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFE7F5F0"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFF8FAFC"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFDCFCE7"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFFEE2E2"/></patternFill></fill>
+  </fills>
+  <borders count="3">
+    <border><left/><right/><top/><bottom/><diagonal/></border>
+    <border>
+      <left style="thin"><color rgb="FFCBD5E1"/></left>
+      <right style="thin"><color rgb="FFCBD5E1"/></right>
+      <top style="thin"><color rgb="FFCBD5E1"/></top>
+      <bottom style="thin"><color rgb="FFCBD5E1"/></bottom>
+    </border>
+    <border>
+      <left style="thin"><color rgb="FFCBD5E1"/></left>
+      <right style="thin"><color rgb="FFCBD5E1"/></right>
+      <top style="medium"><color rgb="FF156454"/></top>
+      <bottom style="medium"><color rgb="FF156454"/></bottom>
+    </border>
+  </borders>
+  <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+  <cellXfs count="18">
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
+    <xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="2" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="3" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="0" fillId="4" borderId="1" xfId="0" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="0" fillId="4" borderId="1" xfId="0" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="4" fillId="5" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="5" fillId="6" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="2" fillId="3" borderId="2" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="2" fillId="3" borderId="2" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
+    <xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="164" fontId="0" fillId="4" borderId="1" xfId="0" applyNumberFormat="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="164" fontId="2" fillId="3" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="165" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="165" fontId="0" fillId="4" borderId="1" xfId="0" applyNumberFormat="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="165" fontId="2" fillId="3" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+  </cellXfs>
+</styleSheet>`;
+
+function buildDetailSheetXml(data) {
+  const title = `SO FIRST CHECK-IN COMMUNE REPORT — PRIORITY 516 COMMUNES${data.region_filter ? ` (${data.region_filter})` : ""}`;
+  const sub = `Date: ${formatDmy(data.date)} (ICT)   |   Total SO Checked In: ${data.total_so}   |   On Plan: ${data.on_plan} (${data.on_plan_pct}%)   |   Wrong Plan: ${data.wrong_plan}   |   Total Outlet Visits: ${data.total_visits}`;
+
+  const rowsXml = [];
+  rowsXml.push(`<row r="1" ht="28" customHeight="1">${cStr("A1", title, 1)}${cStr("B1", "", 1)}${cStr("C1", "", 1)}${cStr("D1", "", 1)}${cStr("E1", "", 1)}${cStr("F1", "", 1)}${cStr("G1", "", 1)}</row>`);
+  rowsXml.push(`<row r="2" ht="20" customHeight="1">${cStr("A2", sub, 2)}${cStr("B2", "", 2)}${cStr("C2", "", 2)}${cStr("D2", "", 2)}${cStr("E2", "", 2)}${cStr("F2", "", 2)}${cStr("G2", "", 2)}</row>`);
+  rowsXml.push(`<row r="3" ht="8" customHeight="1"/>`);
+  rowsXml.push(
+    `<row r="4" ht="24" customHeight="1">` +
+      cStr("A4", "Region", 3) +
+      cStr("B4", "Dealer", 3) +
+      cStr("C4", "Sale Name", 3) +
+      cStr("D4", "Outlet Visit", 3) +
+      cStr("E4", "First Time Check In", 3) +
+      cStr("F4", "Commune First Check", 3) +
+      cStr("G4", "Status", 3) +
+      `</row>`
+  );
+
+  data.rows.forEach((r, idx) => {
+    const rn = 5 + idx;
+    const z = idx % 2 === 1;
+    const sC = z ? 6 : 4;
+    const sL = z ? 7 : 5;
+    const sN = z ? 13 : 12;
+    const sSt = r.status === "On Plan" ? 8 : 9;
+    rowsXml.push(
+      `<row r="${rn}" ht="20" customHeight="1">` +
+        cStr(`A${rn}`, r.region, sC) +
+        cStr(`B${rn}`, r.dealer, sC) +
+        cStr(`C${rn}`, r.sale_name, sL) +
+        cNum(`D${rn}`, r.outlet_visit, sN) +
+        cStr(`E${rn}`, r.first_time_checkin, sC) +
+        cStr(`F${rn}`, r.commune_first_check, sL) +
+        cStr(`G${rn}`, r.status, sSt) +
+        `</row>`
+    );
+  });
+
+  const lastDataRow = Math.max(5, 4 + data.rows.length);
+  const totRow = 5 + data.rows.length;
+  rowsXml.push(
+    `<row r="${totRow}" ht="22" customHeight="1">` +
+      cStr(`A${totRow}`, "Grand Total", 10) +
+      cStr(`B${totRow}`, `${data.total_so} SO`, 10) +
+      cStr(`C${totRow}`, `On Plan: ${data.on_plan} (${data.on_plan_pct}%) | Wrong Plan: ${data.wrong_plan}`, 11) +
+      (data.rows.length
+        ? cFrm(`D${totRow}`, `SUM(D5:D${lastDataRow})`, data.total_visits, 14)
+        : cNum(`D${totRow}`, 0, 14)) +
+      cStr(`E${totRow}`, "", 10) +
+      cStr(`F${totRow}`, "", 11) +
+      cStr(`G${totRow}`, `${data.on_plan_pct}% On Plan`, 10) +
+      `</row>`
+  );
+
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <sheetViews>
+    <sheetView tabSelected="1" workbookViewId="0">
+      <pane ySplit="4" topLeftCell="A5" activePane="bottomLeft" state="frozen"/>
+    </sheetView>
+  </sheetViews>
+  <cols>
+    <col min="1" max="1" width="11" customWidth="1"/>
+    <col min="2" max="2" width="13" customWidth="1"/>
+    <col min="3" max="3" width="28" customWidth="1"/>
+    <col min="4" max="4" width="14" customWidth="1"/>
+    <col min="5" max="5" width="20" customWidth="1"/>
+    <col min="6" max="6" width="26" customWidth="1"/>
+    <col min="7" max="7" width="16" customWidth="1"/>
+  </cols>
+  <sheetData>${rowsXml.join("")}</sheetData>
+  <autoFilter ref="A4:G${lastDataRow}"/>
+  <mergeCells count="2">
+    <mergeCell ref="A1:G1"/>
+    <mergeCell ref="A2:G2"/>
+  </mergeCells>
+</worksheet>`;
+}
+
+function buildSummarySheetXml(data) {
+  const title = `PRIORITY 516 COMMUNE SUMMARY BY REGION — ${formatDmy(data.date)}`;
+  const rowsXml = [];
+  rowsXml.push(`<row r="1" ht="26" customHeight="1">${cStr("A1", title, 1)}${cStr("B1", "", 1)}${cStr("C1", "", 1)}${cStr("D1", "", 1)}${cStr("E1", "", 1)}${cStr("F1", "", 1)}</row>`);
+  rowsXml.push(`<row r="2" ht="8" customHeight="1"/>`);
+  rowsXml.push(
+    `<row r="3" ht="24" customHeight="1">` +
+      cStr("A3", "Region", 3) +
+      cStr("B3", "SO Checked In", 3) +
+      cStr("C3", "On Plan (516)", 3) +
+      cStr("D3", "Wrong Plan", 3) +
+      cStr("E3", "On Plan %", 3) +
+      cStr("F3", "Total Outlet Visit", 3) +
+      `</row>`
+  );
+
+  data.summary_by_region.forEach((rg, idx) => {
+    const rn = 4 + idx;
+    const z = idx % 2 === 1;
+    const sC = z ? 6 : 4;
+    const sN = z ? 13 : 12;
+    const sP = z ? 16 : 15;
+    const pctRatio = rg.total_so ? rg.on_plan / rg.total_so : 0;
+    rowsXml.push(
+      `<row r="${rn}" ht="20" customHeight="1">` +
+        cStr(`A${rn}`, rg.region, sC) +
+        cNum(`B${rn}`, rg.total_so, sN) +
+        cNum(`C${rn}`, rg.on_plan, 8) +
+        cNum(`D${rn}`, rg.wrong_plan, rg.wrong_plan > 0 ? 9 : sN) +
+        cFrm(`E${rn}`, `IFERROR(C${rn}/B${rn},0)`, pctRatio, sP) +
+        cNum(`F${rn}`, rg.outlet_visit, sN) +
+        `</row>`
+    );
+  });
+
+  const lastRow = Math.max(4, 3 + data.summary_by_region.length);
+  const totRow = 4 + data.summary_by_region.length;
+  const totRatio = data.total_so ? data.on_plan / data.total_so : 0;
+  rowsXml.push(
+    `<row r="${totRow}" ht="22" customHeight="1">` +
+      cStr(`A${totRow}`, "Grand Total", 10) +
+      (data.summary_by_region.length ? cFrm(`B${totRow}`, `SUM(B4:B${lastRow})`, data.total_so, 14) : cNum(`B${totRow}`, 0, 14)) +
+      (data.summary_by_region.length ? cFrm(`C${totRow}`, `SUM(C4:C${lastRow})`, data.on_plan, 14) : cNum(`C${totRow}`, 0, 14)) +
+      (data.summary_by_region.length ? cFrm(`D${totRow}`, `SUM(D4:D${lastRow})`, data.wrong_plan, 14) : cNum(`D${totRow}`, 0, 14)) +
+      cFrm(`E${totRow}`, `IFERROR(C${totRow}/B${totRow},0)`, totRatio, 17) +
+      (data.summary_by_region.length ? cFrm(`F${totRow}`, `SUM(F4:F${lastRow})`, data.total_visits, 14) : cNum(`F${totRow}`, 0, 14)) +
+      `</row>`
+  );
+
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <sheetViews>
+    <sheetView workbookViewId="0">
+      <pane ySplit="3" topLeftCell="A4" activePane="bottomLeft" state="frozen"/>
+    </sheetView>
+  </sheetViews>
+  <cols>
+    <col min="1" max="1" width="14" customWidth="1"/>
+    <col min="2" max="2" width="16" customWidth="1"/>
+    <col min="3" max="3" width="16" customWidth="1"/>
+    <col min="4" max="4" width="16" customWidth="1"/>
+    <col min="5" max="5" width="14" customWidth="1"/>
+    <col min="6" max="6" width="20" customWidth="1"/>
+  </cols>
+  <sheetData>${rowsXml.join("")}</sheetData>
+  <mergeCells count="1">
+    <mergeCell ref="A1:F1"/>
+  </mergeCells>
+</worksheet>`;
+}
+
+export function buildCommuneXlsxBytes(exportData) {
+  const sheet1 = buildDetailSheetXml(exportData);
+  const sheet2 = buildSummarySheetXml(exportData);
+
+  const files = [
+    [
+      "[Content_Types].xml",
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  <Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
+</Types>`,
+    ],
+    [
+      "_rels/.rels",
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>`,
+    ],
+    [
+      "xl/workbook.xml",
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets>
+    <sheet name="Commune Check-In Detail" sheetId="1" r:id="rId1"/>
+    <sheet name="Summary by Region" sheetId="2" r:id="rId2"/>
+  </sheets>
+</workbook>`,
+    ],
+    [
+      "xl/_rels/workbook.xml.rels",
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>
+  <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+</Relationships>`,
+    ],
+    ["xl/styles.xml", STYLES_XML],
+    ["xl/worksheets/sheet1.xml", sheet1],
+    ["xl/worksheets/sheet2.xml", sheet2],
+  ];
+
+  return buildZip(files);
+}
