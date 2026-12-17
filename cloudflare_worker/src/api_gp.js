@@ -31,6 +31,7 @@ import {
   parseFormFields,
   REPORT_METRICS,
 } from "./rules.js";
+import { horecaGroupInfo } from "./sales_channel.js";
 
 function jsonResp(data, status = 200) {
   return new Response(JSON.stringify(data), {
@@ -46,7 +47,7 @@ export async function buildLiveGpStructured(db, startIso, endIso) {
 
   const nowD = nowIctDate();
   const todayIso = formatIctDate(nowD);
-  const cacheKey = `cf_gp_cache:${winStart}:${winEnd}`;
+  const cacheKey = `cf_gp_cache_v2:${winStart}:${winEnd}`;
   const cached = await getState(db, cacheKey, null);
   if (cached && cached.payload) {
     const ttlMs = winEnd < todayIso ? 12 * 3600 * 1000 : 60 * 1000;
@@ -62,17 +63,23 @@ export async function buildLiveGpStructured(db, startIso, endIso) {
     db.prepare("SELECT id, title, code, active FROM so_groups_v1").all(),
     db.prepare("SELECT employee, uid, name, region, dealer, position FROM so_roster_v1 WHERE active = 1").all(),
     db.prepare("SELECT employee, uid FROM so_leave_v1 WHERE start < ? AND end > ?").bind(dayEndTs, dayStartTs).all(),
-    db.prepare("SELECT id, chat, mid, uid, at, kind, data FROM so_events_v1 WHERE at >= ? AND at < ? ORDER BY at, mid").bind(dayStartTs, dayEndTs).all(),
+    db.prepare(
+      `SELECT id, chat, mid, uid, at, kind, data FROM so_events_v1
+       WHERE at >= ? AND at < ?
+         AND (json_extract(data, '$.sales_channel') IS NULL OR json_extract(data, '$.sales_channel') = 'gt')
+       ORDER BY at, mid`
+    ).bind(dayStartTs, dayEndTs).all(),
   ]);
 
   const groupById = new Map();
   const excludedChats = new Set(EXCLUDED_CHAT_IDS);
   for (const g of groupsRes.results || []) {
     groupById.set(Number(g.id), g);
-    if (isTestGroup(g.title, g.code)) excludedChats.add(Number(g.id));
+    if (isTestGroup(g.title, g.code) || horecaGroupInfo(g.title, g.code)) excludedChats.add(Number(g.id));
   }
 
   const rosterByUid = new Map();
+  const rosterByEmp = new Map();
   const alEmps = new Set((leavesRes.results || []).map((l) => String(l.employee || "").trim()).filter(Boolean));
   const alUids = new Set((leavesRes.results || []).map((l) => Number(l.uid)).filter((x) => x > 0));
 
@@ -82,11 +89,13 @@ export async function buildLiveGpStructured(db, startIso, endIso) {
   const checkedEmps = new Set();
   const checkedUids = new Set();
   for (const r of rosterRes.results || []) {
-    if (r.uid) rosterByUid.set(Number(r.uid), r);
     const pos = normalizePosition(r.position);
     if (pos !== "SO" && pos !== "SS") continue;
     const dlr = normalizeDealer(r.dealer);
     if (!dlr) continue;
+    if (r.uid && !rosterByUid.has(Number(r.uid))) rosterByUid.set(Number(r.uid), r);
+    const empKey = String(r.employee || "").trim().toUpperCase();
+    if (empKey) rosterByEmp.set(empKey, r);
     if (pos === "SO") dlrSo[dlr] = (dlrSo[dlr] || 0) + 1;
     else dlrSs[dlr] = (dlrSs[dlr] || 0) + 1;
   }
@@ -165,10 +174,10 @@ export async function buildLiveGpStructured(db, startIso, endIso) {
       for (const se of item.events) seenEventIds.add(se.id);
 
       const uid = Number(item.event.uid || pin.uid || 0);
-      const rObj = rosterByUid.get(uid);
       const pjson = item.event.data?.person || pd.person || {};
-      const pos = normalizePosition(rObj?.position || pjson.position || "SO");
-      if (pos === "HEAD OF SALES" || pos === "AREA SALES MANAGER") continue;
+      const empKey = String(pjson.employee || "").trim().toUpperCase();
+      const rObj = (empKey && rosterByEmp.get(empKey)) || (uid > 0 && rosterByUid.get(uid)) || null;
+      if (!rObj) continue; // Match Map GT: count active GT SO/SS roster members only
 
       let formText = String(item.text || "");
       if (!hasFormContent(formText)) {
@@ -205,10 +214,10 @@ export async function buildLiveGpStructured(db, startIso, endIso) {
       if (!isCambodiaCoord(pd.lat, pd.lon)) continue;
       seenPinIds.add(pin.id);
       const uid = Number(pin.uid || 0);
-      const rObj = rosterByUid.get(uid);
       const pjson = pd.person || {};
-      const pos = normalizePosition(rObj?.position || pjson.position || "SO");
-      if (pos === "HEAD OF SALES" || pos === "AREA SALES MANAGER") continue;
+      const empKey = String(pjson.employee || "").trim().toUpperCase();
+      const rObj = (empKey && rosterByEmp.get(empKey)) || (uid > 0 && rosterByUid.get(uid)) || null;
+      if (!rObj) continue; // Match Map GT: count active GT SO/SS roster members only
 
       let bestF = null,
         bestDiff = Infinity;
