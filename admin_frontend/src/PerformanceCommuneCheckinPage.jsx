@@ -1,6 +1,11 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { DownloadSimple, CheckCircle, WarningCircle, Users, MapPin, ArrowCounterClockwise } from "@phosphor-icons/react";
 import { sessionFetch } from "./dashboardSession.js";
+import { downloadXlsx } from "./styledExcelExport.js";
+
+function normPersonKey(v) {
+  return String(v || "").trim().toLowerCase().replace(/\s+/g, " ");
+}
 
 function todayIctIso() {
   const now = new Date(Date.now() + 7 * 3600 * 1000);
@@ -22,6 +27,7 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState("");
+  const [rosterMap, setRosterMap] = useState({ byFull: new Map(), byName: new Map() });
   const [payload, setPayload] = useState({
     date: todayIctIso(),
     total_so: 0,
@@ -32,6 +38,32 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
     rows: [],
     summary_by_region: [],
   });
+
+  // Load Master Sale GT roster once to guarantee Employees ID even on KV-cached responses
+  useEffect(() => {
+    let active = true;
+    sessionFetch("/api/v1/admin/roster")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((d) => {
+        if (!active || !Array.isArray(d?.items)) return;
+        const byFull = new Map();
+        const byName = new Map();
+        for (const it of d.items) {
+          const emp = String(it?.employee_id || "").trim();
+          const name = normPersonKey(it?.real_name);
+          if (!emp || !name) continue;
+          const reg = String(it?.region || "").trim().toUpperCase();
+          const dlr = String(it?.dealer || "").trim().toUpperCase();
+          if (reg && dlr) byFull.set(`${reg}|${dlr}|${name}`, emp);
+          if (!byName.has(name)) byName.set(name, emp);
+        }
+        setRosterMap({ byFull, byName });
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -68,10 +100,25 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
     };
   }, [date]);
 
+  const enrichedRows = useMemo(() => {
+    return payload.rows.map((r) => {
+      const existing = String(r.employee_id || "").trim();
+      if (existing && existing !== "—") return r;
+      const nameKey = normPersonKey(r.sale_name);
+      const reg = String(r.region || "").trim().toUpperCase();
+      const dlr = String(r.dealer || "").trim().toUpperCase();
+      const found =
+        rosterMap.byFull.get(`${reg}|${dlr}|${nameKey}`) ||
+        rosterMap.byName.get(nameKey) ||
+        "";
+      return found ? { ...r, employee_id: found } : r;
+    });
+  }, [payload.rows, rosterMap]);
+
   const filterOpts = useMemo(() => {
     const regions = new Set();
     const dealers = new Set();
-    for (const r of payload.rows) {
+    for (const r of enrichedRows) {
       if (r.region) regions.add(r.region);
       if (r.dealer && (regionFilter === "ALL" || r.region === regionFilter)) {
         dealers.add(r.dealer);
@@ -81,7 +128,7 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
       regions: [...regions].sort((a, b) => a.localeCompare(b, undefined, { numeric: true })),
       dealers: [...dealers].sort((a, b) => a.localeCompare(b, undefined, { numeric: true })),
     };
-  }, [payload.rows, regionFilter]);
+  }, [enrichedRows, regionFilter]);
 
   useEffect(() => {
     if (dealerFilter !== "ALL" && !filterOpts.dealers.includes(dealerFilter)) {
@@ -91,7 +138,7 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
 
   const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return payload.rows.filter((r) => {
+    return enrichedRows.filter((r) => {
       if (regionFilter !== "ALL" && r.region !== regionFilter) return false;
       if (dealerFilter !== "ALL" && r.dealer !== dealerFilter) return false;
       if (statusFilter !== "ALL" && r.status !== statusFilter) return false;
@@ -101,7 +148,7 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
       }
       return true;
     });
-  }, [payload.rows, regionFilter, dealerFilter, statusFilter, search]);
+  }, [enrichedRows, regionFilter, dealerFilter, statusFilter, search]);
 
   const kpis = useMemo(() => {
     let onPlan = 0;
@@ -143,21 +190,108 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
   async function handleExportExcel() {
     setExporting(true);
     setError("");
+    const fileTag = regionFilter !== "ALL" ? `${date}_${regionFilter}` : date;
     try {
-      const qs = new URLSearchParams({ date });
-      if (regionFilter !== "ALL") qs.set("region", regionFilter);
-      const res = await sessionFetch(`/api/v1/admin/performance/commune-checkin/export?${qs.toString()}`);
-      if (!res.ok) {
-        const d = await res.json().catch(() => ({}));
-        throw new Error(d.detail || `Export failed (${res.status})`);
-      }
-      const blob = await res.blob();
-      const fileTag = regionFilter !== "ALL" ? `${date}_${regionFilter}` : date;
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
-      a.download = `Commune_516_Report_${fileTag}.xlsx`;
-      a.click();
-      URL.revokeObjectURL(a.href);
+      const hdrStyle = { bg: "#156454", color: "#FFFFFF", bold: true, align: "center" };
+      const titleStyle = { bg: "#156454", color: "#FFFFFF", bold: true, align: "center", size: 13 };
+      const subStyle = { bg: "#E7F5F0", color: "#0F2B46", bold: true, align: "left", size: 10 };
+
+      const headers = [
+        "Region",
+        "Dealer",
+        "Employees ID",
+        "Sale Name",
+        "Outlet Visit",
+        "First Time Check In",
+        "Commune First Check",
+        "Status",
+        "Reason",
+      ];
+      const titleRow = headers.map((_, i) => ({
+        v: i === 0 ? `SO FIRST CHECK-IN COMMUNE REPORT — PRIORITY 516 COMMUNES${regionFilter !== "ALL" ? ` (${regionFilter})` : ""}` : "",
+        ...titleStyle,
+      }));
+      const subRow = headers.map((_, i) => ({
+        v: i === 0
+          ? `Date: ${formatDmy(date)} (ICT)  |  Total SO Roster: ${kpis.total}  |  On Plan: ${kpis.onPlan} (${kpis.pct}%)  |  Wrong Plan: ${kpis.wrongPlan}  |  Total Outlet Visits: ${kpis.visits}`
+          : "",
+        ...subStyle,
+      }));
+      const hdrRow = headers.map((h) => ({ v: h, ...hdrStyle }));
+
+      const bodyRows = filteredRows.map((r, idx) => {
+        const bg = idx % 2 === 0 ? "#FFFFFF" : "#F8FAFC";
+        const isOn = r.status === "On Plan";
+        const isWrong = r.status === "Wrong Plan";
+        return [
+          { v: r.region || "—", bg, color: "#156454", bold: true, align: "center" },
+          { v: r.dealer || "—", bg, color: "#0F2B46", bold: true, align: "center" },
+          { v: r.employee_id || "—", bg, color: "#475569", bold: true, align: "center" },
+          { v: r.sale_name || "—", bg, color: "#0F2B46", bold: true },
+          { v: Number(r.outlet_visit || 0), bg, align: "center", numFmt: "int" },
+          { v: r.first_time_checkin || "—", bg, color: "#334155", align: "center" },
+          { v: r.commune_first_check || "—", bg, color: "#0F2B46" },
+          {
+            v: r.status || "—",
+            bg: isOn ? "#DCFCE7" : isWrong ? "#FEE2E2" : "#F1F5F9",
+            color: isOn ? "#15803D" : isWrong ? "#B91C1C" : "#64748B",
+            bold: true,
+            align: "center",
+          },
+          { v: r.reason || "", bg, color: "#0F2B46" },
+        ];
+      });
+
+      const totRow = [
+        { v: "Grand Total", bg: "#E7F5F0", color: "#0F2B46", bold: true, align: "center" },
+        { v: `${kpis.total} SO`, bg: "#E7F5F0", color: "#0F2B46", bold: true, align: "center" },
+        { v: "", bg: "#E7F5F0" },
+        { v: `On Plan: ${kpis.onPlan} (${kpis.pct}%) | Wrong Plan: ${kpis.wrongPlan}`, bg: "#E7F5F0", color: "#0F2B46", bold: true },
+        { v: kpis.visits, bg: "#E7F5F0", color: "#0F2B46", bold: true, align: "center", numFmt: "int" },
+        { v: "", bg: "#E7F5F0" },
+        { v: "", bg: "#E7F5F0" },
+        { v: `${kpis.pct}% On Plan`, bg: "#DCFCE7", color: "#15803D", bold: true, align: "center" },
+        { v: "", bg: "#E7F5F0" },
+      ];
+
+      const sumHeaders = ["Region", "SO Roster", "On Plan (516)", "Wrong Plan", "On Plan %", "Total Outlet Visit"];
+      const sumTitle = sumHeaders.map((_, i) => ({
+        v: i === 0 ? `PRIORITY 516 COMMUNE SUMMARY BY REGION — ${formatDmy(date)}` : "",
+        ...titleStyle,
+      }));
+      const sumHdr = sumHeaders.map((h) => ({ v: h, ...hdrStyle }));
+      const sumBody = kpis.summaryRows.map((rg, idx) => {
+        const bg = idx % 2 === 0 ? "#FFFFFF" : "#F8FAFC";
+        const pct = rg.checked_in ? ((rg.on_plan / rg.checked_in) * 100).toFixed(1) : "0.0";
+        return [
+          { v: rg.region, bg, color: "#156454", bold: true, align: "center" },
+          { v: rg.total_so, bg, bold: true, align: "center", numFmt: "int" },
+          { v: rg.on_plan, bg: "#DCFCE7", color: "#15803D", bold: true, align: "center", numFmt: "int" },
+          { v: rg.wrong_plan, bg: rg.wrong_plan > 0 ? "#FEE2E2" : bg, color: rg.wrong_plan > 0 ? "#B91C1C" : "#64748B", bold: true, align: "center", numFmt: "int" },
+          { v: `${pct}%`, bg, bold: true, align: "center" },
+          { v: rg.outlet_visit, bg, bold: true, align: "center", numFmt: "int" },
+        ];
+      });
+
+      downloadXlsx(`Commune_516_Report_${fileTag}.xlsx`, [
+        {
+          name: "Commune Check-In Detail",
+          rows: [titleRow, subRow, hdrRow, ...bodyRows, totRow],
+          colWidths: [11, 13, 16, 26, 14, 20, 26, 16, 32],
+          merges: [
+            [1, 1, 1, 9],
+            [2, 1, 2, 9],
+          ],
+          freeze: { rows: 3 },
+        },
+        {
+          name: "Summary by Region",
+          rows: [sumTitle, sumHdr, ...sumBody],
+          colWidths: [14, 14, 16, 15, 14, 20],
+          merges: [[1, 1, 1, 6]],
+          freeze: { rows: 2 },
+        },
+      ]);
     } catch (err) {
       setError(err.message || "Failed to export Excel.");
     } finally {
