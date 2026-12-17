@@ -1082,8 +1082,10 @@ export async function runPriority516DealerReminders(env) {
     db.prepare("SELECT data FROM so_states_v1 WHERE key = 'plan_alert_overrides_v1'").first().then((r) => parseJson(r?.data, {})).catch(() => ({})),
   ]);
   const isWorking = Boolean(workingDays[WEEKDAY_KEYS[weekdayPy(dayIso)]]);
-  if (!enabled || !isWorking || holiday || alertRules?.disabled_all) {
-    return { skipped: true, reason: holiday || (!enabled ? "paused" : alertRules?.disabled_all ? "plan_stopped" : "non_working_day") };
+  const trackingMode = alertRules?.tracking_mode || "priority_516";
+  const is516Stopped = trackingMode !== "priority_516" && Boolean(alertRules?.disabled_all);
+  if (!enabled || !isWorking || holiday || is516Stopped) {
+    return { skipped: true, reason: holiday || (!enabled ? "paused" : is516Stopped ? "plan_stopped" : "non_working_day") };
   }
 
   // Mark slot claimed immediately to prevent duplicate sends across concurrent cron ticks

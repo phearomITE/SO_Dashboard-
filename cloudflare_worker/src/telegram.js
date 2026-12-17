@@ -621,12 +621,14 @@ async function sendPinOperationalAlerts(env, chatId, msg, uid, atTs, person, gro
         loadPriority516Index(env),
       ]);
       const empId = String(person?.employee || "").trim().toUpperCase();
-      const isAllMuted = Boolean(alertRules?.disabled_all);
+      const trackingMode = alertRules?.tracking_mode || "priority_516";
+      // When tracking_mode is priority_516, disabled_all only mutes the legacy Excel plan — never mute 516_Communes alerts
+      const is516Muted = trackingMode !== "priority_516" && Boolean(alertRules?.disabled_all);
       const isDayMuted = Array.isArray(alertRules?.disabled_days) && alertRules.disabled_days.includes(dayIso);
       const isEmpMuted = empId && Array.isArray(alertRules?.disabled_employees) && alertRules.disabled_employees.includes(empId);
       const isEmpDayMuted = empId && Boolean(alertRules?.disabled_emp_days?.[`${empId}:${dayIso}`]);
       const in516 = isCommuneInPriority516(priorityIdx, geo.commune_code, geo.province, geo.commune);
-      if (!in516 && qSettings.wrong_plan !== false && !isAllMuted && !isDayMuted && !isEmpMuted && !isEmpDayMuted) {
+      if (!in516 && qSettings.wrong_plan !== false && !is516Muted && !isDayMuted && !isEmpMuted && !isEmpDayMuted) {
         const askKey = `wrong_516_ask:${dayIso}:${empId || uid}`;
         const existingAsk = (await kvStateGet(env, askKey, {})) || {};
         if (!existingAsk?.asked) {
