@@ -9,6 +9,7 @@ import PerformanceComparisonPage from "./PerformanceComparisonPage.jsx";
 import PerformancePlanCoveragePage from "./PerformancePlanCoveragePage.jsx";
 import PerformanceCommuneProgressPage from "./PerformanceCommuneProgressPage.jsx";
 import PerformanceCommuneCheckinPage from "./PerformanceCommuneCheckinPage.jsx";
+import PerformanceCommunes1652Page from "./PerformanceCommunes1652Page.jsx";
 import PlanAlertRulesPanel from "./PlanAlertRulesPanel.jsx";
 import ReasonSummaryPage from './ReasonSummaryPage.jsx';
 import DashboardErrorBoundary from './DashboardErrorBoundary.jsx';
@@ -148,6 +149,7 @@ const PERFORMANCE_SUBPAGES = [
   ["Performance Plan Coverage", "Plan Coverage & Visit", CheckCircle],
   ["Performance Progress Commune", "Progress Commune", MapPin],
   ["Performance Commune Checkin", "Commune First Check", MapPin],
+  ["Performance 1652 Communes", "1652 Communes", MapPin],
 ];
 
 const TEAM_SUBPAGES = {
@@ -713,6 +715,7 @@ function Performance({ onSwitchSubPage }) {
         <button type="button" role="tab" aria-selected={false} onClick={() => onSwitchSubPage?.("Performance Plan Coverage")}>Plan Coverage &amp; Visit</button>
         <button type="button" role="tab" aria-selected={false} onClick={() => onSwitchSubPage?.("Performance Progress Commune")}>Progress Commune</button>
         <button type="button" role="tab" aria-selected={false} onClick={() => onSwitchSubPage?.("Performance Commune Checkin")}>Commune First Check</button>
+        <button type="button" role="tab" aria-selected={false} onClick={() => onSwitchSubPage?.("Performance 1652 Communes")}>1652 Communes</button>
       </div>
       <div className="sa-perf-header">
         <div>
@@ -3370,6 +3373,8 @@ export default function App() {
       />
     ) : effectivePage === "Performance Commune Checkin" ? (
       <PerformanceCommuneCheckinPage onSwitchSubPage={setPage} />
+    ) : effectivePage === "Performance 1652 Communes" ? (
+      <PerformanceCommunes1652Page onSwitchSubPage={setPage} />
     ) : pageGroup === "Master Sale" ? (
       <Master channel={effectivePage === "Master Sale HORECA" ? "horeca" : "gt"} onOpenPlan={() => setPage("Plan HORECA")} />
     ) : pageGroup === "Plan Sale" ? (

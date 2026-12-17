@@ -10,6 +10,7 @@ const workspacePages = {
   "Performance Plan Coverage": "/performance/plan-coverage",
   "Performance Progress Commune": "/performance/progress-commune",
   "Performance Commune Checkin": "/performance/commune-checkin",
+  "Performance 1652 Communes": "/performance/communes-1652",
   "Master Sale GT": "/master-sale/gt",
   "Master Sale HORECA": "/master-sale/horeca",
   "Plan Sale GT": "/plan-sale/gt",
