@@ -1,7 +1,16 @@
 // Priority 516 Commune First Check-In Excel (.xlsx) Export Builder
 // Zero external dependencies — generates a styled multi-sheet OOXML workbook for Telegram /eport_commune
 
-import { addDaysIso, EXCLUDED_CHAT_IDS, getStatesByPrefix, isTestGroup, parseJson } from "./db.js";
+import {
+  addDaysIso,
+  EXCLUDED_CHAT_IDS,
+  getStatesByPrefix,
+  isAutoAlActive,
+  isTestGroup,
+  nowIctDate,
+  parseJson,
+  weekdayPy,
+} from "./db.js";
 import { escapeHtml, isCambodiaCoord, normalizePosition } from "./rules.js";
 import { horecaGroupInfo } from "./sales_channel.js";
 
@@ -161,7 +170,7 @@ export async function buildCommuneExportData(db, dayIso, priorityIndex, regionFi
   const dayEnd = `${addDaysIso(dayIso, 1)} 00:00:00`;
   const regWant = String(regionFilter || "").trim().toUpperCase();
 
-  const [evRes, rosterRes, grpRes, reasonStates] = await Promise.all([
+  const [evRes, rosterRes, grpRes, leavesRes, reasonStates] = await Promise.all([
     db
       .prepare(
         `SELECT
@@ -190,8 +199,32 @@ export async function buildCommuneExportData(db, dayIso, priorityIndex, regionFi
       .prepare("SELECT id, code, title, active FROM so_groups_v1")
       .all()
       .catch(() => ({ results: [] })),
+    db
+      .prepare("SELECT employee, uid, start, end, source FROM so_leave_v1 WHERE start < ? AND end > ?")
+      .bind(dayEnd, dayStart)
+      .all()
+      .catch(() => ({ results: [] })),
     getStatesByPrefix(db, `wrong_516_ask:${dayIso}:`).catch(() => ({})),
   ]);
+
+  const alEmpInfo = new Map();
+  const alUidInfo = new Map();
+  for (const lv of leavesRes.results || []) {
+    const e = String(lv.employee || "").trim().toUpperCase();
+    const u = lv.uid ? String(lv.uid).trim() : "";
+    const hrS = Number(String(lv.start || "").slice(11, 13) || 0);
+    const hrE = Number(String(lv.end || "").slice(11, 13) || 0);
+    const lvLabel =
+      String(lv.start || "").slice(0, 10) < String(lv.end || "").slice(0, 10) || (hrS === 0 && hrE === 0)
+        ? "AL Full Day"
+        : hrS < 12 && hrE <= 13
+          ? "AL Morning"
+          : "AL Afternoon";
+    const info = lv.source ? `${lvLabel} (${lv.source})` : lvLabel;
+    if (e && !alEmpInfo.has(e)) alEmpInfo.set(e, info);
+    if (u && !alUidInfo.has(u)) alUidInfo.set(u, info);
+  }
+  const autoAlNow = isAutoAlActive(dayIso, nowIctDate()) && weekdayPy(dayIso) < 5;
 
   const reasonByEmp = new Map();
   const reasonByUid = new Map();
@@ -238,6 +271,8 @@ export async function buildCommuneExportData(db, dayIso, priorityIndex, regionFi
     if (uidKey && !rosterByUid.has(uidKey)) rosterByUid.set(uidKey, norm);
     if (!bySale.has(saleKey)) {
       const capReason = (empKey && reasonByEmp.get(empKey)) || (uidKey && reasonByUid.get(uidKey)) || "";
+      const leaveInfo = (empKey && alEmpInfo.get(empKey)) || (uidKey && alUidInfo.get(uidKey)) || "";
+      const isAl = Boolean(leaveInfo) || autoAlNow;
       bySale.set(saleKey, {
         region: norm.region,
         dealer: norm.dealer,
@@ -246,8 +281,8 @@ export async function buildCommuneExportData(db, dayIso, priorityIndex, regionFi
         outlet_visit: 0,
         first_time_checkin: "—",
         commune_first_check: "—",
-        status: "No Check-In",
-        reason: capReason,
+        status: isAl ? "AL" : "No Check-In",
+        reason: capReason || (leaveInfo || (autoAlNow ? "Auto AL (16:00 ICT)" : "")),
       });
     }
   }
@@ -270,6 +305,11 @@ export async function buildCommuneExportData(db, dayIso, priorityIndex, regionFi
       rec.commune_first_check = String(ev.commune || "").trim() || "Unknown";
       const onPlan = isCommuneInPriority516(priorityIndex, ev.com_code, ev.province, ev.commune);
       rec.status = onPlan ? "On Plan" : "Wrong Plan";
+      // Clear auto-AL/leave default label once the SO actually checks in
+      const empKeyUp = ros.employee;
+      const uidKeyStr = ros.uid;
+      const wrongReason = (empKeyUp && reasonByEmp.get(empKeyUp)) || (uidKeyStr && reasonByUid.get(uidKeyStr)) || "";
+      rec.reason = wrongReason;
     }
     rec.outlet_visit += 1;
   }
@@ -286,6 +326,7 @@ export async function buildCommuneExportData(db, dayIso, priorityIndex, regionFi
   let checkedInCount = 0;
   let onPlanCount = 0;
   let wrongPlanCount = 0;
+  let alCount = 0;
   let noCheckinCount = 0;
   let totalVisits = 0;
 
@@ -297,13 +338,15 @@ export async function buildCommuneExportData(db, dayIso, priorityIndex, regionFi
     } else if (r.status === "Wrong Plan") {
       wrongPlanCount += 1;
       checkedInCount += 1;
+    } else if (r.status === "AL") {
+      alCount += 1;
     } else {
       noCheckinCount += 1;
     }
 
     let rg = regMap.get(r.region);
     if (!rg) {
-      rg = { region: r.region, total_so: 0, checked_in: 0, on_plan: 0, wrong_plan: 0, no_checkin: 0, outlet_visit: 0 };
+      rg = { region: r.region, total_so: 0, checked_in: 0, on_plan: 0, wrong_plan: 0, al_count: 0, no_checkin: 0, outlet_visit: 0 };
       regMap.set(r.region, rg);
     }
     rg.total_so += 1;
@@ -314,6 +357,8 @@ export async function buildCommuneExportData(db, dayIso, priorityIndex, regionFi
     } else if (r.status === "Wrong Plan") {
       rg.wrong_plan += 1;
       rg.checked_in += 1;
+    } else if (r.status === "AL") {
+      rg.al_count += 1;
     } else {
       rg.no_checkin += 1;
     }
@@ -328,6 +373,7 @@ export async function buildCommuneExportData(db, dayIso, priorityIndex, regionFi
     region_filter: regWant,
     total_so: rows.length,
     checked_in_so: checkedInCount,
+    al_count: alCount,
     no_checkin_so: noCheckinCount,
     on_plan: onPlanCount,
     wrong_plan: wrongPlanCount,
@@ -442,15 +488,16 @@ const STYLES_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
     <numFmt numFmtId="164" formatCode="#,##0"/>
     <numFmt numFmtId="165" formatCode="0.0%"/>
   </numFmts>
-  <fonts count="6">
+  <fonts count="7">
     <font><sz val="10"/><color rgb="FF0F2B46"/><name val="Calibri"/></font>
     <font><b/><sz val="13"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>
     <font><b/><sz val="10"/><color rgb="FF0F2B46"/><name val="Calibri"/></font>
     <font><b/><sz val="10.5"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>
     <font><b/><sz val="10"/><color rgb="FF15803D"/><name val="Calibri"/></font>
     <font><b/><sz val="10"/><color rgb="FFB91C1C"/><name val="Calibri"/></font>
+    <font><b/><sz val="10"/><color rgb="FFB45309"/><name val="Calibri"/></font>
   </fonts>
-  <fills count="7">
+  <fills count="8">
     <fill><patternFill patternType="none"/></fill>
     <fill><patternFill patternType="gray125"/></fill>
     <fill><patternFill patternType="solid"><fgColor rgb="FF156454"/></patternFill></fill>
@@ -458,6 +505,7 @@ const STYLES_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
     <fill><patternFill patternType="solid"><fgColor rgb="FFF8FAFC"/></patternFill></fill>
     <fill><patternFill patternType="solid"><fgColor rgb="FFDCFCE7"/></patternFill></fill>
     <fill><patternFill patternType="solid"><fgColor rgb="FFFEE2E2"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFFEF3C7"/></patternFill></fill>
   </fills>
   <borders count="3">
     <border><left/><right/><top/><bottom/><diagonal/></border>
@@ -475,7 +523,7 @@ const STYLES_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
     </border>
   </borders>
   <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-  <cellXfs count="18">
+  <cellXfs count="19">
     <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
     <xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
     <xf numFmtId="0" fontId="2" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
@@ -494,12 +542,13 @@ const STYLES_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
     <xf numFmtId="165" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
     <xf numFmtId="165" fontId="0" fillId="4" borderId="1" xfId="0" applyNumberFormat="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
     <xf numFmtId="165" fontId="2" fillId="3" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="6" fillId="7" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
   </cellXfs>
 </styleSheet>`;
 
 function buildDetailSheetXml(data) {
   const title = `SO FIRST CHECK-IN COMMUNE REPORT — PRIORITY 516 COMMUNES${data.region_filter ? ` (${data.region_filter})` : ""}`;
-  const sub = `Date: ${formatDmy(data.date)} (ICT)   |   Total SO Checked In: ${data.total_so}   |   On Plan: ${data.on_plan} (${data.on_plan_pct}%)   |   Wrong Plan: ${data.wrong_plan}   |   Total Outlet Visits: ${data.total_visits}`;
+  const sub = `Date: ${formatDmy(data.date)} (ICT)   |   Total SO Roster: ${data.total_so}   |   On Plan: ${data.on_plan} (${data.on_plan_pct}%)   |   Wrong Plan: ${data.wrong_plan}   |   AL: ${data.al_count || 0}   |   No Check-In: ${data.no_checkin_so || 0}   |   Total Outlet Visits: ${data.total_visits}`;
 
   const rowsXml = [];
   rowsXml.push(`<row r="1" ht="28" customHeight="1">${cStr("A1", title, 1)}${cStr("B1", "", 1)}${cStr("C1", "", 1)}${cStr("D1", "", 1)}${cStr("E1", "", 1)}${cStr("F1", "", 1)}${cStr("G1", "", 1)}${cStr("H1", "", 1)}${cStr("I1", "", 1)}</row>`);
@@ -525,7 +574,7 @@ function buildDetailSheetXml(data) {
     const sC = z ? 6 : 4;
     const sL = z ? 7 : 5;
     const sN = z ? 13 : 12;
-    const sSt = r.status === "On Plan" ? 8 : r.status === "Wrong Plan" ? 9 : sC;
+    const sSt = r.status === "On Plan" ? 8 : r.status === "Wrong Plan" ? 9 : r.status === "AL" ? 18 : sC;
     rowsXml.push(
       `<row r="${rn}" ht="20" customHeight="1">` +
         cStr(`A${rn}`, r.region, sC) +
@@ -548,7 +597,7 @@ function buildDetailSheetXml(data) {
       cStr(`A${totRow}`, "Grand Total", 10) +
       cStr(`B${totRow}`, `${data.total_so} SO`, 10) +
       cStr(`C${totRow}`, "", 10) +
-      cStr(`D${totRow}`, `On Plan: ${data.on_plan} (${data.on_plan_pct}%) | Wrong Plan: ${data.wrong_plan}`, 11) +
+      cStr(`D${totRow}`, `On Plan: ${data.on_plan} (${data.on_plan_pct}%) | Wrong: ${data.wrong_plan} | AL: ${data.al_count || 0}`, 11) +
       (data.rows.length
         ? cFrm(`E${totRow}`, `SUM(E5:E${lastDataRow})`, data.total_visits, 14)
         : cNum(`E${totRow}`, 0, 14)) +
@@ -589,16 +638,19 @@ function buildDetailSheetXml(data) {
 function buildSummarySheetXml(data) {
   const title = `PRIORITY 516 COMMUNE SUMMARY BY REGION — ${formatDmy(data.date)}`;
   const rowsXml = [];
-  rowsXml.push(`<row r="1" ht="26" customHeight="1">${cStr("A1", title, 1)}${cStr("B1", "", 1)}${cStr("C1", "", 1)}${cStr("D1", "", 1)}${cStr("E1", "", 1)}${cStr("F1", "", 1)}</row>`);
+  rowsXml.push(`<row r="1" ht="26" customHeight="1">${cStr("A1", title, 1)}${cStr("B1", "", 1)}${cStr("C1", "", 1)}${cStr("D1", "", 1)}${cStr("E1", "", 1)}${cStr("F1", "", 1)}${cStr("G1", "", 1)}${cStr("H1", "", 1)}${cStr("I1", "", 1)}</row>`);
   rowsXml.push(`<row r="2" ht="8" customHeight="1"/>`);
   rowsXml.push(
     `<row r="3" ht="24" customHeight="1">` +
       cStr("A3", "Region", 3) +
-      cStr("B3", "SO Checked In", 3) +
-      cStr("C3", "On Plan (516)", 3) +
-      cStr("D3", "Wrong Plan", 3) +
-      cStr("E3", "On Plan %", 3) +
-      cStr("F3", "Total Outlet Visit", 3) +
+      cStr("B3", "Total SO", 3) +
+      cStr("C3", "SO Checked In", 3) +
+      cStr("D3", "On Plan (516)", 3) +
+      cStr("E3", "Wrong Plan", 3) +
+      cStr("F3", "AL", 3) +
+      cStr("G3", "No Check-In", 3) +
+      cStr("H3", "On Plan %", 3) +
+      cStr("I3", "Total Outlet Visit", 3) +
       `</row>`
   );
 
@@ -608,30 +660,38 @@ function buildSummarySheetXml(data) {
     const sC = z ? 6 : 4;
     const sN = z ? 13 : 12;
     const sP = z ? 16 : 15;
-    const pctRatio = rg.total_so ? rg.on_plan / rg.total_so : 0;
+    const pctRatio = rg.checked_in ? rg.on_plan / rg.checked_in : 0;
+    const alN = rg.al_count || 0;
+    const noChkN = rg.no_checkin || 0;
     rowsXml.push(
       `<row r="${rn}" ht="20" customHeight="1">` +
         cStr(`A${rn}`, rg.region, sC) +
         cNum(`B${rn}`, rg.total_so, sN) +
-        cNum(`C${rn}`, rg.on_plan, 8) +
-        cNum(`D${rn}`, rg.wrong_plan, rg.wrong_plan > 0 ? 9 : sN) +
-        cFrm(`E${rn}`, `IFERROR(C${rn}/B${rn},0)`, pctRatio, sP) +
-        cNum(`F${rn}`, rg.outlet_visit, sN) +
+        cNum(`C${rn}`, rg.checked_in, sN) +
+        cNum(`D${rn}`, rg.on_plan, 8) +
+        cNum(`E${rn}`, rg.wrong_plan, rg.wrong_plan > 0 ? 9 : sN) +
+        cNum(`F${rn}`, alN, alN > 0 ? 18 : sN) +
+        cNum(`G${rn}`, noChkN, sN) +
+        cFrm(`H${rn}`, `IFERROR(D${rn}/C${rn},0)`, pctRatio, sP) +
+        cNum(`I${rn}`, rg.outlet_visit, sN) +
         `</row>`
     );
   });
 
   const lastRow = Math.max(4, 3 + data.summary_by_region.length);
   const totRow = 4 + data.summary_by_region.length;
-  const totRatio = data.total_so ? data.on_plan / data.total_so : 0;
+  const totRatio = data.checked_in_so ? data.on_plan / data.checked_in_so : 0;
   rowsXml.push(
     `<row r="${totRow}" ht="22" customHeight="1">` +
       cStr(`A${totRow}`, "Grand Total", 10) +
       (data.summary_by_region.length ? cFrm(`B${totRow}`, `SUM(B4:B${lastRow})`, data.total_so, 14) : cNum(`B${totRow}`, 0, 14)) +
-      (data.summary_by_region.length ? cFrm(`C${totRow}`, `SUM(C4:C${lastRow})`, data.on_plan, 14) : cNum(`C${totRow}`, 0, 14)) +
-      (data.summary_by_region.length ? cFrm(`D${totRow}`, `SUM(D4:D${lastRow})`, data.wrong_plan, 14) : cNum(`D${totRow}`, 0, 14)) +
-      cFrm(`E${totRow}`, `IFERROR(C${totRow}/B${totRow},0)`, totRatio, 17) +
-      (data.summary_by_region.length ? cFrm(`F${totRow}`, `SUM(F4:F${lastRow})`, data.total_visits, 14) : cNum(`F${totRow}`, 0, 14)) +
+      (data.summary_by_region.length ? cFrm(`C${totRow}`, `SUM(C4:C${lastRow})`, data.checked_in_so, 14) : cNum(`C${totRow}`, 0, 14)) +
+      (data.summary_by_region.length ? cFrm(`D${totRow}`, `SUM(D4:D${lastRow})`, data.on_plan, 14) : cNum(`D${totRow}`, 0, 14)) +
+      (data.summary_by_region.length ? cFrm(`E${totRow}`, `SUM(E4:E${lastRow})`, data.wrong_plan, 14) : cNum(`E${totRow}`, 0, 14)) +
+      (data.summary_by_region.length ? cFrm(`F${totRow}`, `SUM(F4:F${lastRow})`, data.al_count || 0, 14) : cNum(`F${totRow}`, 0, 14)) +
+      (data.summary_by_region.length ? cFrm(`G${totRow}`, `SUM(G4:G${lastRow})`, data.no_checkin_so || 0, 14) : cNum(`G${totRow}`, 0, 14)) +
+      cFrm(`H${totRow}`, `IFERROR(D${totRow}/C${totRow},0)`, totRatio, 17) +
+      (data.summary_by_region.length ? cFrm(`I${totRow}`, `SUM(I4:I${lastRow})`, data.total_visits, 14) : cNum(`I${totRow}`, 0, 14)) +
       `</row>`
   );
 
@@ -643,16 +703,19 @@ function buildSummarySheetXml(data) {
     </sheetView>
   </sheetViews>
   <cols>
-    <col min="1" max="1" width="14" customWidth="1"/>
-    <col min="2" max="2" width="16" customWidth="1"/>
-    <col min="3" max="3" width="16" customWidth="1"/>
-    <col min="4" max="4" width="16" customWidth="1"/>
+    <col min="1" max="1" width="12" customWidth="1"/>
+    <col min="2" max="2" width="13" customWidth="1"/>
+    <col min="3" max="3" width="15" customWidth="1"/>
+    <col min="4" max="4" width="15" customWidth="1"/>
     <col min="5" max="5" width="14" customWidth="1"/>
-    <col min="6" max="6" width="20" customWidth="1"/>
+    <col min="6" max="6" width="11" customWidth="1"/>
+    <col min="7" max="7" width="14" customWidth="1"/>
+    <col min="8" max="8" width="13" customWidth="1"/>
+    <col min="9" max="9" width="18" customWidth="1"/>
   </cols>
   <sheetData>${rowsXml.join("")}</sheetData>
   <mergeCells count="1">
-    <mergeCell ref="A1:F1"/>
+    <mergeCell ref="A1:I1"/>
   </mergeCells>
 </worksheet>`;
 }

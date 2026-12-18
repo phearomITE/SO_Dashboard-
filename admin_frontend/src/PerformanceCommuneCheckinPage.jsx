@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { DownloadSimple, CheckCircle, WarningCircle, Users, MapPin, ArrowCounterClockwise } from "@phosphor-icons/react";
+import { DownloadSimple, CheckCircle, WarningCircle, Users, MapPin, CalendarCheck, ArrowCounterClockwise } from "@phosphor-icons/react";
 import { sessionFetch } from "./dashboardSession.js";
 import { downloadXlsx } from "./styledExcelExport.js";
 
@@ -28,11 +28,14 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState("");
   const [rosterMap, setRosterMap] = useState({ byFull: new Map(), byName: new Map() });
+  const [alMap, setAlMap] = useState({ byEmp: new Map(), byName: new Map() });
   const [payload, setPayload] = useState({
     date: todayIctIso(),
     total_so: 0,
     on_plan: 0,
     wrong_plan: 0,
+    al_count: 0,
+    no_checkin_so: 0,
     on_plan_pct: 0,
     total_visits: 0,
     rows: [],
@@ -70,19 +73,37 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
     setLoading(true);
     setError("");
     const qs = new URLSearchParams({ date });
-    sessionFetch(`/api/v1/admin/performance/commune-checkin?${qs.toString()}`)
-      .then(async (res) => {
+    const alQs = new URLSearchParams({ start: date, end: date });
+    Promise.all([
+      sessionFetch(`/api/v1/admin/performance/commune-checkin?${qs.toString()}`).then(async (res) => {
         const d = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(d.detail || `Failed to load (${res.status})`);
         return d;
-      })
-      .then((d) => {
+      }),
+      sessionFetch(`/api/v1/admin/al?${alQs.toString()}`)
+        .then((res) => (res.ok ? res.json() : null))
+        .catch(() => null),
+    ])
+      .then(([d, alData]) => {
         if (!active) return;
+        const byEmp = new Map();
+        const byName = new Map();
+        for (const it of alData?.items || []) {
+          if (it?.status_kind !== "on_leave") continue;
+          const label = it.sources ? `${it.leave_status || "AL"} (${it.sources})` : it.leave_status || "AL";
+          const emp = String(it.employee_id || "").trim().toUpperCase();
+          const nm = normPersonKey(it.real_name);
+          if (emp && !byEmp.has(emp)) byEmp.set(emp, label);
+          if (nm && !byName.has(nm)) byName.set(nm, label);
+        }
+        setAlMap({ byEmp, byName });
         setPayload({
           date: d.date || date,
           total_so: Number(d.total_so || 0),
           on_plan: Number(d.on_plan || 0),
           wrong_plan: Number(d.wrong_plan || 0),
+          al_count: Number(d.al_count || 0),
+          no_checkin_so: Number(d.no_checkin_so || 0),
           on_plan_pct: Number(d.on_plan_pct || 0),
           total_visits: Number(d.total_visits || 0),
           rows: Array.isArray(d.rows) ? d.rows : [],
@@ -103,17 +124,32 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
   const enrichedRows = useMemo(() => {
     return payload.rows.map((r) => {
       const existing = String(r.employee_id || "").trim();
-      if (existing && existing !== "—") return r;
       const nameKey = normPersonKey(r.sale_name);
       const reg = String(r.region || "").trim().toUpperCase();
       const dlr = String(r.dealer || "").trim().toUpperCase();
-      const found =
-        rosterMap.byFull.get(`${reg}|${dlr}|${nameKey}`) ||
-        rosterMap.byName.get(nameKey) ||
-        "";
-      return found ? { ...r, employee_id: found } : r;
+      const empId =
+        existing && existing !== "—"
+          ? existing
+          : rosterMap.byFull.get(`${reg}|${dlr}|${nameKey}`) || rosterMap.byName.get(nameKey) || "";
+      const empUpper = empId.trim().toUpperCase();
+
+      let nextStatus = r.status;
+      let nextReason = r.reason || "";
+      if (nextStatus === "No Check-In" && Number(r.outlet_visit || 0) === 0) {
+        const alLabel = (empUpper && alMap.byEmp.get(empUpper)) || (nameKey && alMap.byName.get(nameKey)) || "";
+        if (alLabel) {
+          nextStatus = "AL";
+          if (!nextReason) nextReason = alLabel;
+        }
+      }
+      return {
+        ...r,
+        employee_id: empId || r.employee_id,
+        status: nextStatus,
+        reason: nextReason,
+      };
     });
-  }, [payload.rows, rosterMap]);
+  }, [payload.rows, rosterMap, alMap]);
 
   const filterOpts = useMemo(() => {
     const regions = new Set();
@@ -153,6 +189,7 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
   const kpis = useMemo(() => {
     let onPlan = 0;
     let wrongPlan = 0;
+    let alCount = 0;
     let noCheckin = 0;
     let visits = 0;
     const regMap = new Map();
@@ -160,10 +197,11 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
       visits += Number(r.outlet_visit || 0);
       if (r.status === "On Plan") onPlan += 1;
       else if (r.status === "Wrong Plan") wrongPlan += 1;
+      else if (r.status === "AL") alCount += 1;
       else noCheckin += 1;
       let rg = regMap.get(r.region);
       if (!rg) {
-        rg = { region: r.region, total_so: 0, checked_in: 0, on_plan: 0, wrong_plan: 0, no_checkin: 0, outlet_visit: 0 };
+        rg = { region: r.region, total_so: 0, checked_in: 0, on_plan: 0, wrong_plan: 0, al_count: 0, no_checkin: 0, outlet_visit: 0 };
         regMap.set(r.region, rg);
       }
       rg.total_so += 1;
@@ -174,6 +212,8 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
       } else if (r.status === "Wrong Plan") {
         rg.wrong_plan += 1;
         rg.checked_in += 1;
+      } else if (r.status === "AL") {
+        rg.al_count += 1;
       } else {
         rg.no_checkin += 1;
       }
@@ -184,7 +224,7 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
     const summaryRows = [...regMap.values()].sort((a, b) =>
       a.region.localeCompare(b.region, undefined, { numeric: true })
     );
-    return { total, checkedIn, onPlan, wrongPlan, noCheckin, pct, visits, summaryRows };
+    return { total, checkedIn, onPlan, wrongPlan, alCount, noCheckin, pct, visits, summaryRows };
   }, [filteredRows]);
 
   async function handleExportExcel() {
@@ -213,7 +253,7 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
       }));
       const subRow = headers.map((_, i) => ({
         v: i === 0
-          ? `Date: ${formatDmy(date)} (ICT)  |  Total SO Roster: ${kpis.total}  |  On Plan: ${kpis.onPlan} (${kpis.pct}%)  |  Wrong Plan: ${kpis.wrongPlan}  |  Total Outlet Visits: ${kpis.visits}`
+          ? `Date: ${formatDmy(date)} (ICT)  |  Total SO Roster: ${kpis.total}  |  On Plan: ${kpis.onPlan} (${kpis.pct}%)  |  Wrong Plan: ${kpis.wrongPlan}  |  AL: ${kpis.alCount}  |  No Check-In: ${kpis.noCheckin}  |  Total Outlet Visits: ${kpis.visits}`
           : "",
         ...subStyle,
       }));
@@ -223,6 +263,7 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
         const bg = idx % 2 === 0 ? "#FFFFFF" : "#F8FAFC";
         const isOn = r.status === "On Plan";
         const isWrong = r.status === "Wrong Plan";
+        const isAl = r.status === "AL";
         return [
           { v: r.region || "—", bg, color: "#156454", bold: true, align: "center" },
           { v: r.dealer || "—", bg, color: "#0F2B46", bold: true, align: "center" },
@@ -233,8 +274,8 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
           { v: r.commune_first_check || "—", bg, color: "#0F2B46" },
           {
             v: r.status || "—",
-            bg: isOn ? "#DCFCE7" : isWrong ? "#FEE2E2" : "#F1F5F9",
-            color: isOn ? "#15803D" : isWrong ? "#B91C1C" : "#64748B",
+            bg: isOn ? "#DCFCE7" : isWrong ? "#FEE2E2" : isAl ? "#FEF3C7" : "#F1F5F9",
+            color: isOn ? "#15803D" : isWrong ? "#B91C1C" : isAl ? "#B45309" : "#64748B",
             bold: true,
             align: "center",
           },
@@ -246,7 +287,7 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
         { v: "Grand Total", bg: "#E7F5F0", color: "#0F2B46", bold: true, align: "center" },
         { v: `${kpis.total} SO`, bg: "#E7F5F0", color: "#0F2B46", bold: true, align: "center" },
         { v: "", bg: "#E7F5F0" },
-        { v: `On Plan: ${kpis.onPlan} (${kpis.pct}%) | Wrong Plan: ${kpis.wrongPlan}`, bg: "#E7F5F0", color: "#0F2B46", bold: true },
+        { v: `On Plan: ${kpis.onPlan} (${kpis.pct}%) | Wrong: ${kpis.wrongPlan} | AL: ${kpis.alCount}`, bg: "#E7F5F0", color: "#0F2B46", bold: true },
         { v: kpis.visits, bg: "#E7F5F0", color: "#0F2B46", bold: true, align: "center", numFmt: "int" },
         { v: "", bg: "#E7F5F0" },
         { v: "", bg: "#E7F5F0" },
@@ -254,7 +295,7 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
         { v: "", bg: "#E7F5F0" },
       ];
 
-      const sumHeaders = ["Region", "SO Roster", "On Plan (516)", "Wrong Plan", "On Plan %", "Total Outlet Visit"];
+      const sumHeaders = ["Region", "Total SO", "SO Checked In", "On Plan (516)", "Wrong Plan", "AL", "No Check-In", "On Plan %", "Total Outlet Visit"];
       const sumTitle = sumHeaders.map((_, i) => ({
         v: i === 0 ? `PRIORITY 516 COMMUNE SUMMARY BY REGION — ${formatDmy(date)}` : "",
         ...titleStyle,
@@ -266,12 +307,26 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
         return [
           { v: rg.region, bg, color: "#156454", bold: true, align: "center" },
           { v: rg.total_so, bg, bold: true, align: "center", numFmt: "int" },
+          { v: rg.checked_in, bg, bold: true, align: "center", numFmt: "int" },
           { v: rg.on_plan, bg: "#DCFCE7", color: "#15803D", bold: true, align: "center", numFmt: "int" },
           { v: rg.wrong_plan, bg: rg.wrong_plan > 0 ? "#FEE2E2" : bg, color: rg.wrong_plan > 0 ? "#B91C1C" : "#64748B", bold: true, align: "center", numFmt: "int" },
+          { v: rg.al_count, bg: rg.al_count > 0 ? "#FEF3C7" : bg, color: rg.al_count > 0 ? "#B45309" : "#64748B", bold: true, align: "center", numFmt: "int" },
+          { v: rg.no_checkin, bg, color: "#64748B", align: "center", numFmt: "int" },
           { v: `${pct}%`, bg, bold: true, align: "center" },
           { v: rg.outlet_visit, bg, bold: true, align: "center", numFmt: "int" },
         ];
       });
+      const sumTotRow = [
+        { v: "Grand Total", bg: "#E7F5F0", color: "#0F2B46", bold: true, align: "center" },
+        { v: kpis.total, bg: "#E7F5F0", color: "#0F2B46", bold: true, align: "center", numFmt: "int" },
+        { v: kpis.checkedIn, bg: "#E7F5F0", color: "#0F2B46", bold: true, align: "center", numFmt: "int" },
+        { v: kpis.onPlan, bg: "#DCFCE7", color: "#15803D", bold: true, align: "center", numFmt: "int" },
+        { v: kpis.wrongPlan, bg: "#FEE2E2", color: "#B91C1C", bold: true, align: "center", numFmt: "int" },
+        { v: kpis.alCount, bg: "#FEF3C7", color: "#B45309", bold: true, align: "center", numFmt: "int" },
+        { v: kpis.noCheckin, bg: "#E7F5F0", color: "#64748B", bold: true, align: "center", numFmt: "int" },
+        { v: `${kpis.pct}%`, bg: "#E7F5F0", color: "#156454", bold: true, align: "center" },
+        { v: kpis.visits, bg: "#E7F5F0", color: "#0F2B46", bold: true, align: "center", numFmt: "int" },
+      ];
 
       downloadXlsx(`Commune_516_Report_${fileTag}.xlsx`, [
         {
@@ -286,9 +341,9 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
         },
         {
           name: "Summary by Region",
-          rows: [sumTitle, sumHdr, ...sumBody],
-          colWidths: [14, 14, 16, 15, 14, 20],
-          merges: [[1, 1, 1, 6]],
+          rows: [sumTitle, sumHdr, ...sumBody, sumTotRow],
+          colWidths: [12, 13, 15, 15, 14, 11, 14, 13, 18],
+          merges: [[1, 1, 1, 9]],
           freeze: { rows: 2 },
         },
       ]);
@@ -383,6 +438,7 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
             <option value="ALL">All Status</option>
             <option value="On Plan">On Plan</option>
             <option value="Wrong Plan">Wrong Plan</option>
+            <option value="AL">AL</option>
             <option value="No Check-In">No Check-In</option>
           </select>
         </label>
@@ -408,11 +464,12 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
       {error && <p className="api-error" role="alert">{error}</p>}
 
       {/* Clickable KPI Cards */}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(5, minmax(0, 1fr))", gap: 10 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(6, minmax(0, 1fr))", gap: 10 }}>
         {[
           { label: `Total SO Roster (${formatDmy(date)})`, value: kpis.total.toLocaleString(), color: "#0f2b46", bg: "#eef5ff", icon: Users, clickStatus: "ALL" },
           { label: `On Plan in 516 (${kpis.pct}%)`, value: kpis.onPlan.toLocaleString(), color: "#15803d", bg: "#ecfdf5", icon: CheckCircle, clickStatus: "On Plan" },
           { label: "Wrong Plan (Outside 516)", value: kpis.wrongPlan.toLocaleString(), color: "#dc2626", bg: "#fef2f2", icon: WarningCircle, clickStatus: "Wrong Plan" },
+          { label: "Annual Leave (AL)", value: kpis.alCount.toLocaleString(), color: "#b45309", bg: "#fef3c7", icon: CalendarCheck, clickStatus: "AL" },
           { label: "No Check-In", value: kpis.noCheckin.toLocaleString(), color: "#64748b", bg: "#f1f5f9", icon: Users, clickStatus: "No Check-In" },
           { label: "Total Outlet Visit", value: kpis.visits.toLocaleString(), color: "#156454", bg: "#e7f5f0", icon: MapPin },
         ].map((k) => {
@@ -421,6 +478,7 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
           const isActive =
             (k.clickStatus === "On Plan" && statusFilter === "On Plan") ||
             (k.clickStatus === "Wrong Plan" && statusFilter === "Wrong Plan") ||
+            (k.clickStatus === "AL" && statusFilter === "AL") ||
             (k.clickStatus === "No Check-In" && statusFilter === "No Check-In");
           return (
             <div
@@ -491,8 +549,9 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
                   filteredRows.map((r, i) => {
                     const isOn = r.status === "On Plan";
                     const isWrong = r.status === "Wrong Plan";
-                    const badgeBg = isOn ? "#dcfce7" : isWrong ? "#fee2e2" : "#f1f5f9";
-                    const badgeColor = isOn ? "#15803d" : isWrong ? "#b91c1c" : "#64748b";
+                    const isAl = r.status === "AL";
+                    const badgeBg = isOn ? "#dcfce7" : isWrong ? "#fee2e2" : isAl ? "#fef3c7" : "#f1f5f9";
+                    const badgeColor = isOn ? "#15803d" : isWrong ? "#b91c1c" : isAl ? "#b45309" : "#64748b";
                     return (
                       <tr
                         key={`${r.region}-${r.dealer}-${r.employee_id || r.sale_name}-${i}`}
@@ -539,7 +598,7 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
                     <td style={{ padding: "9px 12px" }}>{kpis.total} SO</td>
                     <td />
                     <td style={{ padding: "9px 12px", fontSize: 12 }}>
-                      On Plan: {kpis.onPlan} ({kpis.pct}%) · Wrong Plan: {kpis.wrongPlan}
+                      On Plan: {kpis.onPlan} ({kpis.pct}%) · Wrong Plan: {kpis.wrongPlan} · AL: {kpis.alCount} · No Check-In: {kpis.noCheckin}
                     </td>
                     <td style={{ padding: "9px 12px", textAlign: "center" }}>{kpis.visits.toLocaleString()}</td>
                     <td colSpan={2} />
@@ -556,22 +615,28 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
               <thead>
                 <tr style={{ background: "#156454", color: "#ffffff", textAlign: "left" }}>
                   <th style={{ padding: "9px 12px" }}>Region</th>
+                  <th style={{ padding: "9px 12px", textAlign: "center" }}>Total SO</th>
                   <th style={{ padding: "9px 12px", textAlign: "center" }}>SO Checked In</th>
                   <th style={{ padding: "9px 12px", textAlign: "center" }}>On Plan (516)</th>
                   <th style={{ padding: "9px 12px", textAlign: "center" }}>Wrong Plan</th>
+                  <th style={{ padding: "9px 12px", textAlign: "center" }}>AL</th>
+                  <th style={{ padding: "9px 12px", textAlign: "center" }}>No Check-In</th>
                   <th style={{ padding: "9px 12px", textAlign: "center" }}>On Plan %</th>
                   <th style={{ padding: "9px 12px", textAlign: "center" }}>Total Outlet Visit</th>
                 </tr>
               </thead>
               <tbody>
                 {kpis.summaryRows.map((rg, i) => {
-                  const pct = rg.total_so ? ((rg.on_plan / rg.total_so) * 100).toFixed(1) : "0.0";
+                  const pct = rg.checked_in ? ((rg.on_plan / rg.checked_in) * 100).toFixed(1) : "0.0";
                   return (
                     <tr key={rg.region} style={{ borderBottom: "1px solid #eef2f7", background: i % 2 === 0 ? "#ffffff" : "#f8fafc" }}>
                       <td style={{ padding: "8px 12px", fontWeight: 800, color: "#156454" }}>{rg.region}</td>
                       <td style={{ padding: "8px 12px", textAlign: "center", fontWeight: 700 }}>{rg.total_so}</td>
+                      <td style={{ padding: "8px 12px", textAlign: "center", fontWeight: 700 }}>{rg.checked_in}</td>
                       <td style={{ padding: "8px 12px", textAlign: "center", fontWeight: 800, color: "#15803d" }}>{rg.on_plan}</td>
                       <td style={{ padding: "8px 12px", textAlign: "center", fontWeight: 800, color: rg.wrong_plan > 0 ? "#dc2626" : "#64748b" }}>{rg.wrong_plan}</td>
+                      <td style={{ padding: "8px 12px", textAlign: "center", fontWeight: 800, color: rg.al_count > 0 ? "#b45309" : "#64748b" }}>{rg.al_count}</td>
+                      <td style={{ padding: "8px 12px", textAlign: "center", fontWeight: 600, color: "#64748b" }}>{rg.no_checkin}</td>
                       <td style={{ padding: "8px 12px", textAlign: "center" }}>
                         <span style={{ padding: "2px 8px", borderRadius: 999, fontSize: 11.5, fontWeight: 800, background: Number(pct) >= 80 ? "#dcfce7" : "#fef3c7", color: Number(pct) >= 80 ? "#15803d" : "#92400e" }}>
                           {pct}%
@@ -587,8 +652,11 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
                   <tr style={{ background: "#e7f5f0", fontWeight: 800, color: "#0f2b46", borderTop: "2px solid #156454" }}>
                     <td style={{ padding: "9px 12px" }}>Grand Total</td>
                     <td style={{ padding: "9px 12px", textAlign: "center" }}>{kpis.total}</td>
+                    <td style={{ padding: "9px 12px", textAlign: "center" }}>{kpis.checkedIn}</td>
                     <td style={{ padding: "9px 12px", textAlign: "center", color: "#15803d" }}>{kpis.onPlan}</td>
                     <td style={{ padding: "9px 12px", textAlign: "center", color: "#dc2626" }}>{kpis.wrongPlan}</td>
+                    <td style={{ padding: "9px 12px", textAlign: "center", color: "#b45309" }}>{kpis.alCount}</td>
+                    <td style={{ padding: "9px 12px", textAlign: "center", color: "#64748b" }}>{kpis.noCheckin}</td>
                     <td style={{ padding: "9px 12px", textAlign: "center", color: "#156454" }}>{kpis.pct}%</td>
                     <td style={{ padding: "9px 12px", textAlign: "center" }}>{kpis.visits.toLocaleString()}</td>
                   </tr>

@@ -1178,9 +1178,10 @@ async function handleCommand(env, msg, text, atTs) {
       const caption =
         `📊 <b>Priority 516 Commune Check-In Report (${escapeHtml(formatDmyFromIso(dayIso))}${regFilter ? ` · ${escapeHtml(regFilter)}` : ""})</b>\n` +
         `របាយការណ៍ Check-In ឃុំអាទិភាព 516\n\n` +
-        `👥 SO Checked In: <b>${exportData.total_so}</b>\n` +
+        `👥 Total SO: <b>${exportData.total_so}</b> (Checked In: <b>${exportData.checked_in_so || 0}</b>)\n` +
         `✅ On Plan (516): <b>${exportData.on_plan}</b> (${exportData.on_plan_pct}%)\n` +
         `❌ Wrong Plan: <b>${exportData.wrong_plan}</b>\n` +
+        `🏖 AL: <b>${exportData.al_count || 0}</b> | ⏳ No Check-In: <b>${exportData.no_checkin_so || 0}</b>\n` +
         `📍 Total Outlet Visit: <b>${exportData.total_visits}</b>`;
 
       const token = env.TELEGRAM_BOT_TOKEN;
