@@ -2,6 +2,7 @@
 
 import {
   addDaysIso,
+  annualLeaveRosterRow,
   daysBetweenIso,
   EXCLUDED_CHAT_IDS,
   formatDateDMY,
@@ -15,6 +16,7 @@ import {
   nowIctDate,
   parseIctTimestamp,
   parseJson,
+  readAnnualLeaveRows,
   weekdayPy,
 } from "./db.js";
 import {
@@ -128,7 +130,7 @@ export async function handleDashboardSnapshot(request, env) {
     rosterRes,
     pinsRes,
     formsRes,
-    leavesRes,
+    leaveRows,
     missingRes,
     planDatesState,
     planTargetsState,
@@ -143,7 +145,7 @@ export async function handleDashboardSnapshot(request, env) {
     rangeDays <= 2
       ? db.prepare(`SELECT chat, mid, uid, at, kind, json_extract(data, '$.text') AS txt FROM so_events_v1 WHERE kind IN ('photo','form') AND at >= ? AND at < ?${groupFilter} ORDER BY at, mid`).bind(startTs, endTs, ...scope).all()
       : Promise.resolve({ results: [] }),
-    db.prepare("SELECT employee, uid, name, region, dealer, position, source, start, end FROM so_leave_v1 WHERE start < ? AND end > ? ORDER BY recorded_at DESC, id DESC").bind(endTs, startTs).all(),
+    readAnnualLeaveRows(db, startTs, endTs),
     db.prepare(`SELECT id, chat, uid, start, end, reason, reason_at, person FROM so_missing_v1 WHERE start >= ? AND start < ? AND alert_mid IS NOT NULL${groupFilter} ORDER BY start DESC, id DESC`).bind(startTs, endTs, ...scope).all(),
     channel === GT ? getState(db, "plan_dates", {}) : Promise.resolve({}),
     readPlanTargetsForDate(db, keys, selected),
@@ -358,10 +360,10 @@ export async function handleDashboardSnapshot(request, env) {
   // Leaves + 16:00 PM ICT Auto AL
   const leaves = [];
   const leaveSeen = new Set();
-  for (const lv of leavesRes.results || []) {
-    const r = rosterByUid.get(Number(lv.uid)) || (channel === GT ? rosterByEmp.get(String(lv.employee || "").trim()) : null);
+  for (const lv of leaveRows) {
+    const r = annualLeaveRosterRow(lv, rosterByUid, channel === GT ? rosterByEmp : null);
     if (!r) continue;
-    const lk = `${r.employee_id}:${lv.start}`;
+    const lk = `${r.employee_id || r.telegram_id}:${lv.start}`;
     if (leaveSeen.has(lk)) continue;
     leaveSeen.add(lk);
     leaves.push({

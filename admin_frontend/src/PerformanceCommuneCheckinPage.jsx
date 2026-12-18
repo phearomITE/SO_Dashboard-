@@ -28,19 +28,7 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState("");
   const [rosterMap, setRosterMap] = useState({ byFull: new Map(), byName: new Map() });
-  const [alMap, setAlMap] = useState({ byEmp: new Map(), byName: new Map() });
-  const [payload, setPayload] = useState({
-    date: todayIctIso(),
-    total_so: 0,
-    on_plan: 0,
-    wrong_plan: 0,
-    al_count: 0,
-    no_checkin_so: 0,
-    on_plan_pct: 0,
-    total_visits: 0,
-    rows: [],
-    summary_by_region: [],
-  });
+  const [rows, setRows] = useState([]);
 
   // Load Master Sale GT roster once to guarantee Employees ID even on KV-cached responses
   useEffect(() => {
@@ -73,42 +61,15 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
     setLoading(true);
     setError("");
     const qs = new URLSearchParams({ date });
-    const alQs = new URLSearchParams({ start: date, end: date });
-    Promise.all([
-      sessionFetch(`/api/v1/admin/performance/commune-checkin?${qs.toString()}`).then(async (res) => {
+    setRows([]);
+    sessionFetch(`/api/v1/admin/performance/commune-checkin?${qs.toString()}`)
+      .then(async (res) => {
         const d = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(d.detail || `Failed to load (${res.status})`);
         return d;
-      }),
-      sessionFetch(`/api/v1/admin/al?${alQs.toString()}`)
-        .then((res) => (res.ok ? res.json() : null))
-        .catch(() => null),
-    ])
-      .then(([d, alData]) => {
-        if (!active) return;
-        const byEmp = new Map();
-        const byName = new Map();
-        for (const it of alData?.items || []) {
-          if (it?.status_kind !== "on_leave") continue;
-          const label = it.sources ? `${it.leave_status || "AL"} (${it.sources})` : it.leave_status || "AL";
-          const emp = String(it.employee_id || "").trim().toUpperCase();
-          const nm = normPersonKey(it.real_name);
-          if (emp && !byEmp.has(emp)) byEmp.set(emp, label);
-          if (nm && !byName.has(nm)) byName.set(nm, label);
-        }
-        setAlMap({ byEmp, byName });
-        setPayload({
-          date: d.date || date,
-          total_so: Number(d.total_so || 0),
-          on_plan: Number(d.on_plan || 0),
-          wrong_plan: Number(d.wrong_plan || 0),
-          al_count: Number(d.al_count || 0),
-          no_checkin_so: Number(d.no_checkin_so || 0),
-          on_plan_pct: Number(d.on_plan_pct || 0),
-          total_visits: Number(d.total_visits || 0),
-          rows: Array.isArray(d.rows) ? d.rows : [],
-          summary_by_region: Array.isArray(d.summary_by_region) ? d.summary_by_region : [],
-        });
+      })
+      .then((d) => {
+        if (active) setRows(Array.isArray(d.rows) ? d.rows : []);
       })
       .catch((err) => {
         if (active) setError(err.message || "Failed to load Commune First Check-In data.");
@@ -122,7 +83,7 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
   }, [date]);
 
   const enrichedRows = useMemo(() => {
-    return payload.rows.map((r) => {
+    return rows.map((r) => {
       const existing = String(r.employee_id || "").trim();
       const nameKey = normPersonKey(r.sale_name);
       const reg = String(r.region || "").trim().toUpperCase();
@@ -131,25 +92,13 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
         existing && existing !== "—"
           ? existing
           : rosterMap.byFull.get(`${reg}|${dlr}|${nameKey}`) || rosterMap.byName.get(nameKey) || "";
-      const empUpper = empId.trim().toUpperCase();
-
-      let nextStatus = r.status;
-      let nextReason = r.reason || "";
-      if (nextStatus === "No Check-In" && Number(r.outlet_visit || 0) === 0) {
-        const alLabel = (empUpper && alMap.byEmp.get(empUpper)) || (nameKey && alMap.byName.get(nameKey)) || "";
-        if (alLabel) {
-          nextStatus = "AL";
-          if (!nextReason) nextReason = alLabel;
-        }
-      }
       return {
         ...r,
         employee_id: empId || r.employee_id,
-        status: nextStatus,
-        reason: nextReason,
+        annual_leave: r.annual_leave ?? (r.status === "AL" ? "AL" : ""),
       };
     });
-  }, [payload.rows, rosterMap, alMap]);
+  }, [rows, rosterMap]);
 
   const filterOpts = useMemo(() => {
     const regions = new Set();
@@ -177,9 +126,10 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
     return enrichedRows.filter((r) => {
       if (regionFilter !== "ALL" && r.region !== regionFilter) return false;
       if (dealerFilter !== "ALL" && r.dealer !== dealerFilter) return false;
-      if (statusFilter !== "ALL" && r.status !== statusFilter) return false;
+      if (statusFilter === "AL" && !r.annual_leave) return false;
+      if (statusFilter !== "ALL" && statusFilter !== "AL" && r.status !== statusFilter) return false;
       if (q) {
-        const hay = `${r.region} ${r.dealer} ${r.employee_id || ""} ${r.sale_name} ${r.commune_first_check} ${r.status} ${r.reason || ""}`.toLowerCase();
+        const hay = `${r.region} ${r.dealer} ${r.employee_id || ""} ${r.sale_name} ${r.commune_first_check} ${r.status} ${r.annual_leave} ${r.reason || ""}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -197,8 +147,8 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
       visits += Number(r.outlet_visit || 0);
       if (r.status === "On Plan") onPlan += 1;
       else if (r.status === "Wrong Plan") wrongPlan += 1;
-      else if (r.status === "AL") alCount += 1;
-      else noCheckin += 1;
+      else if (r.status === "No Check-In") noCheckin += 1;
+      if (r.annual_leave) alCount += 1;
       let rg = regMap.get(r.region);
       if (!rg) {
         rg = { region: r.region, total_so: 0, checked_in: 0, on_plan: 0, wrong_plan: 0, al_count: 0, no_checkin: 0, outlet_visit: 0 };
@@ -206,15 +156,14 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
       }
       rg.total_so += 1;
       rg.outlet_visit += Number(r.outlet_visit || 0);
+      if (r.annual_leave) rg.al_count += 1;
       if (r.status === "On Plan") {
         rg.on_plan += 1;
         rg.checked_in += 1;
       } else if (r.status === "Wrong Plan") {
         rg.wrong_plan += 1;
         rg.checked_in += 1;
-      } else if (r.status === "AL") {
-        rg.al_count += 1;
-      } else {
+      } else if (r.status === "No Check-In") {
         rg.no_checkin += 1;
       }
     }
@@ -273,7 +222,7 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
           { v: r.first_time_checkin || "—", bg, color: "#334155", align: "center" },
           { v: r.commune_first_check || "—", bg, color: "#0F2B46" },
           {
-            v: r.status || "—",
+            v: r.annual_leave && !isAl ? `${r.status} · AL` : r.status || "—",
             bg: isOn ? "#DCFCE7" : isWrong ? "#FEE2E2" : isAl ? "#FEF3C7" : "#F1F5F9",
             color: isOn ? "#15803D" : isWrong ? "#B91C1C" : isAl ? "#B45309" : "#64748B",
             bold: true,
@@ -582,6 +531,14 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
                           >
                             {r.status}
                           </span>
+                          {r.annual_leave && !isAl && (
+                            <span
+                              title={r.annual_leave}
+                              style={{ marginInlineStart: 4, padding: "3px 8px", borderRadius: 999, fontSize: 11.5, fontWeight: 800, background: "#fef3c7", color: "#b45309" }}
+                            >
+                              AL
+                            </span>
+                          )}
                         </td>
                         <td style={{ padding: "8px 12px", color: r.reason ? "#0f2b46" : "#94a3b8", maxWidth: 260 }}>
                           {r.reason || "—"}

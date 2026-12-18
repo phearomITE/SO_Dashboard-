@@ -174,6 +174,18 @@ export function isAutoAlActive(targetDayIso, nowD = nowIctDate()) {
   return false;
 }
 
+export async function readAnnualLeaveRows(db, start, end) {
+  const { results } = await db
+    .prepare("SELECT employee, uid, source, start, end FROM so_leave_v1 WHERE start < ? AND end > ? ORDER BY recorded_at DESC, id DESC")
+    .bind(end, start)
+    .all();
+  return results || [];
+}
+
+export function annualLeaveRosterRow(leave, rosterByUid, rosterByEmp) {
+  return rosterByUid.get(Number(leave.uid)) || rosterByEmp?.get(String(leave.employee || "").trim());
+}
+
 export function parseJson(str, fallback = {}) {
   if (str == null) return fallback;
   if (typeof str === "object") return str;

@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { handleAdminRoutes } from "../cloudflare_worker/src/api_admin.js";
-import { handleDashboardRoutes, handleDashboardSnapshot } from "../cloudflare_worker/src/api_dashboard.js";
+import { clearSnapshotCache, handleDashboardRoutes, handleDashboardSnapshot } from "../cloudflare_worker/src/api_dashboard.js";
 import worker from "../cloudflare_worker/src/index.js";
 import { replayKvQueuedEvents, runMissReportTick } from "../cloudflare_worker/src/cron.js";
 import { isEarlyFinish, putState } from "../cloudflare_worker/src/db.js";
@@ -60,6 +60,63 @@ test("Early Finish is strict at 5 PM and starts after 5 PM on the current day", 
   assert.equal(isEarlyFinish("17:00:00", "2026-11-03", "2026-11-04", "08:00"), false);
   assert.equal(isEarlyFinish("16:59", "2026-11-04", "2026-11-04", "16:59"), false);
   assert.equal(isEarlyFinish("16:59", "2026-11-04", "2026-11-04", "17:00"), true);
+});
+
+test("Map GT and Commune First Check count recorded leave even when the employee checks in", async t => {
+  const date = "2026-12-22";
+  const clock = t.mock.method(Date, "now", () => Date.parse(`${date}T08:59:00Z`));
+  const { db, raw } = makeDb();
+  t.after(() => raw.close());
+  raw.exec(`
+    INSERT INTO so_roster_v1 (employee, uid, name, region, dealer, position) VALUES
+      ('E101',101,'First SO','R1','CA1','SO'),
+      ('E102',102,'Second SO','R2','KDL1','SS'),
+      ('E103',103,'Third SO','R2','KDL1','SO'),
+      ('E104',104,'Fourth SO','R2','KDL1','SO');
+    INSERT INTO so_leave_v1 (chat, uid, employee, start, end, recorded_at) VALUES
+      (-1001,101,'E104','${date} 13:00:00','${date} 17:00:00','${date} 08:10:00'),
+      (-1001,101,'E101','${date} 08:00:00','${date} 12:00:00','${date} 08:00:00'),
+      (-1002,999,'E102','${date} 08:00:00','${date} 12:00:00','${date} 08:00:00'),
+      (-1002,104,'E104','2026-12-21 15:00:00','${date} 00:00:00','2026-12-21 14:00:00');
+    INSERT INTO so_events_v1 (chat, mid, uid, at, kind, data) VALUES
+      (-1001,1,101,'${date} 08:40:00','pin','{"lat":12.5,"lon":104.7}'),
+      (-1002,2,104,'${date} 09:00:00','pin','{"lat":12.5,"lon":104.7,"sales_channel":"horeca"}');
+  `);
+  const env = { DB: db };
+  const path = "/api/v1/admin/performance/commune-checkin";
+  const snapshot = async () => (await handleDashboardSnapshot(
+    new Request(`${base}/api/v1/dashboard/snapshot?day=${date}`), env
+  )).json();
+  const report = async (suffix = "") => (await handleAdminRoutes(
+    new Request(`${base}${path}${suffix}?date=${date}`), env, path + suffix
+  ));
+  const checkCounts = async expected => {
+    const map = await snapshot();
+    const data = await (await report()).json();
+    const employeeIds = new Set(map.leaves.map(r => r.employee_id));
+    assert.equal(employeeIds.size, expected);
+    assert.equal(data.al_count, expected);
+    assert.deepEqual(data.rows.filter(r => r.annual_leave).map(r => r.employee_id).sort(), [...employeeIds].sort());
+    assert.equal(data.summary_by_region.reduce((sum, region) => sum + region.al_count, 0), expected);
+    return data;
+  };
+
+  const morning = await checkCounts(2);
+  assert.equal(morning.rows[0].status, "Wrong Plan");
+  assert.equal(morning.rows.find(row => row.employee_id === "E102").status, "AL");
+  assert.equal(morning.checked_in_so, 1);
+  assert.equal(morning.no_checkin_so, 2);
+  assert.equal(morning.summary_by_region[0].al_count, 1);
+  const res = await report("/export");
+  const book = XLSX.read(Buffer.from(await res.arrayBuffer()), { type: "buffer" });
+  const detail = XLSX.utils.sheet_to_json(book.Sheets[book.SheetNames[0]], { header: 1 });
+  assert.equal(detail.find(row => row[2] === "E101")[7], "Wrong Plan · AL");
+
+  clock.mock.mockImplementation(() => Date.parse(`${date}T09:00:00Z`));
+  await clearSnapshotCache(env);
+  const afternoon = await checkCounts(4);
+  assert.equal(afternoon.rows.find(row => row.employee_id === "E103").annual_leave, "Auto AL (16:00 ICT)");
+  assert.equal(afternoon.no_checkin_so, 0);
 });
 
 test("Reason Summary counts late starts and early finishes once per employee per ICT day", async t => {

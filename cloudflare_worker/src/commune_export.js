@@ -3,16 +3,18 @@
 
 import {
   addDaysIso,
+  annualLeaveRosterRow,
   EXCLUDED_CHAT_IDS,
   getStatesByPrefix,
   isAutoAlActive,
   isTestGroup,
   nowIctDate,
   parseJson,
+  readAnnualLeaveRows,
   weekdayPy,
 } from "./db.js";
 import { escapeHtml, isCambodiaCoord, normalizePosition } from "./rules.js";
-import { horecaGroupInfo } from "./sales_channel.js";
+import { eventSalesChannel, GT, HORECA, HORECA_GROUP_PREFIX } from "./sales_channel.js";
 
 function escXml(s) {
   return String(s ?? "")
@@ -170,7 +172,7 @@ export async function buildCommuneExportData(db, dayIso, priorityIndex, regionFi
   const dayEnd = `${addDaysIso(dayIso, 1)} 00:00:00`;
   const regWant = String(regionFilter || "").trim().toUpperCase();
 
-  const [evRes, rosterRes, grpRes, leavesRes, reasonStates] = await Promise.all([
+  const [evRes, rosterRes, grpRes, leaveRows, reasonStates, horecaGroups] = await Promise.all([
     db
       .prepare(
         `SELECT
@@ -181,49 +183,32 @@ export async function buildCommuneExportData(db, dayIso, priorityIndex, regionFi
            COALESCE(json_extract(data, '$.lat'), '') AS lat,
            COALESCE(json_extract(data, '$.lon'), '') AS lon,
            COALESCE(json_extract(data, '$.person.employee'), '') AS emp,
+           json_extract(data, '$.person.position') AS position,
+           json_extract(data, '$.sales_channel') AS sales_channel,
+           json_extract(data, '$.telegram_group_title') AS telegram_group_title,
            COALESCE(json_extract(data, '$.geo.commune_code'), '') AS com_code,
            COALESCE(json_extract(data, '$.geo.province'), '') AS province,
            COALESCE(json_extract(data, '$.geo.commune'), '') AS commune
          FROM so_events_v1
          WHERE kind = 'pin' AND at >= ? AND at < ?
-           AND (json_extract(data, '$.sales_channel') IS NULL OR json_extract(data, '$.sales_channel') = 'gt')
+           AND COALESCE(json_extract(data, '$.sales_channel'), 'gt') <> 'horeca'
          ORDER BY at ASC, mid ASC`
       )
       .bind(dayStart, dayEnd)
       .all(),
     db
-      .prepare("SELECT uid, employee, name, region, dealer, position FROM so_roster_v1 WHERE active = 1 ORDER BY region, dealer, name")
+      .prepare("SELECT uid, employee, name, region, dealer, position FROM so_roster_v1 WHERE active = 1 ORDER BY region, dealer, name, employee")
       .all()
       .catch(() => ({ results: [] })),
     db
       .prepare("SELECT id, code, title, active FROM so_groups_v1")
       .all()
       .catch(() => ({ results: [] })),
-    db
-      .prepare("SELECT employee, uid, start, end, source FROM so_leave_v1 WHERE start < ? AND end > ?")
-      .bind(dayEnd, dayStart)
-      .all()
-      .catch(() => ({ results: [] })),
+    readAnnualLeaveRows(db, dayStart, dayEnd),
     getStatesByPrefix(db, `wrong_516_ask:${dayIso}:`).catch(() => ({})),
+    getStatesByPrefix(db, HORECA_GROUP_PREFIX),
   ]);
 
-  const alEmpInfo = new Map();
-  const alUidInfo = new Map();
-  for (const lv of leavesRes.results || []) {
-    const e = String(lv.employee || "").trim().toUpperCase();
-    const u = lv.uid ? String(lv.uid).trim() : "";
-    const hrS = Number(String(lv.start || "").slice(11, 13) || 0);
-    const hrE = Number(String(lv.end || "").slice(11, 13) || 0);
-    const lvLabel =
-      String(lv.start || "").slice(0, 10) < String(lv.end || "").slice(0, 10) || (hrS === 0 && hrE === 0)
-        ? "AL Full Day"
-        : hrS < 12 && hrE <= 13
-          ? "AL Morning"
-          : "AL Afternoon";
-    const info = lv.source ? `${lvLabel} (${lv.source})` : lvLabel;
-    if (e && !alEmpInfo.has(e)) alEmpInfo.set(e, info);
-    if (u && !alUidInfo.has(u)) alUidInfo.set(u, info);
-  }
   const autoAlNow = isAutoAlActive(dayIso, nowIctDate()) && weekdayPy(dayIso) < 5;
 
   const reasonByEmp = new Map();
@@ -238,64 +223,90 @@ export async function buildCommuneExportData(db, dayIso, priorityIndex, regionFi
   }
 
   const excludedChats = new Set(EXCLUDED_CHAT_IDS);
+  const groupById = new Map();
   for (const g of grpRes.results || []) {
-    if (isTestGroup(g.title, g.code) || horecaGroupInfo(g.title, g.code)) {
-      excludedChats.add(Number(g.id));
-    }
+    groupById.set(Number(g.id), g);
+    if (isTestGroup(g.title, g.code)) excludedChats.add(Number(g.id));
+  }
+  for (const g of Object.values(horecaGroups)) {
+    if (!g.id) continue;
+    const id = Number(g.id);
+    groupById.set(id, { ...groupById.get(id), ...g, sales_channel: HORECA });
   }
 
   // Exact same active GT Roster (SO/SS) used by Reason Summary & Master Sale GT
   const rosterByEmp = new Map();
   const rosterByUid = new Map();
-  const bySale = new Map();
+  const rosterBySale = new Map();
 
   for (const r of rosterRes.results || []) {
     const pos = normalizePosition(r.position);
     if (pos !== "SO" && pos !== "SS") continue;
-    const region = String(r.region || "").trim().toUpperCase();
+    const region = String(r.region || "").trim().toUpperCase() || "—";
     const dealer = String(r.dealer || "").trim().toUpperCase();
-    if (!region) continue;
-    if (regWant && region !== regWant) continue;
-    const empKey = String(r.employee || "").trim().toUpperCase();
-    const uidKey = r.uid ? String(r.uid).trim() : "";
+    const empKey = String(r.employee || "").trim();
+    const uidKey = Number(r.uid) || 0;
     const saleKey = empKey || (uidKey ? `UID:${uidKey}` : `${region}|${dealer}|${r.name || ""}`);
     const norm = {
       key: saleKey,
       employee: empKey,
       uid: uidKey,
+      position: pos,
       region,
       dealer: dealer || "—",
       sale_name: String(r.name || empKey || uidKey || "SO").trim(),
     };
     if (empKey) rosterByEmp.set(empKey, norm);
     if (uidKey && !rosterByUid.has(uidKey)) rosterByUid.set(uidKey, norm);
-    if (!bySale.has(saleKey)) {
-      const capReason = (empKey && reasonByEmp.get(empKey)) || (uidKey && reasonByUid.get(uidKey)) || "";
-      const leaveInfo = (empKey && alEmpInfo.get(empKey)) || (uidKey && alUidInfo.get(uidKey)) || "";
-      const isAl = Boolean(leaveInfo) || autoAlNow;
-      bySale.set(saleKey, {
-        region: norm.region,
-        dealer: norm.dealer,
-        employee_id: norm.employee || "—",
-        sale_name: norm.sale_name,
-        outlet_visit: 0,
-        first_time_checkin: "—",
-        commune_first_check: "—",
-        status: isAl ? "AL" : "No Check-In",
-        reason: capReason || (leaveInfo || (autoAlNow ? "Auto AL (16:00 ICT)" : "")),
-      });
-    }
+    if (!rosterBySale.has(saleKey)) rosterBySale.set(saleKey, norm);
   }
 
+  const leaveBySale = new Map();
+  for (const lv of leaveRows) {
+    const ros = annualLeaveRosterRow(lv, rosterByUid, rosterByEmp);
+    if (!ros || leaveBySale.has(ros.key)) continue;
+    const hrS = Number(String(lv.start).slice(11, 13));
+    const hrE = Number(String(lv.end).slice(11, 13));
+    const fullDay = String(lv.start).slice(0, 10) < String(lv.end).slice(0, 10) || (hrS === 0 && hrE === 0);
+    const label = fullDay ? "AL Full Day" : hrS < 12 && hrE <= 13 ? "AL Morning" : "AL Afternoon";
+    leaveBySale.set(ros.key, lv.source ? `${label} (${lv.source})` : label);
+  }
+
+  const bySale = new Map();
+  for (const norm of rosterBySale.values()) {
+    if (regWant && norm.region !== regWant) continue;
+    bySale.set(norm.key, {
+      region: norm.region,
+      dealer: norm.dealer,
+      employee_id: norm.employee || "—",
+      sale_name: norm.sale_name,
+      outlet_visit: 0,
+      first_time_checkin: "—",
+      commune_first_check: "—",
+      status: "No Check-In",
+      annual_leave: leaveBySale.get(norm.key) || "",
+      reason: reasonByEmp.get(norm.employee.toUpperCase()) || reasonByUid.get(String(norm.uid)) || "",
+    });
+  }
+
+  const checkedEmps = new Set();
+  const checkedUids = new Set();
   for (const ev of evRes.results || []) {
-    if (excludedChats.has(Number(ev.chat))) continue;
+    const chat = Number(ev.chat);
+    const group = groupById.get(chat);
+    if (excludedChats.has(chat) || isTestGroup(group?.title, group?.code) || eventSalesChannel(ev, group) !== GT) continue;
     const lat = Number(ev.lat);
     const lon = Number(ev.lon);
     if (!isCambodiaCoord(lat, lon)) continue;
 
-    const empKey = String(ev.emp || "").trim().toUpperCase();
-    const uidKey = ev.uid ? String(ev.uid).trim() : "";
-    const ros = (empKey && rosterByEmp.get(empKey)) || (uidKey && rosterByUid.get(uidKey)) || null;
+    const byUid = rosterByUid.get(Number(ev.uid));
+    const pos = normalizePosition(byUid?.position || ev.position || "SO");
+    if (pos === "HEAD OF SALES" || pos === "AREA SALES MANAGER") continue;
+    if (autoAlNow) {
+      checkedEmps.add(byUid?.employee || String(ev.emp || ""));
+      checkedUids.add(Number(ev.uid));
+    }
+    const ros = byUid || rosterByEmp.get(String(ev.emp || "").trim());
     if (!ros) continue; // Ignore non-roster / SA / unregistered users (eliminates "Other" region & visit mismatch)
 
     const rec = bySale.get(ros.key);
@@ -305,13 +316,19 @@ export async function buildCommuneExportData(db, dayIso, priorityIndex, regionFi
       rec.commune_first_check = String(ev.commune || "").trim() || "Unknown";
       const onPlan = isCommuneInPriority516(priorityIndex, ev.com_code, ev.province, ev.commune);
       rec.status = onPlan ? "On Plan" : "Wrong Plan";
-      // Clear auto-AL/leave default label once the SO actually checks in
-      const empKeyUp = ros.employee;
-      const uidKeyStr = ros.uid;
-      const wrongReason = (empKeyUp && reasonByEmp.get(empKeyUp)) || (uidKeyStr && reasonByUid.get(uidKeyStr)) || "";
-      rec.reason = wrongReason;
     }
     rec.outlet_visit += 1;
+  }
+
+  for (const [key, r] of bySale) {
+    const ros = rosterBySale.get(key);
+    if (!r.annual_leave && autoAlNow && !checkedEmps.has(ros.employee) && !checkedUids.has(ros.uid)) {
+      r.annual_leave = "Auto AL (16:00 ICT)";
+    }
+    if (r.status === "No Check-In" && r.annual_leave) {
+      r.status = "AL";
+      if (!r.reason) r.reason = r.annual_leave;
+    }
   }
 
   const rows = [...bySale.values()].sort((a, b) => {
@@ -332,15 +349,14 @@ export async function buildCommuneExportData(db, dayIso, priorityIndex, regionFi
 
   for (const r of rows) {
     totalVisits += r.outlet_visit;
+    if (r.annual_leave) alCount += 1;
     if (r.status === "On Plan") {
       onPlanCount += 1;
       checkedInCount += 1;
     } else if (r.status === "Wrong Plan") {
       wrongPlanCount += 1;
       checkedInCount += 1;
-    } else if (r.status === "AL") {
-      alCount += 1;
-    } else {
+    } else if (r.status === "No Check-In") {
       noCheckinCount += 1;
     }
 
@@ -351,15 +367,14 @@ export async function buildCommuneExportData(db, dayIso, priorityIndex, regionFi
     }
     rg.total_so += 1;
     rg.outlet_visit += r.outlet_visit;
+    if (r.annual_leave) rg.al_count += 1;
     if (r.status === "On Plan") {
       rg.on_plan += 1;
       rg.checked_in += 1;
     } else if (r.status === "Wrong Plan") {
       rg.wrong_plan += 1;
       rg.checked_in += 1;
-    } else if (r.status === "AL") {
-      rg.al_count += 1;
-    } else {
+    } else if (r.status === "No Check-In") {
       rg.no_checkin += 1;
     }
   }
@@ -584,7 +599,7 @@ function buildDetailSheetXml(data) {
         cNum(`E${rn}`, r.outlet_visit, sN) +
         cStr(`F${rn}`, r.first_time_checkin, sC) +
         cStr(`G${rn}`, r.commune_first_check, sL) +
-        cStr(`H${rn}`, r.status, sSt) +
+        cStr(`H${rn}`, r.annual_leave && r.status !== "AL" ? `${r.status} · AL` : r.status, sSt) +
         cStr(`I${rn}`, r.reason || "", sL) +
         `</row>`
     );
@@ -623,7 +638,7 @@ function buildDetailSheetXml(data) {
     <col min="5" max="5" width="14" customWidth="1"/>
     <col min="6" max="6" width="20" customWidth="1"/>
     <col min="7" max="7" width="26" customWidth="1"/>
-    <col min="8" max="8" width="16" customWidth="1"/>
+    <col min="8" max="8" width="20" customWidth="1"/>
     <col min="9" max="9" width="32" customWidth="1"/>
   </cols>
   <sheetData>${rowsXml.join("")}</sheetData>
