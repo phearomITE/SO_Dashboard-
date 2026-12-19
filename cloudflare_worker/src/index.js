@@ -12,9 +12,9 @@ import {
 } from "./api_dashboard.js";
 import { handleAdminRoutes } from "./api_admin.js";
 import { handleGpRoutes } from "./api_gp.js";
-import { flushD1Usage, instrumentD1, isReadSaverActive, syncQuotaGuardCache } from "./db.js";
+import { addDaysIso, flushD1Usage, formatIctDate, instrumentD1, isReadSaverActive, parseJson, syncQuotaGuardCache } from "./db.js";
 import { buildOpenApiSpec, renderSwaggerHtml } from "./openapi.js";
-import { dashboardSnapshotPrefix, HORECA, requestSalesChannel } from "./sales_channel.js";
+import { HORECA, requestSalesChannel } from "./sales_channel.js";
 
 function withSecurityHeaders(resp) {
   const headers = new Headers(resp.headers);
@@ -758,51 +758,29 @@ function emptyQuotaFallbackPayload(path, url) {
 }
 
 async function serveWithKvQuotaFallback(request, env, ctx, path, url, handler) {
-  const { exactKey, baseKey } = buildQuotaFallbackKeys(path, url);
+  const { exactKey } = buildQuotaFallbackKeys(path, url);
   const kv = env.SO_CACHE;
   const isGet = request.method.toUpperCase() === "GET";
   const channel = requestSalesChannel(request);
-  const channelBaseKey = channel === HORECA ? `${baseKey}:horeca` : baseKey;
 
   const tryServeKv = async (reason) => {
     if (kv && isGet) {
-      let cached = await kv.get(exactKey).catch(() => null);
-      let sourceTag = "kv-exact";
-      if (!cached && path === "/api/v1/dashboard/snapshot") {
-        const today = new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
-        const start = url.searchParams.get("start") || today;
-        const end = url.searchParams.get("end") || start;
-        const prefix = `${dashboardSnapshotPrefix(channel)}${start}:${end}:`;
-        cached = await kv.get(prefix + today).catch(() => null);
-        sourceTag = "kv-snap";
-        if (!cached) {
-          const snapList = await kv.list({ prefix, limit: 1 }).catch(() => null);
-          const snapKey = snapList?.keys?.[0]?.name;
-          if (snapKey) {
-            cached = await kv.get(snapKey).catch(() => null);
-            if (cached) sourceTag = "kv-snap-hist";
-          }
-        }
-      }
-      if (!cached && channelBaseKey !== exactKey) {
-        cached = await kv.get(channelBaseKey).catch(() => null);
-        if (cached) sourceTag = "kv-base";
-      }
-      if (!cached && channel !== HORECA && path === "/api/v1/admin/roster") {
-        const kvRoster = await kv.get("asset:/static/master-so-roster.json").catch(() => null);
-        if (kvRoster) {
-          try {
-            const list = JSON.parse(kvRoster);
-            cached = JSON.stringify({
-              items: list.map((r) => ({
-                employee_id: String(r.employee || ""), telegram_id: r.uid ? Number(r.uid) : null,
-                real_name: r.name || "", username: "", region: r.region || "", dealer: r.dealer || "",
-                position: r.position || "SO", active: true, source: "excel", status_master: "In Master",
-              })),
-              source: "kv_master_fallback",
-            });
-            sourceTag = "kv-master";
-          } catch {}
+      const raw = await kv.get(exactKey).catch(() => null);
+      // Older Workers cached bundled GT roster files as if they were live responses.
+      let cached = path === "/api/v1/admin/roster" && channel !== HORECA &&
+        (!raw || parseJson(raw)?.source === "kv_master_fallback") ? null : raw;
+      if (!cached && path === "/api/v1/admin/roster" && channel !== HORECA) {
+        const today = formatIctDate();
+        for (const day of [today, addDaysIso(today, -1)]) {
+          const saved = await kv.get(`api_fb:/api/v1/dashboard/snapshot?end=${day}&start=${day}`).catch(() => null);
+          const snapshot = parseJson(saved, null);
+          if (!Array.isArray(snapshot?.roster) || snapshot.channel !== "gt") continue;
+          cached = JSON.stringify({
+            items: snapshot.roster.map(row => ({ ...row, active: true, telegram_group: row.dealer_key || `${row.region}-${row.dealer}` })),
+            source: "map_snapshot",
+            snapshot_as_of: snapshot.snapshot_as_of || null,
+          });
+          break;
         }
       }
       if (cached) {
@@ -812,14 +790,14 @@ async function serveWithKvQuotaFallback(request, env, ctx, path, url, handler) {
             headers: {
               "Content-Type": "application/json; charset=utf-8",
               "Cache-Control": "no-store",
-              "X-Quota-Fallback": `${sourceTag}:${reason}`,
+              "X-Quota-Fallback": `kv-exact:${reason}`,
             },
           })
         );
       }
     }
     if (path === "/api/v1/dashboard/snapshot" || path === "/api/v1/admin/performance" ||
-        path === "/api/v1/admin/plans" || (channel === HORECA && path === "/api/v1/admin/roster")) {
+        path === "/api/v1/admin/plans" || path === "/api/v1/admin/roster") {
       return withSecurityHeaders(new Response(JSON.stringify({
         detail: reason === "d1-daily-limit" ? D1_DAILY_LIMIT : "The database is temporarily unavailable and no saved data matches this page.",
       }), {
@@ -862,12 +840,7 @@ async function serveWithKvQuotaFallback(request, env, ctx, path, url, handler) {
           .text()
           .then((txt) => {
             if (txt && txt.length > 2 && txt.length < 20_000_000) {
-              const p1 = kv.put(exactKey, txt, { expirationTtl: 7 * 86400 }).catch(() => {});
-              const p2 =
-                channelBaseKey !== exactKey && txt.length < 12_000_000
-                  ? kv.put(channelBaseKey, txt, { expirationTtl: 7 * 86400 }).catch(() => {})
-                  : Promise.resolve();
-              return Promise.all([p1, p2]);
+              return kv.put(exactKey, txt, { expirationTtl: 7 * 86400 }).catch(() => {});
             }
           })
           .catch(() => {});
@@ -891,9 +864,10 @@ async function handleAdminWriteWithKvFallback(request, env, path) {
   const bypassQueue =
     !env?.SO_CACHE ||
     ct.includes("multipart/form-data") ||
+    path === "/api/v1/admin/roster" ||
+    path.startsWith("/api/v1/admin/roster/") ||
     path === "/api/v1/admin/plans" ||
     path.startsWith("/api/v1/admin/plans/") ||
-    (requestSalesChannel(request) === HORECA && path.startsWith("/api/v1/admin/roster")) ||
     path === "/api/v1/admin/history-recovery/backfill" ||
     path === "/api/v1/admin/history-recovery/replay-kv";
   if (bypassQueue) {
@@ -1046,7 +1020,7 @@ async function prewarmKvFallbackSlot(env, scheduledTime) {
       const u = new URL(uStr);
       const { exactKey } = buildQuotaFallbackKeys(u.pathname, u);
       const resp = await fn();
-      if (resp && resp.status === 200) {
+      if (u.pathname !== "/api/v1/dashboard/snapshot" && resp?.status === 200 && !resp.headers.has("X-Quota-Fallback")) {
         const txt = await resp.text();
         if (txt && txt.length > 2 && txt.length < 20_000_000) {
           await env.SO_CACHE.put(exactKey, txt, { expirationTtl: 7 * 86400 }).catch(() => {});
@@ -1149,11 +1123,9 @@ export default {
         const channel = String(url.searchParams.get("channel") || "gt").trim().toLowerCase() === "horeca" ? "horeca" : "gt";
         const snapUrl = new URL(`${url.origin}/api/v1/dashboard/snapshot?start=${dayIso}&end=${dayIso}&channel=${channel}`);
         const snapReq = new Request(snapUrl.toString(), { method: "GET" });
-        const snapResp = await serveWithKvQuotaFallback(snapReq, meteredEnv, ctx, "/api/v1/dashboard/snapshot", snapUrl, () =>
-          handleDashboardSnapshot(snapReq, meteredEnv)
-        );
+        const snapResp = await handleDashboardSnapshot(snapReq, meteredEnv);
         const snap = await snapResp.json().catch(() => ({}));
-        const source = snapResp.headers.get("X-Quota-Fallback") === "KV-Cache" ? "cloudflare_kv_cache" : snap.data_source || "cloudflare_d1_live";
+        const source = snap.data_source || "cloudflare_d1_live";
 
         const byKey = new Map();
         const personKey = (obj) => {
@@ -1287,7 +1259,7 @@ export default {
 
       // 3. Dashboard Snapshot & Live Map APIs (auto KV fallback when D1 hits daily limit)
       if (path === "/api/v1/dashboard/snapshot") {
-        return await serveWithKvQuotaFallback(request, meteredEnv, ctx, path, url, () => handleDashboardSnapshot(request, meteredEnv));
+        return withSecurityHeaders(await handleDashboardSnapshot(request, meteredEnv));
       }
       if (path === "/api/v1/dashboard/routes") {
         return await serveWithKvQuotaFallback(request, meteredEnv, ctx, path, url, () => handleDashboardRoutes(request, meteredEnv));
@@ -1315,6 +1287,10 @@ export default {
       }
 
       // 5. Admin APIs (auto KV fallback on GET + KV write-queue on mutations when D1 hits daily limit)
+      if (path === "/api/v1/admin/performance/commune-checkin" ||
+          path === "/api/v1/admin/performance/commune-checkin/export") {
+        if (request.method === "GET") return withSecurityHeaders(await handleAdminRoutes(request, meteredEnv, path));
+      }
       if (path.startsWith("/api/v1/admin/")) {
         if (request.method === "GET") {
           const adminResp = await serveWithKvQuotaFallback(request, meteredEnv, ctx, path, url, () => handleAdminRoutes(request, meteredEnv, path));
@@ -1359,19 +1335,6 @@ export default {
               })
             );
           }
-        }
-        if (kvPath === "/static/dashboard.html" || kvPath === "/dashboard" || kvPath === "/dashboard.html") {
-          try {
-            const upstream = await fetch("https://raw.githubusercontent.com/phearomITE/SO_Dashboard-/main/app/static/dashboard.html", { cf: { cacheTtl: 60, cacheEverything: true } });
-            if (upstream.ok) {
-              return withSecurityHeaders(
-                new Response(request.method === "HEAD" ? null : upstream.body, {
-                  status: 200,
-                  headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache" },
-                })
-              );
-            }
-          } catch {}
         }
       }
       if (meteredEnv.ASSETS) {

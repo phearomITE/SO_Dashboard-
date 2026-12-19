@@ -10,6 +10,7 @@ import { replayKvQueuedEvents, runMissReportTick } from "../cloudflare_worker/sr
 import { isEarlyFinish, putState } from "../cloudflare_worker/src/db.js";
 import { handleTelegramWebhook } from "../cloudflare_worker/src/telegram.js";
 import { parsePlanWorkbookBuffer } from "../admin_frontend/src/planExcelParser.js";
+import { readMasterRosterWorkbook } from "../admin_frontend/src/masterRosterExcel.js";
 
 const require = createRequire(new URL("../admin_frontend/package.json", import.meta.url));
 const XLSX = require("xlsx");
@@ -117,6 +118,87 @@ test("Map GT and Commune First Check count recorded leave even when the employee
   const afternoon = await checkCounts(4);
   assert.equal(afternoon.rows.find(row => row.employee_id === "E103").annual_leave, "Auto AL (16:00 ICT)");
   assert.equal(afternoon.no_checkin_so, 0);
+});
+
+test("GT map and Commune First Check share the saved date and roster when D1 is over quota", async t => {
+  const date = "2026-12-23";
+  const time = Date.parse(`${date}T03:00:00Z`);
+  const clock = t.mock.method(Date, "now", () => time);
+  const { raw, db } = makeDb();
+  t.after(() => raw.close());
+  raw.exec(`
+    INSERT INTO so_roster_v1 (employee, uid, name, region, dealer, position, active) VALUES
+      ('E1',101,'Active One','R5','KTH2','SO',1),
+      ('E2',102,'Active Two','R2','KDL1','SS',1),
+      ('E3',103,'Disabled','R5','KTH2','SO',0);
+    INSERT INTO so_events_v1 (chat, mid, uid, at, kind, data) VALUES
+      (-1001,1,101,'${date} 09:00:00','pin','{"lat":12.5,"lon":104.7,"person":{"employee":"E2"}}'),
+      (-1001,2,401,'${date} 09:10:00','pin','{"lat":12.5,"lon":104.7,"person":{"employee":"E1"}}'),
+      (-1001,3,103,'${date} 09:20:00','pin','{"lat":12.5,"lon":104.7}'),
+      (-1001,4,102,'${date} 09:05:00','pin','{"lat":12.5,"lon":104.7}');
+  `);
+  const values = new Map([
+    ["api_fb:/api/v1/admin/roster", JSON.stringify({ source: "kv_master_fallback", items: [{ employee_id: "STALE" }] })],
+  ]);
+  const SO_CACHE = {
+    async get(key) { return values.get(key) || null; },
+    async put(key, value) { values.set(key, value); },
+    async delete(key) { values.delete(key); },
+  };
+  const ctx = { waitUntil() {} };
+  const fetchRoute = (path, DB = db) => worker.fetch(new Request(base + path), { DB, SO_CACHE }, ctx);
+  const mapPath = `/api/v1/dashboard/snapshot?start=${date}&end=${date}`;
+  const live = await (await fetchRoute(mapPath)).json();
+  assert.equal(live.checkins.length, 4);
+  const performance = await (await fetchRoute(`/api/v1/admin/performance?start=${date}&end=${date}&summary=1`)).json();
+  assert.equal(performance.timeline[0].checkins, 3);
+  for (const [trendField, scopeField] of [
+    ["late_report", "late_after_830"],
+    ["early_finish", "finish_before_5pm"],
+    ["less_20_visit", "less_than_20_visits"],
+  ]) {
+    const expected = performance.timeline[0][trendField];
+    for (const scope of [performance.by_region, performance.by_dealer]) {
+      assert.equal(scope.reduce((sum, row) => sum + row[scopeField], 0), expected);
+    }
+  }
+  assert.equal(performance.by_region.find(row => row.region === "R5").checkins, 2);
+
+  clock.mock.mockImplementation(() => time + 11 * 60_000);
+  const denied = { prepare() { throw new Error("D1 daily row read limit"); } };
+  const map = await (await fetchRoute(mapPath, denied)).json();
+  const report = await (await fetchRoute(`/api/v1/admin/performance/commune-checkin?date=${date}&region=R5`, denied)).json();
+  const r5 = map.checkins.filter(pin => pin.region === "R5" && pin.active_gt_member);
+  assert.equal(report.quota_fallback, true);
+  assert.equal(map.snapshot_as_of, report.snapshot_as_of);
+  assert.equal(report.total_visits, r5.length);
+  assert.equal(report.checked_in_so, new Set(r5.map(pin => pin.employee_id)).size);
+  assert.equal(report.total_so, map.roster.filter(row => row.region === "R5").length);
+  const roster = await (await fetchRoute("/api/v1/admin/roster", denied)).json();
+  assert.deepEqual(roster.items.map(row => row.employee_id), map.roster.map(row => row.employee_id));
+  assert.equal((await fetchRoute("/api/v1/admin/performance/commune-checkin?date=2026-12-24", denied)).status, 503);
+});
+
+test("GT Master Sale imports a populated workbook sheet and validates the whole replacement", async t => {
+  const { raw, db } = makeDb();
+  t.after(() => raw.close());
+  raw.exec("INSERT INTO so_roster_v1 (employee, uid, name, region, dealer, position) VALUES ('OLD',90,'Old','R1','CA1','SO')");
+  const book = XLSX.utils.book_new();
+  const columns = ["Region", "Dealer", "Employee ID", "Sale Name", "Position", "ID Telegram"];
+  XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([columns]), "List_SO");
+  XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([columns, ["R1", "CA1", "0001", "New", "Sales Officer", 100]]), "All SS & SO");
+  const file = new File([XLSX.write(book, { type: "buffer", bookType: "xlsx" })], "master.xlsx");
+  const items = await readMasterRosterWorkbook(file);
+  assert.equal(items[0].employee, "0001");
+  const path = "/api/v1/admin/roster/sync-master";
+  const submit = rows => worker.fetch(new Request(base + path, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ items: rows }),
+  }), { DB: db }, { waitUntil() {} });
+  assert.equal((await submit([...items, ...items])).status, 422);
+  assert.equal(raw.prepare("SELECT active FROM so_roster_v1 WHERE employee='OLD'").get().active, 1);
+  assert.equal((await submit(items)).status, 200);
+  assert.equal(raw.prepare("SELECT active FROM so_roster_v1 WHERE employee='OLD'").get().active, 0);
+  assert.equal(raw.prepare("SELECT position FROM so_roster_v1 WHERE employee='0001'").get().position, "SO");
 });
 
 test("Reason Summary counts late starts and early finishes once per employee per ICT day", async t => {

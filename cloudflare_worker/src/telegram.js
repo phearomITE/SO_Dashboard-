@@ -1171,7 +1171,7 @@ async function handleCommand(env, msg, text, atTs) {
     const regFilter = regMatch ? regMatch[1].toUpperCase() : "";
     try {
       const priorityIdx = await loadPriority516Index(env);
-      const exportData = await buildCommuneExportData(db, dayIso, priorityIdx, regFilter);
+      const exportData = await buildCommuneExportData(env, dayIso, priorityIdx, regFilter);
       const xlsxBytes = buildCommuneXlsxBytes(exportData);
       const fileTag = regFilter ? `${dayIso}_${regFilter}` : dayIso;
       const filename = `Commune_516_Report_${fileTag}.xlsx`;

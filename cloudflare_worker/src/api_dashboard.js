@@ -59,6 +59,37 @@ export async function loadDealers(db) {
 
 const SNAPSHOT_CACHE = new Map();
 
+function savedSnapshotKey(channel, start, end) {
+  const scope = channel === HORECA ? "channel=horeca&" : "";
+  return `api_fb:/api/v1/dashboard/snapshot?${scope}end=${end}&start=${start}`;
+}
+
+function snapshotResponse(snapshot, cache, saved = false) {
+  if (snapshot.channel !== HORECA && !snapshot.active_gt_roster_scope) {
+    const byUid = new Map();
+    const byEmployee = new Map();
+    for (const row of snapshot.roster || []) {
+      if (row.telegram_id && !byUid.has(Number(row.telegram_id))) byUid.set(Number(row.telegram_id), row);
+      if (row.employee_id) byEmployee.set(row.employee_id, row);
+    }
+    const checkins = (snapshot.checkins || []).map(pin => {
+      const member = byUid.get(Number(pin.telegram_id)) || byEmployee.get(pin.employee_id);
+      return member
+        ? { ...pin, active_gt_member: true, employee_id: member.employee_id, region: member.region, dealer: member.dealer }
+        : { ...pin, active_gt_member: false };
+    });
+    snapshot = {
+      ...snapshot,
+      active_gt_roster_scope: true,
+      checkins,
+    };
+  }
+  return jsonResp(saved ? { ...snapshot, data_source: "cloudflare_kv_cache", quota_fallback: true } : snapshot, 200, {
+    "X-Snapshot-Cache": cache,
+    ...(saved ? { "X-Quota-Fallback": "kv-snapshot" } : {}),
+  });
+}
+
 export async function clearSnapshotCache(env, channel = GT, affectedDates = []) {
   SNAPSHOT_CACHE.clear();
   if (env?.SO_CACHE) {
@@ -87,34 +118,42 @@ export async function handleDashboardSnapshot(request, env) {
   const selected = winEnd;
 
   const cacheKey = `${dashboardSnapshotPrefix(channel)}${winStart}:${winEnd}:${todayIso}`;
+  const savedKey = savedSnapshotKey(channel, winStart, winEnd);
   const cacheTtlSec = isReadSaverActive() ? 600 : winEnd >= todayIso ? 300 : 1800;
   const cacheTtlMs = cacheTtlSec * 1000;
   const cached = SNAPSHOT_CACHE.get(cacheKey);
   if (cached && Date.now() - cached.ts < cacheTtlMs) {
-    return new Response(cached.body, {
-      status: 200,
-      headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Snapshot-Cache": "HIT-MEM" },
-    });
+    return snapshotResponse(cached.snapshot, "HIT-MEM");
   }
 
-  // L2: Cloudflare Workers KV Cache (100% shared across ALL isolates even on *.workers.dev!)
-  const kvCacheKey = cacheKey;
+  let savedSnapshot = null;
   if (env.SO_CACHE) {
     try {
-      const kvHit = await env.SO_CACHE.get(kvCacheKey);
-      if (kvHit) {
+      const raw = await env.SO_CACHE.get(savedKey) || await env.SO_CACHE.get(cacheKey);
+      const snapshot = parseJson(raw, null);
+      if (snapshot && (snapshot.channel || GT) === channel && snapshot.start_date === winStart && snapshot.end_date === winEnd) {
+        savedSnapshot = snapshot;
+      }
+      const captured = Date.parse(savedSnapshot?.snapshot_as_of || "");
+      if (Number.isFinite(captured) && Date.now() - captured < cacheTtlMs) {
         if (SNAPSHOT_CACHE.size >= 8) SNAPSHOT_CACHE.clear();
-        SNAPSHOT_CACHE.set(cacheKey, { ts: Date.now(), body: kvHit });
-        return new Response(kvHit, {
-          status: 200,
-          headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Snapshot-Cache": "HIT-KV" },
-        });
+        SNAPSHOT_CACHE.set(cacheKey, { ts: captured, snapshot: savedSnapshot });
+        return snapshotResponse(savedSnapshot, "HIT-KV");
       }
     } catch {
       // Non-fatal
     }
   }
 
+  try {
+    return await buildDashboardSnapshot(env, { db, channel, keys, nowD, todayIso, winStart, winEnd, selected, cacheKey, savedKey });
+  } catch (error) {
+    if (savedSnapshot) return snapshotResponse(savedSnapshot, "SAVED", true);
+    throw error;
+  }
+}
+
+async function buildDashboardSnapshot(env, { db, channel, keys, nowD, todayIso, winStart, winEnd, selected, cacheKey, savedKey }) {
   const startTs = `${winStart} 00:00:00`;
   const endTs = `${addDaysIso(winEnd, 1)} 00:00:00`;
   const rangeDays = daysBetweenIso(winStart, winEnd) + 1;
@@ -246,7 +285,7 @@ export async function handleDashboardSnapshot(request, env) {
     const inferred = channel === HORECA
       ? resolveHorecaRosterItem(horecaRoster, { uid, username: pjson.username, name: pjson.name, region: grp?.region })
       : null;
-    const r = rosterByUid.get(uid) || (channel === HORECA ? rosterByEmp.get(String(pjson.employee || inferred?.employee_id || "")) : null);
+    const r = rosterByUid.get(uid) || rosterByEmp.get(String(pjson.employee || inferred?.employee_id || "").trim());
     const pos = normalizePosition(r?.position || pjson.position || "SO");
     if (pos === "HEAD OF SALES" || pos === "AREA SALES MANAGER") continue;
     if (d.recovery_source === "kv" || d.recovery_source === "telethon") recoveredCheckins++;
@@ -254,7 +293,7 @@ export async function handleDashboardSnapshot(request, env) {
     const gCode = String(grp?.code || "");
     const [gReg, gDlr] = gCode.includes("-") ? gCode.split("-", 2) : ["", ""];
     const dlr = String(r?.dealer || pjson.dealer || grp?.dealer || gDlr || "").trim().toUpperCase();
-    const reg = (channel === GT && DEALER_REGIONS[dlr]) || String(r?.region || pjson.region || grp?.region || gReg || "").trim().toUpperCase();
+    const reg = String(r?.region || (channel === GT && DEALER_REGIONS[dlr]) || pjson.region || grp?.region || gReg || "").trim().toUpperCase();
     const dateKey = String(ev.at).slice(0, 10);
     const pathId = `${uid}-${dateKey.replace(/-/g, "")}`;
     const order = (pointOrderMap.get(pathId) || 0) + 1;
@@ -326,6 +365,7 @@ export async function handleDashboardSnapshot(request, env) {
       real_name: r?.real_name || String(pjson.name || `User ${uid}`),
       username,
       position: pos,
+      ...(channel === GT ? { active_gt_member: Boolean(r) } : {}),
       region: reg,
       dealer: dlr,
       dealer_key: reg && dlr ? `${reg}-${dlr}` : "",
@@ -346,6 +386,7 @@ export async function handleDashboardSnapshot(request, env) {
       route_leg: String(d.route?.kind || ""),
       full_address: fullAddress,
       pin_source: String(d.pin_source || "telegram_location"),
+      recovery_source: d.recovery_source || null,
       path_id: pathId,
       point_order: order,
       activity_status: activityStatus,
@@ -379,13 +420,14 @@ export async function handleDashboardSnapshot(request, env) {
     });
   }
 
-  const checkedEmps = new Set(checkins.map((c) => c.employee_id).filter(Boolean));
-  const checkedUids = new Set(checkins.map((c) => String(c.telegram_id)).filter(Boolean));
+  const rosterCheckins = channel === GT ? checkins.filter(c => c.active_gt_member) : checkins;
+  const checkedEmps = new Set(rosterCheckins.map(c => c.employee_id).filter(Boolean));
+  const checkedUids = new Set(rosterCheckins.filter(c => !c.employee_id).map(c => String(c.telegram_id)).filter(Boolean));
   if (isAutoAlActive(winEnd, nowD) && weekdayPy(winEnd) < 5) {
     const existingLeaveEmps = new Set(leaves.map((l) => l.employee_id).filter(Boolean));
     const existingLeaveUids = new Set(leaves.map((l) => String(l.telegram_id)).filter(Boolean));
     for (const r of rosterRows) {
-      if ((r.employee_id && checkedEmps.has(r.employee_id)) || (r.telegram_id && checkedUids.has(String(r.telegram_id)))) continue;
+      if (r.employee_id ? checkedEmps.has(r.employee_id) : checkedUids.has(String(r.telegram_id))) continue;
       if ((r.employee_id && existingLeaveEmps.has(r.employee_id)) || (r.telegram_id && existingLeaveUids.has(String(r.telegram_id)))) continue;
       leaves.push({
         employee_id: r.employee_id,
@@ -487,6 +529,8 @@ export async function handleDashboardSnapshot(request, env) {
     current_business_date: todayIso,
     is_live: winEnd >= todayIso,
     data_source: "cloudflare_d1_live",
+    snapshot_as_of: new Date(nowMs - 7 * 3600_000).toISOString(),
+    active_gt_roster_scope: channel === GT,
     checkins,
     routes: [],
     leaves,
@@ -510,20 +554,16 @@ export async function handleDashboardSnapshot(request, env) {
     warehouse: {},
     refresh_seconds: winEnd >= todayIso ? 60 : 120,
   };
-  const bodyStr = JSON.stringify(payload);
   if (SNAPSHOT_CACHE.size >= 8) SNAPSHOT_CACHE.clear();
-  SNAPSHOT_CACHE.set(cacheKey, { ts: Date.now(), body: bodyStr });
+  SNAPSHOT_CACHE.set(cacheKey, { ts: Date.parse(payload.snapshot_as_of), snapshot: payload });
   if (env.SO_CACHE) {
     try {
-      await env.SO_CACHE.put(kvCacheKey, bodyStr, { expirationTtl: cacheTtlSec });
+      await env.SO_CACHE.put(savedKey, JSON.stringify(payload), { expirationTtl: 7 * 86400 });
     } catch {
       // Non-fatal
     }
   }
-  return new Response(bodyStr, {
-    status: 200,
-    headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Snapshot-Cache": "MISS" },
-  });
+  return snapshotResponse(payload, "MISS");
 }
 
 export async function handleDashboardRoutes(request, env) {

@@ -133,63 +133,46 @@ function dedupeLines(lines) {
 // --- 1. ROSTER ---
 async function handleGetRoster(env) {
   const db = env.DB;
-  try {
-    const [rRes, delState, masterState] = await Promise.all([
-      db.prepare("SELECT employee, uid, name, username, region, dealer, position, active, source FROM so_roster_v1 ORDER BY region, dealer, name").all(),
-      getState(db, "roster_dashboard_deleted_ids", {}),
-      getState(db, "roster_master_employee_ids", {}),
-    ]);
-    const removed = new Set((delState.employee_ids || []).map(String));
-    const masterIds = Array.isArray(masterState.employee_ids) ? new Set(masterState.employee_ids.map(String)) : null;
+  const [rRes, delState, masterState] = await Promise.all([
+    db.prepare("SELECT employee, uid, name, username, region, dealer, position, active, source FROM so_roster_v1 ORDER BY region, dealer, name").all(),
+    getState(db, "roster_dashboard_deleted_ids", {}),
+    getState(db, "roster_master_employee_ids", {}),
+  ]);
+  const removed = new Set((delState.employee_ids || []).map(String));
+  const masterIds = Array.isArray(masterState.employee_ids) ? new Set(masterState.employee_ids.map(String)) : null;
 
-    const items = [];
-    for (const r of rRes.results || []) {
-      const emp = String(r.employee || "");
-      if (removed.has(emp)) continue;
-      items.push({
-        employee_id: emp,
-        telegram_id: r.uid ? Number(r.uid) : null,
-        real_name: r.name || "",
-        username: r.username || "",
-        region: r.region || "",
-        dealer: r.dealer || "",
-        position: r.position || "SO",
-        active: Boolean(r.active),
-        source: r.source || "",
-        telegram_group: r.region && r.dealer ? `${r.region}-${r.dealer}` : "",
-        last_report_at: null,
-        reported_region: r.region || "",
-        reported_dealer: r.dealer || "",
-        status_master: masterIds ? (masterIds.has(emp) ? "In Master" : "New Join") : r.source === "excel" ? "In Master" : "New Join",
-      });
-    }
-    return jsonResp({ items });
-  } catch (err) {
-    // Fallback to KV-synced master-so-roster.json when D1 is temporarily unavailable / quota-locked
-    if (env.SO_CACHE) {
-      const kvRoster = await env.SO_CACHE.get("asset:/static/master-so-roster.json");
-      if (kvRoster) {
-        const list = JSON.parse(kvRoster);
-        const items = list.map((r) => ({
-          employee_id: String(r.employee || ""),
-          telegram_id: r.uid ? Number(r.uid) : null,
-          real_name: r.name || "",
-          username: "",
-          region: r.region || "",
-          dealer: r.dealer || "",
-          position: r.position || "SO",
-          active: true,
-          source: "excel",
-          telegram_group: r.region && r.dealer ? `${r.region}-${r.dealer}` : "",
-          last_report_at: null,
-          reported_region: r.region || "",
-          reported_dealer: r.dealer || "",
-          status_master: "In Master",
-        }));
-        return jsonResp({ items, source: "kv_master_fallback" });
-      }
-    }
-    throw err;
+  const items = [];
+  for (const r of rRes.results || []) {
+    const emp = String(r.employee || "");
+    if (removed.has(emp)) continue;
+    items.push({
+      employee_id: emp,
+      telegram_id: r.uid ? Number(r.uid) : null,
+      real_name: r.name || "",
+      username: r.username || "",
+      region: r.region || "",
+      dealer: r.dealer || "",
+      position: normalizePosition(r.position),
+      active: Boolean(r.active),
+      source: r.source || "",
+      telegram_group: r.region && r.dealer ? `${r.region}-${r.dealer}` : "",
+      last_report_at: null,
+      reported_region: r.region || "",
+      reported_dealer: r.dealer || "",
+      status_master: masterIds ? (masterIds.has(emp) ? "In Master" : "New Join") : r.source === "excel" ? "In Master" : "New Join",
+    });
+  }
+  return jsonResp({ items, snapshot_as_of: new Date().toISOString() });
+}
+
+async function refreshGtRosterCaches(env) {
+  PERF_CACHE.clear();
+  await clearSnapshotCache(env).catch(() => {});
+  if (env.SO_CACHE) {
+    try {
+      const roster = await handleGetRoster(env);
+      await env.SO_CACHE.put("api_fb:/api/v1/admin/roster", await roster.text(), { expirationTtl: 7 * 86400 });
+    } catch {}
   }
 }
 
@@ -210,7 +193,7 @@ async function handlePerformance(request, env) {
   const summaryOnly = url.searchParams.get("summary") === "1";
 
   const nowIctHm = formatIctTimestamp().slice(11, 16);
-  const perfCacheKey = `perf_v5:${start}:${end}:${regFilter || ""}:${dlrFilter || ""}:${summaryOnly ? "s" : "f"}:${today}:${nowIctHm >= EARLY_FINISH_CUTOFF ? "closed" : "open"}`;
+  const perfCacheKey = `perf_v6:${start}:${end}:${regFilter || ""}:${dlrFilter || ""}:${summaryOnly ? "s" : "f"}:${today}:${nowIctHm >= EARLY_FINISH_CUTOFF ? "closed" : "open"}`;
   const perfTtlSec = isReadSaverActive() ? 600 : end >= today ? 180 : 1800;
   const memHit = PERF_CACHE.get(perfCacheKey);
   if (memHit && Date.now() - memHit.ts < perfTtlSec * 1000) {
@@ -244,6 +227,8 @@ async function handlePerformance(request, env) {
               json_extract(data, '$.person.position') AS pos,
               json_extract(data, '$.person.region') AS preg,
               json_extract(data, '$.person.dealer') AS pdlr,
+              json_extract(data, '$.sales_channel') AS sales_channel,
+              json_extract(data, '$.telegram_group_title') AS telegram_group_title,
               json_extract(data, '$.geo.district') AS dist,
               json_extract(data, '$.geo.commune') AS comm,
               json_extract(data, '$.geo.commune_code') AS ccode,
@@ -258,6 +243,8 @@ async function handlePerformance(request, env) {
               json_extract(data, '$.person.position') AS pos,
               json_extract(data, '$.person.region') AS preg,
               json_extract(data, '$.person.dealer') AS pdlr,
+              json_extract(data, '$.sales_channel') AS sales_channel,
+              json_extract(data, '$.telegram_group_title') AS telegram_group_title,
               json_extract(data, '$.person.name') AS pname,
               json_extract(data, '$.geo.province') AS prov,
               json_extract(data, '$.geo.district') AS dist,
@@ -268,8 +255,8 @@ async function handlePerformance(request, env) {
               json_extract(data, '$.wrong_plan_reason') AS wp_reason
        FROM so_events_v1 WHERE kind = 'pin' AND at >= ? AND at < ? AND COALESCE(json_extract(data, '$.sales_channel'), 'gt') = 'gt'`;
 
-  const [ref, pinsRes, missRes, leavesRes, planDayStates] = await Promise.all([
-    loadRefMaps(db, regFilter, dlrFilter),
+  const [ref, pinsRes, missRes, leavesRes, planDayStates, horecaGroups] = await Promise.all([
+    loadRefMaps(db),
     db.prepare(pinSelectSql).bind(startTs, endTs).all(),
     db
       .prepare(
@@ -283,14 +270,24 @@ async function handlePerformance(request, env) {
       .all(),
     db.prepare("SELECT uid, employee, start, end FROM so_leave_v1 WHERE start < ? AND end > ?").bind(endTs, startTs).all(),
     readPlanDays(db, planKeys(GT), start, end).catch(() => ({})),
+    getStatesByPrefix(db, HORECA_GROUP_PREFIX),
   ]);
 
-  const { groupById, groupByCode, excludedChats, ctrlByCode, rosterList, rosterByEmp, rosterByUid } = ref;
+  const { groupById, groupByCode, excludedChats, ctrlByCode, rosterByEmp, rosterByUid } = ref;
+  for (const group of Object.values(horecaGroups)) {
+    if (!group.id) continue;
+    const id = Number(group.id);
+    groupById.set(id, { ...groupById.get(id), ...group, sales_channel: HORECA });
+  }
+  const rosterList = ref.rosterList.filter(inScope);
+  function inScope(row) {
+    return (!regFilter || row.region === regFilter) && (!dlrFilter || row.dealer === dlrFilter);
+  }
   const pkeyOf = (emp, uid) => {
+    const u = uid ? String(uid) : "";
+    if (u && rosterByUid.get(u)?.employee) return `emp:${rosterByUid.get(u).employee}`;
     const e = String(emp || "").trim();
     if (e && rosterByEmp.has(e)) return `emp:${e}`;
-    const u = uid ? String(uid) : "";
-    if (u && rosterByUid.has(u)) return `emp:${rosterByUid.get(u).employee}`;
     if (u) return `uid:${u}`;
     return e ? `emp:${e}` : "";
   };
@@ -343,7 +340,7 @@ async function handlePerformance(request, env) {
   for (const ev of pinsRes.results || []) {
     const cid = Number(ev.chat);
     const grp = groupById.get(cid);
-    if (excludedChats.has(cid) || (grp && isTestGroup(grp.title, grp.code))) continue;
+    if (EXCLUDED_CHAT_IDS.has(cid) || isTestGroup(grp?.title, grp?.code) || eventSalesChannel(ev, grp) !== GT) continue;
     const lat = Number(ev.lat),
       lon = Number(ev.lon);
     if (!isCambodiaCoord(lat, lon)) continue;
@@ -499,7 +496,7 @@ async function handlePerformance(request, env) {
     const pkey = pkeyOf(lv.employee, lv.uid);
     if (!pkey) continue;
     const rObj = pkey.startsWith("emp:") ? rosterByEmp.get(pkey.slice(4)) : null;
-    if (!rObj) continue;
+    if (!rObj || !inScope(rObj)) continue;
     const lvStart = String(lv.start).slice(0, 10);
     const lvEndD = parseIctTimestamp(lv.end);
     const lvEnd = lvEndD ? formatIctDate(new Date(lvEndD.getTime() - 1000)) : lvStart;
@@ -630,7 +627,7 @@ async function handlePerformance(request, env) {
       districts: regDist[rUp]?.size || 0,
       communes: regComm[rUp]?.size || 0,
       over_10km: regOver10[rUp] || 0,
-      al_count: al || Math.max(0, rc - act),
+      al_count: al,
       late_after_830: regLate830[rUp] || 0,
       finish_before_5pm: regFinishBefore5[rUp] || 0,
       less_than_20_visits: regLess20[rUp] || 0,
@@ -653,7 +650,7 @@ async function handlePerformance(request, env) {
       districts: dlrDist[rdKey]?.size || 0,
       communes: dlrComm[rdKey]?.size || 0,
       over_10km: dlrOver10[rdKey] || 0,
-      al_count: al || Math.max(0, rc - act),
+      al_count: al,
       late_after_830: dlrLate830[rdKey] || 0,
       finish_before_5pm: dlrFinishBefore5[rdKey] || 0,
       less_than_20_visits: dlrLess20[rdKey] || 0,
@@ -799,7 +796,8 @@ async function handlePerformance(request, env) {
       al_days: totalAlDays,
     },
     active_roster: rosterList.length,
-    al_estimate: totalAlDays || Math.max(0, rosterList.length - activeSaleAll.size),
+    al_estimate: totalAlDays,
+    snapshot_as_of: new Date().toISOString(),
     early_finish_cutoff: EARLY_FINISH_CUTOFF,
     timeline,
     checkin_series: summaryOnly ? [] : mapSeries(checkinCube, false),
@@ -2438,62 +2436,53 @@ export async function handleAdminRoutes(request, env, path) {
       if (res.ok) items = await res.json().catch(() => null);
     }
     if (!Array.isArray(items) || !items.length) return errResp("No master roster items found.", 422);
-    const empIds = [];
-    let upserted = 0;
-    const stmts = [];
+    const employees = new Map();
     for (const row of items) {
-      const emp = String(row.employee || row.employee_id || "").trim();
+      const employee = String(row.employee || row.employee_id || "").trim();
       const name = String(row.name || row.real_name || "").trim();
-      if (!emp && !name) continue;
-      const key = emp || `NOEMP-${name.toUpperCase().replace(/\s+/g, "_")}`;
-      const reg = String(row.region || "").trim().toUpperCase();
-      const dlr = String(row.dealer || "").trim().toUpperCase();
-      const pos = String(row.position || "SO").trim().toUpperCase();
-      const uid = row.uid ? Number(row.uid) : null;
-      empIds.push(key);
-      stmts.push(
-        db
-          .prepare(
-            `INSERT INTO so_roster_v1 (employee, uid, name, username, region, dealer, position, active, source)
-             VALUES (?, ?, ?, '', ?, ?, ?, 1, 'excel')
-             ON CONFLICT(employee) DO UPDATE SET
-               uid = COALESCE(excluded.uid, so_roster_v1.uid),
-               name = excluded.name,
-               region = excluded.region,
-               dealer = excluded.dealer,
-               position = excluded.position,
-               active = 1,
-               source = 'excel'`
-          )
-          .bind(key, uid, name, reg, dlr, POSITIONS.has(pos) ? pos : "SO")
-      );
-      upserted += 1;
-    }
-    // Execute in batches of 50 to respect D1 batch limits
-    for (let i = 0; i < stmts.length; i += 50) {
-      await db.batch(stmts.slice(i, i + 50));
-    }
-    // Deactivate & hide stale/manual rows not in the updated master list
-    const existingRes = await db.prepare("SELECT employee FROM so_roster_v1").all();
-    const keepSet = new Set(empIds);
-    const deactivateStmts = [];
-    const removedIds = [];
-    for (const r of existingRes.results || []) {
-      const e = String(r.employee || "");
-      if (e && !keepSet.has(e)) {
-        deactivateStmts.push(db.prepare("UPDATE so_roster_v1 SET active = 0 WHERE employee = ?").bind(e));
-        removedIds.push(e);
+      const dealer = String(row.dealer || "").trim().toUpperCase();
+      const region = DEALER_REGIONS[dealer] || String(row.region || "").trim().toUpperCase();
+      const position = normalizePosition(row.position);
+      const uidValue = row.uid ?? row.telegram_id;
+      const uid = uidValue ? Number(uidValue) : null;
+      if (!employee || !name) return errResp("Each Master Sale row must include an employee ID and name.", 422);
+      if (employees.has(employee)) return errResp(`Employee ID ${employee} appears more than once. Keep one row with the correct dealer and upload again.`, 422);
+      if (uid !== null && (!Number.isSafeInteger(uid) || uid <= 0)) {
+        return errResp(`Employee ID ${employee} has an invalid Telegram ID.`, 422);
       }
+      employees.set(employee, {
+        employee, name, dealer, region, uid,
+        active: row.active === false ? 0 : 1,
+        username: String(row.username || "").trim().replace(/^@/, ""),
+        position: POSITIONS.has(position) ? position : String(row.position || "SO").trim().toUpperCase(),
+      });
     }
-    for (let i = 0; i < deactivateStmts.length; i += 50) {
-      await db.batch(deactivateStmts.slice(i, i + 50));
-    }
-    await putState(db, "roster_dashboard_deleted_ids", { employee_ids: removedIds.sort(), updated_at: formatIctIso() });
-    await putState(db, "roster_master_employee_ids", { employee_ids: empIds, updated_at: formatIctIso() });
-    await writeAudit(db, actor, "sync_master", "roster", "master_so_roster", null, { upserted, deactivated: deactivateStmts.length });
-    await clearSnapshotCache(env).catch(() => {});
-    return jsonResp({ ok: true, upserted, deactivated: deactivateStmts.length });
+    const ids = JSON.stringify([...employees.keys()]);
+    const now = formatIctIso();
+    const putRosterState = "INSERT INTO so_states_v1 (key, data) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET data = excluded.data";
+    const results = await db.batch([
+      db.prepare(`INSERT INTO so_roster_v1 (employee, uid, name, username, region, dealer, position, active, source)
+        SELECT json_extract(value, '$.employee'), json_extract(value, '$.uid'), json_extract(value, '$.name'),
+               json_extract(value, '$.username'), json_extract(value, '$.region'), json_extract(value, '$.dealer'),
+               json_extract(value, '$.position'), json_extract(value, '$.active'), 'excel' FROM json_each(?) WHERE 1
+        ON CONFLICT(employee) DO UPDATE SET uid = COALESCE(excluded.uid, so_roster_v1.uid), name = excluded.name,
+          username = COALESCE(NULLIF(excluded.username, ''), so_roster_v1.username), region = excluded.region,
+          dealer = excluded.dealer, position = excluded.position, active = excluded.active, source = 'excel'`)
+        .bind(JSON.stringify([...employees.values()])),
+      db.prepare(`INSERT INTO so_states_v1 (key, data)
+        SELECT 'roster_dashboard_deleted_ids', json_object('employee_ids', json_group_array(employee), 'updated_at', ?)
+        FROM so_roster_v1 WHERE employee NOT IN (SELECT value FROM json_each(?))
+        ON CONFLICT(key) DO UPDATE SET data = excluded.data`).bind(now, ids),
+      db.prepare("UPDATE so_roster_v1 SET active = 0 WHERE active = 1 AND employee NOT IN (SELECT value FROM json_each(?))").bind(ids),
+      db.prepare(putRosterState).bind("roster_master_employee_ids", JSON.stringify({ employee_ids: [...employees.keys()], updated_at: now })),
+    ]);
+    const upserted = employees.size;
+    const deactivated = Number(results[2]?.meta?.changes || 0);
+    await writeAudit(db, actor, "sync_master", "roster", "master_so_roster", null, { upserted, deactivated });
+    await refreshGtRosterCaches(env);
+    return jsonResp({ ok: true, upserted, deactivated });
   }
+
   if (path === "/api/v1/admin/roster" && method === "POST") {
     const body = await request.json().catch(() => null);
     if (!body?.employee_id || !body?.real_name) return errResp("employee_id and real_name required", 422);
@@ -2529,7 +2518,7 @@ export async function handleAdminRoutes(request, env, path) {
         .run();
     }
     await writeAudit(db, actor, exists ? "reactivate" : "create", "roster", emp, exists || null, body);
-    await clearSnapshotCache(env).catch(() => {});
+    await refreshGtRosterCaches(env);
     return jsonResp({ employee_id: emp, telegram_id: uidVal, real_name: body.real_name.trim(), username: uname, region: reg, dealer: dlr, position: pos, active: body.active !== false, source: exists?.source || "dashboard", status_master: exists?.source === "excel" ? "In Master" : "New Join" }, 201);
   }
   if (path.startsWith("/api/v1/admin/roster/") && method === "PATCH") {
@@ -2586,7 +2575,7 @@ export async function handleAdminRoutes(request, env, path) {
       await putState(db, `roster_override:${uid}`, { telegram_id: uid, employee_id: nextEmp, region: reg, dealer: dlr, changed_by: "dashboard_admin", changed_at: formatIctIso(), active: true });
     }
     await writeAudit(db, actor, "update", "roster", nextEmp, existing, body);
-    await clearSnapshotCache(env).catch(() => {});
+    await refreshGtRosterCaches(env);
     return jsonResp({ employee_id: nextEmp, telegram_id: uidVal, real_name: realName, username: uname, region: reg, dealer: dlr, position: pos, active: body.active !== false, source: existing.source || "dashboard" });
   }
   if (path.startsWith("/api/v1/admin/roster/") && method === "DELETE") {
@@ -2599,7 +2588,7 @@ export async function handleAdminRoutes(request, env, path) {
     set.add(emp);
     await putState(db, "roster_dashboard_deleted_ids", { employee_ids: [...set].sort() });
     await writeAudit(db, actor, "delete", "roster_master", emp, existing, { active: false, hidden: true });
-    await clearSnapshotCache(env).catch(() => {});
+    await refreshGtRosterCaches(env);
     return jsonResp({ employee_id: emp, deleted: true, history_retained: true });
   }
 
@@ -2631,7 +2620,7 @@ export async function handleAdminRoutes(request, env, path) {
       : formatIctDate();
     const regFilter = String(u.searchParams.get("region") || "").trim().toUpperCase();
     const priorityIdx = await loadPriority516Index(env);
-    const data = await buildCommuneExportData(db, dayIso, priorityIdx, regFilter === "ALL" ? "" : regFilter);
+    const data = await buildCommuneExportData(env, dayIso, priorityIdx, regFilter === "ALL" ? "" : regFilter);
     return jsonResp({ ok: true, ...data });
   }
   if (path === "/api/v1/admin/performance/commune-checkin/export" && method === "GET") {
@@ -2642,7 +2631,7 @@ export async function handleAdminRoutes(request, env, path) {
     const regFilter = String(u.searchParams.get("region") || "").trim().toUpperCase();
     const cleanReg = regFilter && regFilter !== "ALL" ? regFilter : "";
     const priorityIdx = await loadPriority516Index(env);
-    const data = await buildCommuneExportData(db, dayIso, priorityIdx, cleanReg);
+    const data = await buildCommuneExportData(env, dayIso, priorityIdx, cleanReg);
     const bytes = buildCommuneXlsxBytes(data);
     const fileTag = cleanReg ? `${dayIso}_${cleanReg}` : dayIso;
     return new Response(bytes, {
@@ -2656,20 +2645,7 @@ export async function handleAdminRoutes(request, env, path) {
   }
 
   // Performance (180s KV cache)
-  if (path === "/api/v1/admin/performance" && method === "GET") {
-    const u = new URL(request.url);
-    const kvKey = `perf:${u.searchParams.toString()}`;
-    if (env.SO_CACHE) {
-      const hit = await env.SO_CACHE.get(kvKey).catch(() => null);
-      if (hit) return new Response(hit, { status: 200, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Cache": "HIT-KV" } });
-    }
-    const resp = await handlePerformance(request, env);
-    if (resp.status === 200 && env.SO_CACHE) {
-      const txt = await resp.clone().text();
-      await env.SO_CACHE.put(kvKey, txt, { expirationTtl: 180 }).catch(() => {});
-    }
-    return resp;
-  }
+  if (path === "/api/v1/admin/performance" && method === "GET") return handlePerformance(request, env);
 
   // Plans
   if (path === "/api/v1/admin/plans" && method === "GET") return handleGetPlans(env, channel);

@@ -3,10 +3,6 @@ import { DownloadSimple, CheckCircle, WarningCircle, Users, MapPin, CalendarChec
 import { sessionFetch } from "./dashboardSession.js";
 import { downloadXlsx } from "./styledExcelExport.js";
 
-function normPersonKey(v) {
-  return String(v || "").trim().toLowerCase().replace(/\s+/g, " ");
-}
-
 function todayIctIso() {
   const now = new Date(Date.now() + 7 * 3600 * 1000);
   return now.toISOString().slice(0, 10);
@@ -27,83 +23,47 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState("");
-  const [rosterMap, setRosterMap] = useState({ byFull: new Map(), byName: new Map() });
-  const [rows, setRows] = useState([]);
-
-  // Load Master Sale GT roster once to guarantee Employees ID even on KV-cached responses
-  useEffect(() => {
-    let active = true;
-    sessionFetch("/api/v1/admin/roster")
-      .then((res) => (res.ok ? res.json() : null))
-      .then((d) => {
-        if (!active || !Array.isArray(d?.items)) return;
-        const byFull = new Map();
-        const byName = new Map();
-        for (const it of d.items) {
-          const emp = String(it?.employee_id || "").trim();
-          const name = normPersonKey(it?.real_name);
-          if (!emp || !name) continue;
-          const reg = String(it?.region || "").trim().toUpperCase();
-          const dlr = String(it?.dealer || "").trim().toUpperCase();
-          if (reg && dlr) byFull.set(`${reg}|${dlr}|${name}`, emp);
-          if (!byName.has(name)) byName.set(name, emp);
-        }
-        setRosterMap({ byFull, byName });
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, []);
+  const [snapshot, setSnapshot] = useState(null);
+  const [refresh, setRefresh] = useState(0);
+  const rows = useMemo(() => snapshot?.rows || [], [snapshot]);
 
   useEffect(() => {
     let active = true;
+    let timer;
     setLoading(true);
     setError("");
-    const qs = new URLSearchParams({ date });
-    setRows([]);
-    sessionFetch(`/api/v1/admin/performance/commune-checkin?${qs.toString()}`)
-      .then(async (res) => {
-        const d = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(d.detail || `Failed to load (${res.status})`);
-        return d;
-      })
-      .then((d) => {
-        if (active) setRows(Array.isArray(d.rows) ? d.rows : []);
-      })
-      .catch((err) => {
-        if (active) setError(err.message || "Failed to load Commune First Check-In data.");
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
+    setSnapshot(null);
+    async function load() {
+      const qs = new URLSearchParams({ date });
+      try {
+        const response = await sessionFetch(`/api/v1/admin/performance/commune-checkin?${qs}`);
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.detail || `Failed to load (${response.status})`);
+        if (active) {
+          setSnapshot(data);
+          setError("");
+        }
+      } catch (error) {
+        if (active) setError(error.message);
+      } finally {
+        if (active) {
+          setLoading(false);
+          if (date === todayIctIso()) timer = window.setTimeout(load, 60_000);
+        }
+      }
+    }
+    if (date) load();
+    else setLoading(false);
     return () => {
       active = false;
+      window.clearTimeout(timer);
     };
-  }, [date]);
-
-  const enrichedRows = useMemo(() => {
-    return rows.map((r) => {
-      const existing = String(r.employee_id || "").trim();
-      const nameKey = normPersonKey(r.sale_name);
-      const reg = String(r.region || "").trim().toUpperCase();
-      const dlr = String(r.dealer || "").trim().toUpperCase();
-      const empId =
-        existing && existing !== "—"
-          ? existing
-          : rosterMap.byFull.get(`${reg}|${dlr}|${nameKey}`) || rosterMap.byName.get(nameKey) || "";
-      return {
-        ...r,
-        employee_id: empId || r.employee_id,
-        annual_leave: r.annual_leave ?? (r.status === "AL" ? "AL" : ""),
-      };
-    });
-  }, [rows, rosterMap]);
+  }, [date, refresh]);
 
   const filterOpts = useMemo(() => {
     const regions = new Set();
     const dealers = new Set();
-    for (const r of enrichedRows) {
+    for (const r of rows) {
       if (r.region) regions.add(r.region);
       if (r.dealer && (regionFilter === "ALL" || r.region === regionFilter)) {
         dealers.add(r.dealer);
@@ -113,17 +73,17 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
       regions: [...regions].sort((a, b) => a.localeCompare(b, undefined, { numeric: true })),
       dealers: [...dealers].sort((a, b) => a.localeCompare(b, undefined, { numeric: true })),
     };
-  }, [enrichedRows, regionFilter]);
+  }, [rows, regionFilter]);
 
   useEffect(() => {
-    if (dealerFilter !== "ALL" && !filterOpts.dealers.includes(dealerFilter)) {
+    if (snapshot && dealerFilter !== "ALL" && !filterOpts.dealers.includes(dealerFilter)) {
       setDealerFilter("ALL");
     }
-  }, [regionFilter, dealerFilter, filterOpts.dealers]);
+  }, [snapshot, regionFilter, dealerFilter, filterOpts.dealers]);
 
   const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return enrichedRows.filter((r) => {
+    return rows.filter((r) => {
       if (regionFilter !== "ALL" && r.region !== regionFilter) return false;
       if (dealerFilter !== "ALL" && r.dealer !== dealerFilter) return false;
       if (statusFilter === "AL" && !r.annual_leave) return false;
@@ -134,7 +94,7 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
       }
       return true;
     });
-  }, [enrichedRows, regionFilter, dealerFilter, statusFilter, search]);
+  }, [rows, regionFilter, dealerFilter, statusFilter, search]);
 
   const kpis = useMemo(() => {
     let onPlan = 0;
@@ -327,7 +287,7 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
         <div>
           <h2 style={{ margin: 0 }}>Commune First Check · Priority 516 Communes</h2>
           <p className="muted" style={{ margin: "4px 0 0", fontSize: 13 }}>
-            Daily SO first check-in commune status (On Plan vs Wrong Plan in 516 Priority Communes) — matches Telegram <code>/eport_commune</code> export template.
+            Uses the Map GT snapshot. On Plan and Wrong Plan classify each employee’s first visit against the Priority 516 list.
           </p>
         </div>
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
@@ -339,11 +299,12 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
               Summary by Region ({kpis.summaryRows.length})
             </button>
           </div>
+          <button type="button" className="secondary" onClick={() => setRefresh(value => value + 1)} disabled={loading}>Refresh</button>
           <button
             type="button"
             className="primary"
             onClick={handleExportExcel}
-            disabled={exporting || loading}
+            disabled={exporting || loading || !snapshot}
             style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
           >
             <DownloadSimple size={15} weight="bold" />
@@ -411,6 +372,13 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
       </div>
 
       {error && <p className="api-error" role="alert">{error}</p>}
+      {snapshot?.quota_fallback && (
+        <p role="status">
+          {snapshot.snapshot_as_of
+            ? `Saved check-ins as of ${new Date(snapshot.snapshot_as_of).toLocaleString("en-GB", { timeZone: "Asia/Phnom_Penh" })} ICT. Some visits may be missing.`
+            : "Showing saved check-ins while D1 is unavailable. Some visits may be missing."}
+        </p>
+      )}
 
       {/* Clickable KPI Cards */}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(6, minmax(0, 1fr))", gap: 10 }}>

@@ -1,20 +1,9 @@
 // Priority 516 Commune First Check-In Excel (.xlsx) Export Builder
 // Zero external dependencies — generates a styled multi-sheet OOXML workbook for Telegram /eport_commune
 
-import {
-  addDaysIso,
-  annualLeaveRosterRow,
-  EXCLUDED_CHAT_IDS,
-  getStatesByPrefix,
-  isAutoAlActive,
-  isTestGroup,
-  nowIctDate,
-  parseJson,
-  readAnnualLeaveRows,
-  weekdayPy,
-} from "./db.js";
-import { escapeHtml, isCambodiaCoord, normalizePosition } from "./rules.js";
-import { eventSalesChannel, GT, HORECA, HORECA_GROUP_PREFIX } from "./sales_channel.js";
+import { getStatesByPrefix } from "./db.js";
+import { escapeHtml } from "./rules.js";
+import { handleDashboardSnapshot } from "./api_dashboard.js";
 
 function escXml(s) {
   return String(s ?? "")
@@ -167,168 +156,71 @@ export function isCommuneInPriority516(priorityIndex, comCode, province, commune
   return false;
 }
 
-export async function buildCommuneExportData(db, dayIso, priorityIndex, regionFilter = "") {
-  const dayStart = `${dayIso} 00:00:00`;
-  const dayEnd = `${addDaysIso(dayIso, 1)} 00:00:00`;
+export async function buildCommuneExportData(env, dayIso, priorityIndex, regionFilter = "") {
   const regWant = String(regionFilter || "").trim().toUpperCase();
+  const snapshotUrl = new URL("https://dashboard.internal/api/v1/dashboard/snapshot");
+  snapshotUrl.search = new URLSearchParams({ start: dayIso, end: dayIso }).toString();
+  const response = await handleDashboardSnapshot(new Request(snapshotUrl), env);
+  const snapshot = await response.json();
+  const identity = row => String(row.employee_id || row.telegram_id || "");
+  const reasonStates = snapshot.quota_fallback
+    ? {}
+    : await getStatesByPrefix(env.DB, `wrong_516_ask:${dayIso}:`).catch(() => ({}));
 
-  const [evRes, rosterRes, grpRes, leaveRows, reasonStates, horecaGroups] = await Promise.all([
-    db
-      .prepare(
-        `SELECT
-           chat,
-           uid,
-           at,
-           mid,
-           COALESCE(json_extract(data, '$.lat'), '') AS lat,
-           COALESCE(json_extract(data, '$.lon'), '') AS lon,
-           COALESCE(json_extract(data, '$.person.employee'), '') AS emp,
-           json_extract(data, '$.person.position') AS position,
-           json_extract(data, '$.sales_channel') AS sales_channel,
-           json_extract(data, '$.telegram_group_title') AS telegram_group_title,
-           COALESCE(json_extract(data, '$.geo.commune_code'), '') AS com_code,
-           COALESCE(json_extract(data, '$.geo.province'), '') AS province,
-           COALESCE(json_extract(data, '$.geo.commune'), '') AS commune
-         FROM so_events_v1
-         WHERE kind = 'pin' AND at >= ? AND at < ?
-           AND COALESCE(json_extract(data, '$.sales_channel'), 'gt') <> 'horeca'
-         ORDER BY at ASC, mid ASC`
-      )
-      .bind(dayStart, dayEnd)
-      .all(),
-    db
-      .prepare("SELECT uid, employee, name, region, dealer, position FROM so_roster_v1 WHERE active = 1 ORDER BY region, dealer, name, employee")
-      .all()
-      .catch(() => ({ results: [] })),
-    db
-      .prepare("SELECT id, code, title, active FROM so_groups_v1")
-      .all()
-      .catch(() => ({ results: [] })),
-    readAnnualLeaveRows(db, dayStart, dayEnd),
-    getStatesByPrefix(db, `wrong_516_ask:${dayIso}:`).catch(() => ({})),
-    getStatesByPrefix(db, HORECA_GROUP_PREFIX),
-  ]);
-
-  const autoAlNow = isAutoAlActive(dayIso, nowIctDate()) && weekdayPy(dayIso) < 5;
-
-  const reasonByEmp = new Map();
-  const reasonByUid = new Map();
-  for (const st of Object.values(reasonStates || {})) {
-    const txt = String(st?.reason || "").trim();
-    if (!txt) continue;
-    const e = String(st?.emp || "").trim().toUpperCase();
-    const u = st?.uid ? String(st.uid).trim() : "";
-    if (e) reasonByEmp.set(e, txt);
-    if (u) reasonByUid.set(u, txt);
+  const reasons = new Map();
+  for (const state of Object.values(reasonStates)) {
+    const text = String(state?.reason || "").trim();
+    const id = String(state?.emp || state?.uid || "").trim().toUpperCase();
+    if (id && text) reasons.set(id, text);
   }
 
-  const excludedChats = new Set(EXCLUDED_CHAT_IDS);
-  const groupById = new Map();
-  for (const g of grpRes.results || []) {
-    groupById.set(Number(g.id), g);
-    if (isTestGroup(g.title, g.code)) excludedChats.add(Number(g.id));
-  }
-  for (const g of Object.values(horecaGroups)) {
-    if (!g.id) continue;
-    const id = Number(g.id);
-    groupById.set(id, { ...groupById.get(id), ...g, sales_channel: HORECA });
-  }
-
-  // Exact same active GT Roster (SO/SS) used by Reason Summary & Master Sale GT
-  const rosterByEmp = new Map();
-  const rosterByUid = new Map();
-  const rosterBySale = new Map();
-
-  for (const r of rosterRes.results || []) {
-    const pos = normalizePosition(r.position);
-    if (pos !== "SO" && pos !== "SS") continue;
-    const region = String(r.region || "").trim().toUpperCase() || "—";
-    const dealer = String(r.dealer || "").trim().toUpperCase();
-    const empKey = String(r.employee || "").trim();
-    const uidKey = Number(r.uid) || 0;
-    const saleKey = empKey || (uidKey ? `UID:${uidKey}` : `${region}|${dealer}|${r.name || ""}`);
-    const norm = {
-      key: saleKey,
-      employee: empKey,
-      uid: uidKey,
-      position: pos,
-      region,
-      dealer: dealer || "—",
-      sale_name: String(r.name || empKey || uidKey || "SO").trim(),
-    };
-    if (empKey) rosterByEmp.set(empKey, norm);
-    if (uidKey && !rosterByUid.has(uidKey)) rosterByUid.set(uidKey, norm);
-    if (!rosterBySale.has(saleKey)) rosterBySale.set(saleKey, norm);
-  }
-
-  const leaveBySale = new Map();
-  for (const lv of leaveRows) {
-    const ros = annualLeaveRosterRow(lv, rosterByUid, rosterByEmp);
-    if (!ros || leaveBySale.has(ros.key)) continue;
-    const hrS = Number(String(lv.start).slice(11, 13));
-    const hrE = Number(String(lv.end).slice(11, 13));
-    const fullDay = String(lv.start).slice(0, 10) < String(lv.end).slice(0, 10) || (hrS === 0 && hrE === 0);
+  const leaveByEmployee = new Map();
+  for (const leave of snapshot.leaves) {
+    const id = identity(leave);
+    if (!id || leaveByEmployee.has(id)) continue;
+    if (leave.source === "Auto AL (16:00 ICT)") {
+      leaveByEmployee.set(id, leave.source);
+      continue;
+    }
+    const hrS = Number(String(leave.leave_start).slice(11, 13));
+    const hrE = Number(String(leave.leave_end).slice(11, 13));
+    const fullDay = leave.leave_start.slice(0, 10) < leave.leave_end.slice(0, 10) || (hrS === 0 && hrE === 0);
     const label = fullDay ? "AL Full Day" : hrS < 12 && hrE <= 13 ? "AL Morning" : "AL Afternoon";
-    leaveBySale.set(ros.key, lv.source ? `${label} (${lv.source})` : label);
+    leaveByEmployee.set(id, leave.source ? `${label} (${leave.source})` : label);
   }
 
   const bySale = new Map();
-  for (const norm of rosterBySale.values()) {
-    if (regWant && norm.region !== regWant) continue;
-    bySale.set(norm.key, {
-      region: norm.region,
-      dealer: norm.dealer,
-      employee_id: norm.employee || "—",
-      sale_name: norm.sale_name,
+  for (const member of snapshot.roster) {
+    const id = identity(member);
+    const region = member.region || "—";
+    if (!id || bySale.has(id) || (regWant && region !== regWant)) continue;
+    const annualLeave = leaveByEmployee.get(id) || "";
+    bySale.set(id, {
+      region,
+      dealer: member.dealer || "—",
+      employee_id: member.employee_id || "—",
+      sale_name: member.real_name || id,
       outlet_visit: 0,
       first_time_checkin: "—",
       commune_first_check: "—",
-      status: "No Check-In",
-      annual_leave: leaveBySale.get(norm.key) || "",
-      reason: reasonByEmp.get(norm.employee.toUpperCase()) || reasonByUid.get(String(norm.uid)) || "",
+      status: annualLeave ? "AL" : "No Check-In",
+      annual_leave: annualLeave,
+      reason: reasons.get(id.toUpperCase()) || reasons.get(String(member.telegram_id || "")) || "",
     });
   }
 
-  const checkedEmps = new Set();
-  const checkedUids = new Set();
-  for (const ev of evRes.results || []) {
-    const chat = Number(ev.chat);
-    const group = groupById.get(chat);
-    if (excludedChats.has(chat) || isTestGroup(group?.title, group?.code) || eventSalesChannel(ev, group) !== GT) continue;
-    const lat = Number(ev.lat);
-    const lon = Number(ev.lon);
-    if (!isCambodiaCoord(lat, lon)) continue;
-
-    const byUid = rosterByUid.get(Number(ev.uid));
-    const pos = normalizePosition(byUid?.position || ev.position || "SO");
-    if (pos === "HEAD OF SALES" || pos === "AREA SALES MANAGER") continue;
-    if (autoAlNow) {
-      checkedEmps.add(byUid?.employee || String(ev.emp || ""));
-      checkedUids.add(Number(ev.uid));
+  for (const pin of snapshot.checkins) {
+    if (pin.active_gt_member === false) continue;
+    const row = bySale.get(identity(pin));
+    if (!row) continue;
+    if (row.outlet_visit === 0) {
+      row.first_time_checkin = String(pin.pin_at || "").slice(11, 16) || "—";
+      row.commune_first_check = String(pin.commune || "").trim() || "Unknown";
+      row.status = isCommuneInPriority516(priorityIndex, pin.commune_code, pin.province, pin.commune)
+        ? "On Plan"
+        : "Wrong Plan";
     }
-    const ros = byUid || rosterByEmp.get(String(ev.emp || "").trim());
-    if (!ros) continue; // Ignore non-roster / SA / unregistered users (eliminates "Other" region & visit mismatch)
-
-    const rec = bySale.get(ros.key);
-    if (!rec) continue;
-    if (rec.outlet_visit === 0) {
-      rec.first_time_checkin = String(ev.at || "").slice(11, 16) || "—";
-      rec.commune_first_check = String(ev.commune || "").trim() || "Unknown";
-      const onPlan = isCommuneInPriority516(priorityIndex, ev.com_code, ev.province, ev.commune);
-      rec.status = onPlan ? "On Plan" : "Wrong Plan";
-    }
-    rec.outlet_visit += 1;
-  }
-
-  for (const [key, r] of bySale) {
-    const ros = rosterBySale.get(key);
-    if (!r.annual_leave && autoAlNow && !checkedEmps.has(ros.employee) && !checkedUids.has(ros.uid)) {
-      r.annual_leave = "Auto AL (16:00 ICT)";
-    }
-    if (r.status === "No Check-In" && r.annual_leave) {
-      r.status = "AL";
-      if (!r.reason) r.reason = r.annual_leave;
-    }
+    row.outlet_visit += 1;
   }
 
   const rows = [...bySale.values()].sort((a, b) => {
@@ -348,6 +240,7 @@ export async function buildCommuneExportData(db, dayIso, priorityIndex, regionFi
   let totalVisits = 0;
 
   for (const r of rows) {
+    if (r.status === "AL" && !r.reason) r.reason = r.annual_leave;
     totalVisits += r.outlet_visit;
     if (r.annual_leave) alCount += 1;
     if (r.status === "On Plan") {
@@ -385,6 +278,9 @@ export async function buildCommuneExportData(db, dayIso, priorityIndex, regionFi
 
   return {
     date: dayIso,
+    quota_fallback: Boolean(snapshot.quota_fallback),
+    snapshot_as_of: snapshot.snapshot_as_of || null,
+    last_refresh: snapshot.last_refresh || null,
     region_filter: regWant,
     total_so: rows.length,
     checked_in_so: checkedInCount,

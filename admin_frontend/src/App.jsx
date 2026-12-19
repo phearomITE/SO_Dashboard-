@@ -3,6 +3,7 @@ import { sessionFetch, restoreSession, logoutSession } from "./dashboardSession.
 import ActualPlan from "./ActualPlan.jsx";
 import SearchableSelect from "./SearchableSelect.jsx";
 import { downloadXlsx } from "./styledExcelExport.js";
+import { readMasterRosterWorkbook } from "./masterRosterExcel.js";
 import PerformanceLocationPage from "./PerformanceLocationPage.jsx";
 import PerformanceMonthlyPage from "./PerformanceMonthlyPage.jsx";
 import PerformanceComparisonPage from "./PerformanceComparisonPage.jsx";
@@ -80,7 +81,7 @@ async function adminApi(path, options = {}) {
   }
   if (response.status === 204) return null;
   const data = await response.json();
-  if (path.startsWith("/api/v1/admin/performance?") && response.headers.has("X-Quota-Fallback")) {
+  if (response.headers.has("X-Quota-Fallback") && isGet) {
     return { ...data, quota_fallback: true };
   }
   return data;
@@ -522,14 +523,19 @@ function Performance({ onSwitchSubPage }) {
 
   const earlyFinishAvailable = report?.early_finish_cutoff === "17:00";
   const PERF_LINES = [
-    { key: "less_20_visit", name: "Less 20 Visit", color: "#ea580c" },
-    { key: "over_20_visit", name: "Over 20 Visit", color: "#15803d" },
+    { key: "less_20_visit", name: "Less Than 20 Visits", color: "#8b5cf6" },
+    { key: "over_20_visit", name: "20 or More Visits", color: "#15803d" },
     { key: "al_count", name: "Annual Leave", color: "#6366f1" },
     { key: "wrong_plan", name: "Wrong Plan", color: "#db2777" },
     { key: "miss_reports", name: "Miss Report", color: "#0284c7" },
     { key: "early_finish", name: "Early Finish (before 5:00 PM ICT)", color: "#dc2626" },
     { key: "late_report", name: "Late Report (> 8:30 AM)", color: "#d97706" },
   ];
+  const complianceKeys = {
+    late_report: "late_after_830",
+    early_finish: "finish_before_5pm",
+    less_20_visit: "less_than_20_visits",
+  };
   const [visibleLines, setVisibleLines] = useState(() => new Set(PERF_LINES.map((s) => s.key)));
   const togglePerfLine = (key) => {
     setVisibleLines((prev) => {
@@ -765,7 +771,7 @@ function Performance({ onSwitchSubPage }) {
             <h2>Outlet Visit &amp; Visit Performance (20 Visits · {granularity})</h2>
             {trendSeries.length > 0 && (
               <p style={{ lineHeight: 1.6 }}>
-                Outlet Visit: <b>{visitTierTotals.visits.toLocaleString()}</b> · Less 20 Visit: <b>{visitTierTotals.less20.toLocaleString()}</b> · Over 20 Visit: <b>{visitTierTotals.over20.toLocaleString()}</b> · Annual Leave: <b>{visitTierTotals.al.toLocaleString()}</b> · Wrong Plan: <b>{trendSeries.some((pt) => pt.wrong_plan != null) ? visitTierTotals.wrongPlan.toLocaleString() : "—"}</b> · Miss Report: <b>{visitTierTotals.miss.toLocaleString()}</b> · Early Finish (before 5:00 PM ICT): <b>{trendSeries.some((pt) => pt.early_finish != null) ? visitTierTotals.early.toLocaleString() : "—"}</b> · Late Report (&gt; 8:30 AM): <b>{trendSeries.some((pt) => pt.late_report != null) ? visitTierTotals.late.toLocaleString() : "—"}</b>
+                Outlet Visit: <b>{visitTierTotals.visits.toLocaleString()}</b> · Less Than 20 Visits: <b>{visitTierTotals.less20.toLocaleString()}</b> · 20 or More Visits: <b>{visitTierTotals.over20.toLocaleString()}</b> · Annual Leave: <b>{visitTierTotals.al.toLocaleString()}</b> · Wrong Plan: <b>{trendSeries.some((pt) => pt.wrong_plan != null) ? visitTierTotals.wrongPlan.toLocaleString() : "—"}</b> · Miss Report: <b>{visitTierTotals.miss.toLocaleString()}</b> · Early Finish (before 5:00 PM ICT): <b>{trendSeries.some((pt) => pt.early_finish != null) ? visitTierTotals.early.toLocaleString() : "—"}</b> · Late Report (&gt; 8:30 AM): <b>{trendSeries.some((pt) => pt.late_report != null) ? visitTierTotals.late.toLocaleString() : "—"}</b>
               </p>
             )}
           </div>
@@ -827,9 +833,9 @@ function Performance({ onSwitchSubPage }) {
       <div className="panel sa-card-unified" style={{ marginTop: 16 }}>
         <div className="panel-head sa-recent-head">
           <div>
-            <h2>Compliance Analytics · All Regions</h2>
+            <h2>Compliance Analytics · {region}{dealer !== "All Dealers" ? ` · ${dealer}` : ""}</h2>
             <p>
-              {summary.length} regions · Late after 8:30 AM: <b>{regionTotals.late830.toLocaleString()}</b> · Early Finish (before 5:00 PM ICT): <b>{earlyFinishAvailable ? regionTotals.before5.toLocaleString() : "—"}</b> · Less than 20 visits: <b>{regionTotals.less20.toLocaleString()}</b>
+              {fmtDMY(start)} – {fmtDMY(end)} · Employee-days · Late after 8:30 AM: <b>{regionTotals.late830.toLocaleString()}</b> · Early Finish (before 5:00 PM ICT): <b>{earlyFinishAvailable ? regionTotals.before5.toLocaleString() : "—"}</b> · Less than 20 visits: <b>{regionTotals.less20.toLocaleString()}</b>
             </p>
           </div>
           <div className="sa-recent-tools">
@@ -846,15 +852,14 @@ function Performance({ onSwitchSubPage }) {
                 <YAxis tick={{ fontSize: 11, fill: "#64748b" }} allowDecimals={false} padding={{ top: 18 }} />
                 <Tooltip />
                 <Legend wrapperStyle={{ fontSize: 12 }} />
-                <Bar dataKey="late_after_830" name="Late Report (> 8:30 AM)" fill="#f59e0b" radius={[4, 4, 0, 0]}>
-                  <LabelList dataKey="late_after_830" position="top" offset={5} style={{ fontSize: 10, fontWeight: 700, fill: "#b45309", paintOrder: "stroke", stroke: "#ffffff", strokeWidth: 3 }} formatter={(v) => (v > 0 ? v : "")} />
-                </Bar>
-                {earlyFinishAvailable && <Bar dataKey="finish_before_5pm" name="Early Finish (before 5:00 PM ICT)" fill="#ef4444" radius={[4, 4, 0, 0]}>
-                  <LabelList dataKey="finish_before_5pm" position="top" offset={5} style={{ fontSize: 10, fontWeight: 700, fill: "#b91c1c", paintOrder: "stroke", stroke: "#ffffff", strokeWidth: 3 }} formatter={(v) => (v > 0 ? v : "")} />
-                </Bar>}
-                <Bar dataKey="less_than_20_visits" name="Less Than 20 Visits" fill="#8b5cf6" radius={[4, 4, 0, 0]}>
-                  <LabelList dataKey="less_than_20_visits" position="top" offset={5} style={{ fontSize: 10, fontWeight: 700, fill: "#6d28d9", paintOrder: "stroke", stroke: "#ffffff", strokeWidth: 3 }} formatter={(v) => (v > 0 ? v : "")} />
-                </Bar>
+                {PERF_LINES.filter(({ key }) => visibleLines.has(key) && complianceKeys[key] &&
+                  (key !== "early_finish" || earlyFinishAvailable)).map(({ key, name, color }) => (
+                    <Bar key={key} dataKey={complianceKeys[key]} name={name} fill={color} radius={[4, 4, 0, 0]}>
+                      <LabelList dataKey={complianceKeys[key]} position="top" offset={5}
+                        style={{ fontSize: 10, fontWeight: 700, fill: color, paintOrder: "stroke", stroke: "#ffffff", strokeWidth: 3 }}
+                        formatter={value => value > 0 ? value : ""} />
+                    </Bar>
+                  ))}
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -880,7 +885,10 @@ function Performance({ onSwitchSubPage }) {
                 <>
                   {summary.map((r) => (
                     <tr key={r.region}>
-                      <td><span className="region-tag">{r.region}</span></td>
+                      <td><button type="button" className="region-tag" onClick={() => {
+                        setRegion(region === r.region ? "All Regions" : r.region);
+                        setDealer("All Dealers");
+                      }}>{r.region}</button></td>
                       <td>{r.roster_count}</td>
                       <td>{r.active_sale}</td>
                       <td><b>{Number(r.checkins || 0).toLocaleString()}</b></td>
@@ -1004,7 +1012,8 @@ function Master({ channel, onOpenPlan }) {
   const horeca = channel === "horeca";
   const team = horeca ? "HORECA" : "GT";
   const rosterApi = (path = "") => `/api/v1/admin/roster${path}${channelQuery(channel)}`;
-  const [rosterAvailable, setRosterAvailable] = useState(!horeca);
+  const [rosterAvailable, setRosterAvailable] = useState(false);
+  const [savedRoster, setSavedRoster] = useState(null);
   const [data, setData] = useState([]),
     [region, setRegion] = useState("All Regions"),
     [dealer, setDealer] = useState("All Dealers"),
@@ -1034,16 +1043,32 @@ function Master({ channel, onOpenPlan }) {
       freeze: { rows: 1 },
     }]);
   }
+  function applyRoster(result) {
+    if (horeca && result.channel !== "horeca") throw new Error("HORECA roster data is temporarily unavailable.");
+    setRosterAvailable(true);
+    setSavedRoster(result.quota_fallback ? {
+      asOf: result.snapshot_as_of,
+      activeOnly: result.source === "map_snapshot",
+    } : null);
+    setData(result.items.map(x => ({
+      id: x.employee_id, name: x.real_name, telegram: x.telegram_id || "", username: x.username,
+      region: x.region, dealer: x.dealer, role: x.position, active: x.active, source: x.source,
+      statusMaster: x.status_master || (x.source === "excel" ? "In Master" : "New Join"),
+      telegramGroup: x.telegram_group, reportedRegion: x.reported_region || "",
+      reportedDealer: x.reported_dealer || "", lastReportAt: x.last_report_at || "",
+    })));
+  }
   async function uploadMaster(event) {
     const file = event.target.files?.[0];
     if (!file) return;
     setError(""); setFeedback(""); setUploading(true);
     try {
-      const payload = new FormData(); payload.append("file", file);
-      const result = await adminApi("/api/v1/admin/roster/upload", {method:"POST",body:payload});
-      const {items} = await adminApi(rosterApi());
-      setData(items.map(x=>({id:x.employee_id,name:x.real_name,telegram:x.telegram_id||"",username:x.username,region:x.region,dealer:x.dealer,role:x.position,active:x.active,source:x.source,statusMaster:x.status_master||"New Join",telegramGroup:x.telegram_group||"",reportedRegion:x.reported_region||"",reportedDealer:x.reported_dealer||"",lastReportAt:x.last_report_at||""})));
-      setFeedback(`Master Sale updated: ${result.rows} employees imported from ${result.filename}.`);
+      const items = await readMasterRosterWorkbook(file);
+      const result = await adminApi(rosterApi("/sync-master"), {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ items }),
+      });
+      setFeedback(`Imported ${result.upserted} employees from ${file.name}. ${result.deactivated} removed from the active roster.`);
+      applyRoster(await adminApi(rosterApi()));
     } catch(e) {setError(e.message)}
     finally {setUploading(false);event.target.value=""}
   }
@@ -1058,8 +1083,11 @@ function Master({ channel, onOpenPlan }) {
   }
   useEffect(() => {
     let active = true;
+    setLoading(true);
+    setRosterAvailable(false);
+    setSavedRoster(null);
     adminApi(rosterApi())
-      .then(({items, channel: resultChannel})=>{if(horeca && resultChannel !== "horeca") throw new Error("HORECA roster data is temporarily unavailable."); if(active){setRosterAvailable(true);setData(items.map(x=>({id:x.employee_id,name:x.real_name,telegram:x.telegram_id||"",username:x.username,region:x.region,dealer:x.dealer,role:x.position,active:x.active,source:x.source,statusMaster:x.status_master|| (x.source==="excel"?"In Master":"New Join"),telegramGroup:x.telegram_group||"",reportedRegion:x.reported_region||"",reportedDealer:x.reported_dealer||"",lastReportAt:x.last_report_at||""})))}} )
+      .then(result => { if (active) applyRoster(result); })
       .catch(e=>{if(active)setError(e.message)})
       .finally(()=>{if(active)setLoading(false)});
     return ()=>{active=false};
@@ -1096,7 +1124,7 @@ function Master({ channel, onOpenPlan }) {
     const p = String(role || "").trim().toUpperCase();
     return p === "SO" || p === "SS" || /^S[OS]\b/.test(p) || p.includes("SALE OFFICER") || p.includes("SALES OFFICER") || p.includes("SALE SUPERVISOR") || p.includes("SALES SUPERVISOR");
   };
-  const activeSales = data.filter((u) => u.active && isSaleRole(u.role));
+  const activeSales = data.filter(u => u.active && (horeca ? isSaleRole(u.role) : ["SO", "SS"].includes(u.role)));
   const salesByRegion = useMemo(() => {
     const map = new Map();
     for (const u of activeSales) {
@@ -1150,6 +1178,10 @@ function Master({ channel, onOpenPlan }) {
       
       {feedback && <p className="api-success" role="status">{feedback}</p>}
       {error && <p className="api-error" role="alert">{error}</p>}
+      {savedRoster && <p role="status">
+        Showing the saved {savedRoster.activeOnly ? "active GT roster from Map GT" : "roster"}
+        {savedRoster.asOf ? ` as of ${new Date(savedRoster.asOf).toLocaleString("en-GB", { timeZone: "Asia/Phnom_Penh" })} ICT.` : "."}
+      </p>}
       <div
         className="metrics master-metrics"
         style={{
