@@ -134,7 +134,7 @@ export function formatPriority516ReminderKhmer({
       const gradeTag = item.grade ? ` [${escapeHtml(item.grade)}]` : "";
       const mapQuery = [item.commune, item.district, item.province, "Cambodia"].filter(Boolean).join(", ");
       const mapTag = mapQuery
-        ? `-<a href="https://www.google.com/maps/search/?api=1&amp;query=${encodeURIComponent(mapQuery)}">Open Map</a>`
+        ? `-<a href="https://www.google.com/maps/dir/?api=1&amp;destination=${encodeURIComponent(mapQuery)}&amp;travelmode=driving">Open Map</a>`
         : "";
       lines.push(` ${icon} ${escapeHtml(item.commune)}${gradeTag}${mapTag}`);
     }
