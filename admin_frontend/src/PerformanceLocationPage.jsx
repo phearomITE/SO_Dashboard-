@@ -278,6 +278,10 @@ export default function PerformanceLocationPage({ onSwitchSubPage }) {
       const commActual = hit?.n || r.commune_actual || "—";
       const commCode = hit?.c ? normCode6(hit.c) : normCode6(r.commune_code);
       const mhActual = hit?.mh || mhByCode.get(commCode) || mhByName.get(String(commActual).toLowerCase()) || "—";
+      const empRaw = String(r.employee_id || "").trim().toUpperCase();
+      const regRaw = String(r.region || "").trim().toUpperCase();
+      const dlrRaw = String(r.dealer || "").trim().toUpperCase();
+      const nk = normPersonKey(r.name);
       const ros =
         (empRaw && rosterLookup.byEmp.get(empRaw)) ||
         (nk && regRaw && dlrRaw && rosterLookup.byFull.get(`${regRaw}|${dlrRaw}|${nk}`)) ||
