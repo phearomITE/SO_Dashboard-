@@ -132,8 +132,9 @@ export function formatPriority516ReminderKhmer({
     for (const item of list) {
       const icon = isPm ? (item.isVisited ? "✅" : "⬜") : "•";
       const gradeTag = item.grade ? ` [${escapeHtml(item.grade)}]` : "";
-      const mapTag =
-        item.lat != null && item.lon != null
+      const mapTag = item.com_code
+        ? `-<a href="https://so-dashboard.so-alert-bot.workers.dev/static/commune-map.html?code=${encodeURIComponent(item.com_code)}&amp;grade=${encodeURIComponent(item.grade || "")}&amp;group=${encodeURIComponent(groupLabel)}">Open Map</a>`
+        : item.lat != null && item.lon != null
           ? `-<a href="https://www.google.com/maps/search/?api=1&amp;query=${item.lat},${item.lon}">Open Map</a>`
           : "";
       lines.push(` ${icon} ${escapeHtml(item.commune)}${gradeTag}${mapTag}`);

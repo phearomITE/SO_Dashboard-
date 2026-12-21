@@ -1343,7 +1343,13 @@ export default {
           return withSecurityHeaders(await meteredEnv.ASSETS.fetch(new Request(mapUrl, request)));
         }
         const assetResp = await meteredEnv.ASSETS.fetch(request);
-        if (assetResp.status !== 404) return withSecurityHeaders(assetResp);
+        if (assetResp.status !== 404) {
+          const secured = withSecurityHeaders(assetResp);
+          if (path === "/static/commune-map.html") {
+            secured.headers.set("Permissions-Policy", "geolocation=(self), microphone=(), camera=(), payment=()");
+          }
+          return secured;
+        }
       }
 
       return withSecurityHeaders(new Response(JSON.stringify({ detail: "Not Found" }), { status: 404, headers: { "Content-Type": "application/json" } }));

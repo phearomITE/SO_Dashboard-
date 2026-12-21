@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Priority 516 Commune Boundary Map</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body, #map { width: 100%; height: 100%; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Kantumruy Pro", sans-serif; background: #0f172a; }
+    .top-card {
+      position: fixed;
+      top: 12px;
+      left: 12px;
+      right: 12px;
+      max-width: 460px;
+      z-index: 1000;
+      background: rgba(255, 255, 255, 0.96);
+      backdrop-filter: blur(8px);
+      border-radius: 14px;
+      padding: 12px 14px;
+      box-shadow: 0 8px 24px rgba(15, 23, 42, 0.25);
+      border: 1px solid rgba(21, 100, 84, 0.22);
+    }
+    .top-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .title { font-size: 16px; font-weight: 800; color: #0f2b46; line-height: 1.25; }
+    .kh-name { font-size: 13px; font-weight: 700; color: #156454; margin-top: 2px; }
+    .sub { font-size: 12px; color: #475569; margin-top: 4px; }
+    .badges { display: flex; gap: 6px; align-items: center; }
+    .pill {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 800;
+    }
+    .pill-green { background: #dcfce7; color: #15803d; }
+    .pill-blue { background: #dbeafe; color: #1d4ed8; }
+    .gps-banner {
+      display: none;
+      margin-top: 8px;
+      padding: 7px 10px;
+      border-radius: 9px;
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .gps-in { display: block; background: #dcfce7; color: #15803d; border: 1px solid #86efac; }
+    .gps-out { display: block; background: #fee2e2; color: #b91c1c; border: 1px solid #fca5a5; }
+    .gps-info { display: block; background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; }
+    .bottom-bar {
+      position: fixed;
+      bottom: 16px;
+      left: 12px;
+      right: 12px;
+      max-width: 460px;
+      margin: 0 auto;
+      z-index: 1000;
+      display: grid;
+      grid-template-columns: 1fr 1fr 1fr;
+      gap: 8px;
+    }
+    .btn {
+      appearance: none;
+      border: none;
+      border-radius: 12px;
+      padding: 11px 10px;
+      font-size: 12.5px;
+      font-weight: 800;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      text-decoration: none;
+      box-shadow: 0 6px 18px rgba(15, 23, 42, 0.25);
+      white-space: nowrap;
+    }
+    .btn-gps { background: #156454; color: #ffffff; }
+    .btn-layer { background: #ffffff; color: #0f2b46; border: 1px solid #cbd5e1; }
+    .btn-nav { background: #2563eb; color: #ffffff; }
+    .loader {
+      position: fixed;
+      inset: 0;
+      z-index: 1200;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(15, 23, 42, 0.72);
+      color: #ffffff;
+      font-size: 14px;
+      font-weight: 700;
+    }
+    .commune-tip {
+      background: rgba(15, 43, 70, 0.9);
+      color: #fff;
+      border: 1px solid #22c55e;
+      border-radius: 8px;
+      font-weight: 700;
+      font-size: 12px;
+      padding: 4px 8px;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+    }
+  </style>
+</head>
+<body>
+  <div id="loader" class="loader">Loading commune boundary…</div>
+  <div id="map"></div>
+
+  <div class="top-card">
+    <div class="top-row">
+      <div>
+        <div id="cTitle" class="title">Priority 516 Commune</div>
+        <div id="cKh" class="kh-name"></div>
+      </div>
+      <div class="badges">
+        <span id="cGrade" class="pill pill-blue" style="display:none;"></span>
+        <span class="pill pill-green">Priority 516</span>
+      </div>
+    </div>
+    <div id="cSub" class="sub">Loading boundary polygon…</div>
+    <div id="gpsBanner" class="gps-banner"></div>
+  </div>
+
+  <div class="bottom-bar">
+    <button id="btnGps" type="button" class="btn btn-gps">📍 My GPS</button>
+    <button id="btnLayer" type="button" class="btn btn-layer">🗺 Street</button>
+    <a id="btnNav" class="btn btn-nav" href="#" target="_blank" rel="noopener noreferrer">🧭 Navigate</a>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <script>
+    (function () {
+      const qs = new URLSearchParams(window.location.search);
+      const rawCode = String(qs.get("code") || "").replace(/\D+/g, "").replace(/^0+/, "");
+      const gradeParam = String(qs.get("grade") || "").trim();
+      const groupParam = String(qs.get("group") || "").trim();
+
+      const map = L.map("map", { zoomControl: false, attributionControl: false }).setView([12.5657, 104.991], 7);
+      L.control.zoom({ position: "bottomright" }).addTo(map);
+
+      const satLayer = L.tileLayer("https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}", { maxZoom: 20 });
+      const streetLayer = L.tileLayer("https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}", { maxZoom: 20 });
+      satLayer.addTo(map);
+      let isSat = true;
+
+      const btnLayer = document.getElementById("btnLayer");
+      btnLayer.addEventListener("click", () => {
+        if (isSat) {
+          map.removeLayer(satLayer);
+          streetLayer.addTo(map);
+          btnLayer.textContent = "🛰 Satellite";
+        } else {
+          map.removeLayer(streetLayer);
+          satLayer.addTo(map);
+          btnLayer.textContent = "🗺 Street";
+        }
+        isSat = !isSat;
+      });
+
+      function normCode(v) {
+        return String(v || "").replace(/\D+/g, "").replace(/^0+/, "");
+      }
+
+      function flatToLatLngs(flat) {
+        const pts = [];
+        for (let i = 0; i < flat.length - 1; i += 2) {
+          pts.push([flat[i + 1], flat[i]]);
+        }
+        return pts;
+      }
+
+      function pipFlatRing(lon, lat, flat) {
+        let inside = false;
+        const n = flat.length >> 1;
+        let j = n - 1;
+        for (let i = 0; i < n; i++) {
+          const xi = flat[i * 2], yi = flat[i * 2 + 1];
+          const xj = flat[j * 2], yj = flat[j * 2 + 1];
+          if ((yi > lat) !== (yj > lat) && lon < ((xj - xi) * (lat - yi)) / (yj - yi || 1e-12) + xi) {
+            inside = !inside;
+          }
+          j = i;
+        }
+        return inside;
+      }
+
+      function haversineKm(lat1, lon1, lat2, lon2) {
+        const R = 6371.0088;
+        const dLat = ((lat2 - lat1) * Math.PI) / 180;
+        const dLon = ((lon2 - lon1) * Math.PI) / 180;
+        const a =
+          Math.sin(dLat / 2) ** 2 +
+          Math.cos((lat1 * Math.PI) / 180) * Math.cos((lat2 * Math.PI) / 180) * Math.sin(dLon / 2) ** 2;
+        return 2 * R * Math.asin(Math.sqrt(Math.min(1, a)));
+      }
+
+      let targetRec = null;
+      let userMarker = null;
+      let userCircle = null;
+
+      fetch("/static/cambodia-communes.json?v=20261203-mh2")
+        .then((r) => {
+          if (!r.ok) throw new Error("Failed to load commune boundaries");
+          return r.json();
+        })
+        .then((all) => {
+          document.getElementById("loader").style.display = "none";
+          targetRec = all.find((x) => normCode(x.c) === rawCode) || null;
+          if (!targetRec) {
+            document.getElementById("cTitle").textContent = "Commune not found";
+            document.getElementById("cSub").textContent = `Code: ${rawCode || "—"}`;
+            return;
+          }
+
+          document.title = `${targetRec.n} — Priority 516 Boundary`;
+          document.getElementById("cTitle").textContent = `${targetRec.n} (${targetRec.c})`;
+          if (targetRec.kh) document.getElementById("cKh").textContent = targetRec.kh;
+          if (gradeParam) {
+            const gEl = document.getElementById("cGrade");
+            gEl.textContent = `Grade ${gradeParam}`;
+            gEl.style.display = "inline-block";
+          }
+          const subParts = [targetRec.d, targetRec.p, groupParam || targetRec.dl].filter(Boolean);
+          document.getElementById("cSub").textContent = subParts.join(" · ");
+
+          // Draw nearby neighboring communes faintly for context
+          const tb = targetRec.b;
+          const pad = 0.08;
+          for (const rec of all) {
+            if (rec === targetRec || !rec.b || !rec.r) continue;
+            const b = rec.b;
+            if (b[2] < tb[0] - pad || b[0] > tb[2] + pad || b[3] < tb[1] - pad || b[1] > tb[3] + pad) continue;
+            const rings = rec.r.map(flatToLatLngs);
+            L.polygon(rings, {
+              color: "#ffffff",
+              weight: 1.2,
+              opacity: 0.55,
+              dashArray: "4 4",
+              fillColor: "#0f172a",
+              fillOpacity: 0.06,
+              interactive: true,
+            })
+              .bindTooltip(`${rec.n} (${rec.d})`, { sticky: true })
+              .addTo(map);
+          }
+
+          // Draw target Priority 516 Commune boundary boldly
+          const targetRings = (targetRec.r || []).map(flatToLatLngs);
+          const poly = L.polygon(targetRings, {
+            color: "#22c55e",
+            weight: 4,
+            opacity: 1,
+            fillColor: "#22c55e",
+            fillOpacity: 0.22,
+          }).addTo(map);
+
+          map.fitBounds(poly.getBounds(), { paddingTopLeft: [24, 115], paddingBottomRight: [24, 85] });
+
+          const ct = targetRec.ct || [poly.getBounds().getCenter().lat, poly.getBounds().getCenter().lng];
+          L.circleMarker([ct[0], ct[1]], {
+            radius: 7,
+            color: "#ffffff",
+            weight: 2.5,
+            fillColor: "#ef4444",
+            fillOpacity: 1,
+          })
+            .bindTooltip(`${targetRec.n}${targetRec.kh ? " · " + targetRec.kh : ""}`, {
+              permanent: true,
+              direction: "top",
+              offset: [0, -8],
+              className: "commune-tip",
+            })
+            .addTo(map);
+
+          document.getElementById("btnNav").href =
+            `https://www.google.com/maps/dir/?api=1&destination=${ct[0]},${ct[1]}&travelmode=driving`;
+        })
+        .catch((err) => {
+          document.getElementById("loader").textContent = err.message || "Error loading map";
+        });
+
+      const gpsBanner = document.getElementById("gpsBanner");
+      document.getElementById("btnGps").addEventListener("click", () => {
+        if (!navigator.geolocation) {
+          gpsBanner.className = "gps-banner gps-out";
+          gpsBanner.textContent = "GPS is not supported on this browser.";
+          return;
+        }
+        gpsBanner.className = "gps-banner gps-info";
+        gpsBanner.textContent = "📡 កំពុងស្វែងរកទីតាំង GPS របស់បង...";
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            const lat = pos.coords.latitude;
+            const lon = pos.coords.longitude;
+            const acc = pos.coords.accuracy || 20;
+            if (userMarker) map.removeLayer(userMarker);
+            if (userCircle) map.removeLayer(userCircle);
+            userCircle = L.circle([lat, lon], { radius: Math.min(acc, 120), color: "#2563eb", fillColor: "#3b82f6", fillOpacity: 0.18, weight: 1 }).addTo(map);
+            userMarker = L.circleMarker([lat, lon], { radius: 8, color: "#ffffff", weight: 3, fillColor: "#2563eb", fillOpacity: 1 }).addTo(map);
+
+            let inside = false;
+            if (targetRec && Array.isArray(targetRec.r)) {
+              for (const ring of targetRec.r) {
+                if (pipFlatRing(lon, lat, ring)) {
+                  inside = true;
+                  break;
+                }
+              }
+            }
+            if (inside) {
+              gpsBanner.className = "gps-banner gps-in";
+              gpsBanner.textContent = `✅ អ្នកកំពុងស្ថិតក្នុងព្រំដែនឃុំ ${targetRec.n} (On Plan 516)!`;
+            } else {
+              const ct = targetRec?.ct;
+              const dist = ct ? haversineKm(lat, lon, ct[0], ct[1]).toFixed(1) : "";
+              gpsBanner.className = "gps-banner gps-out";
+              gpsBanner.textContent = `⚠️ អ្នកនៅក្រៅព្រំដែនឃុំ ${targetRec?.n || ""}${dist ? ` (ចម្ងាយ ~${dist} km ពីចំណុចកណ្ដាល)` : ""}`;
+            }
+            map.setView([lat, lon], Math.max(map.getZoom(), 14));
+          },
+          (err) => {
+            gpsBanner.className = "gps-banner gps-out";
+            gpsBanner.textContent = `មិនអាចទាញយក GPS បានទេ (${err.message || "Permission denied"})`;
+          },
+          { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
+        );
+      });
+    })();
+  </script>
+</body>
+</html>
