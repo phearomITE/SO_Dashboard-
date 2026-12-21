@@ -55,6 +55,7 @@ import {
   buildCommuneExportData,
   buildCommuneXlsxBytes,
   formatPriority516ReminderKhmer,
+  getPriority516ForDealer,
   isCommuneInPriority516,
   loadPriority516Index,
 } from "./commune_export.js";
@@ -1061,12 +1062,24 @@ async function handleCommand(env, msg, text, atTs) {
 
     const priorityIdx = await loadPriority516Index(env);
 
-    // Admin broadcast to all active Dealer groups: /remind_516 all [pm]
+    // Admin broadcast to all active Dealer groups: /remind_516 all [pm] [force]
     if (isAll) {
       if (!isAdmin) return reply("មានតែ Admin ទេដែលអាចផ្ញើទៅគ្រប់ក្រុម Dealer បាន។");
       const [allGroups, visited] = await Promise.all([loadAllActiveGroups(), loadVisitedSets()]);
-      let sentCount = 0;
-      const seen = new Set();
+      const forceReset = /\bforce\b/i.test(extra);
+      const stateKey = `commune_516_remind:${dayIso}:${slot}`;
+      const kvSentKey = `commune_516_sent:${dayIso}:${slot}`;
+      const existingRow = !forceReset ? await db.prepare("SELECT data FROM so_states_v1 WHERE key = ?").bind(stateKey).first().catch(() => null) : null;
+      const existingState = parseJson(existingRow?.data, {});
+      const kvSentRaw = !forceReset && env.SO_CACHE ? await env.SO_CACHE.get(kvSentKey).catch(() => null) : null;
+      const sentSet = forceReset
+        ? new Set()
+        : new Set([
+            ...(Array.isArray(existingState?.sent_cids) ? existingState.sent_cids.map((x) => Number(x)) : []),
+            ...parseJson(kvSentRaw || "[]", []).map((x) => Number(x)),
+          ]);
+
+      const byDealerTarget = new Map();
       for (const g of allGroups) {
         const cid = Number(g.id || 0);
         if (!cid || EXCLUDED_CHAT_IDS.has(cid) || isTestGroup(g.title, g.code) || horecaGroupInfo(g.title, g.code)) continue;
@@ -1074,24 +1087,72 @@ async function handleCommand(env, msg, text, atTs) {
         if (!mG) continue;
         const reg = mG[1].toUpperCase();
         const dlr = mG[2].toUpperCase();
-        const key = `${reg}-${dlr}`;
-        if (seen.has(`${cid}:${key}`)) continue;
-        seen.add(`${cid}:${key}`);
-        const communes = priorityIdx.byDealer?.get(key) || [];
+        const communes = getPriority516ForDealer(priorityIdx, reg, dlr);
         if (!communes.length) continue;
-        const body = formatPriority516ReminderKhmer({
-          region: reg,
-          dealer: dlr,
-          communes,
-          visitedCodes: visited.byChatCodes.get(cid) || new Set(),
-          visitedNames: visited.byChatNames.get(cid) || new Set(),
-          slot,
-          dayIso,
-        });
-        const sent = await sendMessageRetry(env, { chat_id: cid, text: body, parse_mode: "HTML", disable_web_page_preview: true }).catch(() => null);
-        if (sent?.ok) sentCount += 1;
+        const effRegion = communes[0]?.region || reg;
+        const isPrimary = /execution\s+excellent/i.test(String(g.title || ""));
+        const prev = byDealerTarget.get(dlr);
+        if (!prev || (isPrimary && !prev.isPrimary)) {
+          byDealerTarget.set(dlr, { cid, reg: effRegion, dlr, communes, isPrimary });
+        }
       }
-      return reply(`✅ បានផ្ញើជូនដំណឹងឃុំអាទិភាព 516 (${slotLabel}) ទៅក្រុម Dealer ចំនួន <b>${sentCount} ក្រុម</b> រួចរាល់ហើយ 🙏`, true);
+      const targets = [...byDealerTarget.values()].sort(
+        (a, b) => a.reg.localeCompare(b.reg, undefined, { numeric: true }) || a.dlr.localeCompare(b.dlr)
+      );
+      const pending = targets.filter((t) => !sentSet.has(t.cid));
+      const toSend = pending.slice(0, 35);
+      let sentNow = 0;
+
+      for (let i = 0; i < toSend.length; i += 10) {
+        const chunk = toSend.slice(i, i + 10);
+        const results = await Promise.allSettled(
+          chunk.map(async (t) => {
+            const body = formatPriority516ReminderKhmer({
+              region: t.reg,
+              dealer: t.dlr,
+              communes: t.communes,
+              visitedCodes: visited.byChatCodes.get(t.cid) || new Set(),
+              visitedNames: visited.byChatNames.get(t.cid) || new Set(),
+              slot,
+              dayIso,
+            });
+            const sent = await sendMessageRetry(env, { chat_id: t.cid, text: body, parse_mode: "HTML", disable_web_page_preview: true });
+            return sent?.message_id ? t.cid : null;
+          })
+        );
+        for (const r of results) {
+          if (r.status === "fulfilled" && r.value) {
+            sentSet.add(r.value);
+            sentNow += 1;
+          }
+        }
+      }
+      const sentArr = [...sentSet];
+      const allDone = targets.length > 0 && sentArr.length >= targets.length;
+      await Promise.allSettled([
+        putState(db, stateKey, {
+          sent_at: formatIctIso(),
+          slot,
+          day: dayIso,
+          groups_sent: sentArr.length,
+          total_groups: targets.length,
+          sent_cids: sentArr,
+          completed: allDone,
+        }),
+        ...(env.SO_CACHE
+          ? [
+              env.SO_CACHE.put(kvSentKey, JSON.stringify(sentArr), { expirationTtl: 86400 }),
+              env.SO_CACHE.put(stateKey, allDone ? "done" : "partial", { expirationTtl: 86400 }),
+            ]
+          : []),
+      ]);
+      const rem = Math.max(0, targets.length - sentArr.length);
+      return reply(
+        rem > 0
+          ? `✅ បានផ្ញើជូនដំណឹងឃុំអាទិភាព 516 (${slotLabel}) ជំហាននេះចំនួន <b>${sentNow} ក្រុម</b> (សរុប <b>${sentArr.length}/${targets.length} ក្រុម</b>)។ នៅសល់ <b>${rem} ក្រុម</b> — សូមវាយ <code>/remind_516 ${isPm ? "pm " : ""}all</code> ម្ដងទៀត ដើម្បីផ្ញើបញ្ចប់ 🙏`
+          : `✅ បានផ្ញើជូនដំណឹងឃុំអាទិភាព 516 (${slotLabel}) ទៅគ្រប់ក្រុម Dealer ទាំង <b>${sentArr.length}/${targets.length} ក្រុម</b> រួចរាល់ហើយ 🙏`,
+        true
+      );
     }
 
     const grp = await getGroupCached(db, chatId).catch(() => null);
@@ -1104,7 +1165,7 @@ async function handleCommand(env, msg, text, atTs) {
     const region = mCode[1].toUpperCase();
     const dealer = mCode[2].toUpperCase();
     const dealerKey = `${region}-${dealer}`;
-    const communes = priorityIdx.byDealer?.get(dealerKey) || [];
+    const communes = getPriority516ForDealer(priorityIdx, region, dealer);
     if (!communes.length) {
       return reply(`មិនមានឃុំអាទិភាព 516 សម្រាប់ ${dealerKey} ទេ។`);
     }
@@ -1118,12 +1179,13 @@ async function handleCommand(env, msg, text, atTs) {
         const cid = Number(g.id || 0);
         if (!cid || EXCLUDED_CHAT_IDS.has(cid) || isTestGroup(g.title, g.code) || horecaGroupInfo(g.title, g.code)) return false;
         const mg = String(g.code || g.title || "").match(/\b(R\d+)\s*[-_/ ]\s*([A-Z0-9]+)\b/i);
-        return mg && `${mg[1].toUpperCase()}-${mg[2].toUpperCase()}` === dealerKey;
+        return mg && (mg[2].toUpperCase() === dealer || `${mg[1].toUpperCase()}-${mg[2].toUpperCase()}` === dealerKey);
       });
       if (targetGroup && Number(targetGroup.id) !== chatId) {
         const targetCid = Number(targetGroup.id);
+        const effReg = communes[0]?.region || region;
         const body = formatPriority516ReminderKhmer({
-          region,
+          region: effReg,
           dealer,
           communes,
           visitedCodes: visited.byChatCodes.get(targetCid) || visited.allCodes,
@@ -1131,16 +1193,20 @@ async function handleCommand(env, msg, text, atTs) {
           slot,
           dayIso,
         });
+        let sendErr = "";
         const sent = await sendMessageRetry(env, {
           chat_id: targetCid,
           text: body,
           parse_mode: "HTML",
           disable_web_page_preview: true,
-        }).catch(() => null);
-        if (sent?.ok) {
+        }).catch((e) => {
+          sendErr = e?.message || "Telegram error";
+          return null;
+        });
+        if (sent?.message_id) {
           return reply(`✅ បានផ្ញើជូនដំណឹងឃុំអាទិភាព 516 (${slotLabel}) ទៅក្រុម <b>${escapeHtml(targetGroup.title || dealerKey)}</b> រួចរាល់ហើយ 🙏`, true);
         }
-        return reply(`❌ មិនអាចផ្ញើទៅក្រុម ${targetGroup.title || dealerKey} បានទេ (${sent?.description || "Telegram error"})`);
+        return reply(`❌ មិនអាចផ្ញើទៅក្រុម ${escapeHtml(targetGroup.title || dealerKey)} បានទេ (${escapeHtml(sendErr || "Telegram error")})`);
       }
     }
 

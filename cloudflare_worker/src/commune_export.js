@@ -39,6 +39,7 @@ export function buildPriority516Index(jsonObj) {
   const provComm = new Set();
   const commOnly = new Set();
   const byDealer = new Map();
+  const byDealerOnly = new Map();
   const items = Array.isArray(jsonObj?.items) ? jsonObj.items : Array.isArray(jsonObj) ? jsonObj : [];
   for (const it of items) {
     const c = normCode(it?.com_code || it?.code || it?.c);
@@ -51,9 +52,7 @@ export function buildPriority516Index(jsonObj) {
     const reg = String(it?.region || "").trim().toUpperCase();
     const dlr = String(it?.dealer || "").trim().toUpperCase();
     if (reg && dlr) {
-      const key = `${reg}-${dlr}`;
-      if (!byDealer.has(key)) byDealer.set(key, []);
-      byDealer.get(key).push({
+      const entry = {
         com_code: c,
         region: reg,
         dealer: dlr,
@@ -62,10 +61,24 @@ export function buildPriority516Index(jsonObj) {
         commune: String(it?.commune || "").trim(),
         grade: String(it?.grade || "").trim(),
         priority: String(it?.priority || "").trim(),
-      });
+      };
+      const key = `${reg}-${dlr}`;
+      if (!byDealer.has(key)) byDealer.set(key, []);
+      byDealer.get(key).push(entry);
+      if (!byDealerOnly.has(dlr)) byDealerOnly.set(dlr, []);
+      byDealerOnly.get(dlr).push(entry);
     }
   }
-  return { codes, provComm, commOnly, byDealer, items, total: items.length };
+  return { codes, provComm, commOnly, byDealer, byDealerOnly, items, total: items.length };
+}
+
+export function getPriority516ForDealer(priorityIdx, region, dealer) {
+  const reg = String(region || "").trim().toUpperCase();
+  const dlr = String(dealer || "").trim().toUpperCase();
+  if (!priorityIdx || !dlr) return [];
+  const exact = reg ? priorityIdx.byDealer?.get(`${reg}-${dlr}`) : null;
+  if (exact && exact.length) return exact;
+  return priorityIdx.byDealerOnly?.get(dlr) || [];
 }
 
 export function formatPriority516ReminderKhmer({

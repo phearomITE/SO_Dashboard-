@@ -47,7 +47,7 @@ import { forwardCentralMessages, sendCentralAlert, sendMessageRetry } from "./te
 import { eventSalesChannel, GT, HORECA, horecaGroupInfo, HORECA_GROUP_PREFIX, prepareHorecaGroupFromEvent } from "./sales_channel.js";
 import { clearSnapshotCache } from "./api_dashboard.js";
 import { saveWrittenReason } from "./written_reasons.js";
-import { formatPriority516ReminderKhmer, loadPriority516Index } from "./commune_export.js";
+import { formatPriority516ReminderKhmer, getPriority516ForDealer, loadPriority516Index } from "./commune_export.js";
 
 const QUESTIONS = [
   "បងមិចយូរទម្លាក់Report ម៉េស?មានបញ្ហាអ្វី?សូមផ្ដល់ចម្លើយផង🙏",
@@ -1052,34 +1052,40 @@ export async function replayKvQueuedEvents(env, { maxKeys = 200 } = {}) {
 }
 
 // Priority 516 Commune Dealer Group Reminders — 07:30 AM & 01:00 PM ICT (Khmer)
+// Sends in safe batches of 35 groups per 5-min cron tick so Cloudflare Workers' 50-subrequest limit
+// NEVER drops R6-R8 groups (all 65 groups finish cleanly across 07:30 + 07:35 and 13:00 + 13:05).
 export async function runPriority516DealerReminders(env) {
   const now = nowIctDate();
   const hr = now.getUTCHours();
   const min = now.getUTCMinutes();
   let slot = "";
-  if (hr === 7 && min >= 30 && min < 45) slot = "morning";
-  else if (hr === 13 && min >= 0 && min < 15) slot = "afternoon";
+  if ((hr === 7 && min >= 30) || (hr === 8 && min < 30)) slot = "morning";
+  else if (hr === 13) slot = "afternoon";
   if (!slot) return { skipped: true, reason: "outside_window" };
 
   const dayIso = formatIctDate(now);
   const stateKey = `commune_516_remind:${dayIso}:${slot}`;
+  const kvSentKey = `commune_516_sent:${dayIso}:${slot}`;
+
   if (env.SO_CACHE) {
     const kvDone = await env.SO_CACHE.get(stateKey).catch(() => null);
-    if (kvDone) return { skipped: true, reason: "already_sent_kv" };
+    if (kvDone === "done") return { skipped: true, reason: "already_sent_kv" };
   }
 
   const db = env.DB;
-  const existing = await db.prepare("SELECT data FROM so_states_v1 WHERE key = ?").bind(stateKey).first().catch(() => null);
-  if (existing?.data) {
-    if (env.SO_CACHE) await env.SO_CACHE.put(stateKey, "1", { expirationTtl: 86400 }).catch(() => {});
+  const existingRow = await db.prepare("SELECT data FROM so_states_v1 WHERE key = ?").bind(stateKey).first().catch(() => null);
+  const existingState = parseJson(existingRow?.data, {});
+  if (existingState?.completed) {
+    if (env.SO_CACHE) await env.SO_CACHE.put(stateKey, "done", { expirationTtl: 86400 }).catch(() => {});
     return { skipped: true, reason: "already_sent_db" };
   }
 
-  const [enabled, workingDays, holiday, alertRules] = await Promise.all([
+  const [enabled, workingDays, holiday, alertRules, kvSentRaw] = await Promise.all([
     isAutomationEnabled(db).catch(() => true),
     getWorkingDays(db).catch(() => ({ mon: true, tue: true, wed: true, thu: true, fri: true, sat: false, sun: false })),
     getKhmerHolidayName(db, dayIso).catch(() => null),
     db.prepare("SELECT data FROM so_states_v1 WHERE key = 'plan_alert_overrides_v1'").first().then((r) => parseJson(r?.data, {})).catch(() => ({})),
+    env.SO_CACHE ? env.SO_CACHE.get(kvSentKey).catch(() => null) : Promise.resolve(null),
   ]);
   const isWorking = Boolean(workingDays[WEEKDAY_KEYS[weekdayPy(dayIso)]]);
   const trackingMode = alertRules?.tracking_mode || "priority_516";
@@ -1088,9 +1094,11 @@ export async function runPriority516DealerReminders(env) {
     return { skipped: true, reason: holiday || (!enabled ? "paused" : is516Stopped ? "plan_stopped" : "non_working_day") };
   }
 
-  // Mark slot claimed immediately to prevent duplicate sends across concurrent cron ticks
-  await putState(db, stateKey, { sent_at: formatIctIso(), slot, day: dayIso }).catch(() => {});
-  if (env.SO_CACHE) await env.SO_CACHE.put(stateKey, "1", { expirationTtl: 86400 }).catch(() => {});
+  // Per-chat sent tracking (union of D1 and KV so we never duplicate or lose progress across retries)
+  const sentSet = new Set([
+    ...(Array.isArray(existingState?.sent_cids) ? existingState.sent_cids.map((x) => Number(x)) : []),
+    ...parseJson(kvSentRaw || "[]", []).map((x) => Number(x)),
+  ]);
 
   // Load active groups with KV fallback so 07:30 AM & 01:00 PM reminders still send even if D1 hits daily read quota
   let groupRows = [];
@@ -1108,9 +1116,40 @@ export async function runPriority516DealerReminders(env) {
   }
   const priorityIdx = await loadPriority516Index(env);
 
+  // Build exact 65-dealer target list (prefer Execution Excellent group per dealer; exclude HORECA / test / secondary groups)
+  const byDealerTarget = new Map();
+  for (const g of groupRows || []) {
+    const cid = Number(g.id || 0);
+    if (!cid || EXCLUDED_CHAT_IDS.has(cid) || isTestGroup(g.title, g.code) || horecaGroupInfo(g.title, g.code)) continue;
+    const raw = String(g.code || g.title || "").trim();
+    const mCode = raw.match(/\b(R\d+)\s*[-_/ ]\s*([A-Z0-9]+)\b/i);
+    if (!mCode) continue;
+    const region = mCode[1].toUpperCase();
+    const dealer = mCode[2].toUpperCase();
+    const communes = getPriority516ForDealer(priorityIdx, region, dealer);
+    if (!communes.length) continue;
+
+    const effRegion = communes[0]?.region || region;
+    const isPrimary = /execution\s+excellent/i.test(String(g.title || ""));
+    const prev = byDealerTarget.get(dealer);
+    if (!prev || (isPrimary && !prev.isPrimary)) {
+      byDealerTarget.set(dealer, { cid, region: effRegion, dealer, title: g.title || raw, communes, isPrimary });
+    }
+  }
+  const targets = [...byDealerTarget.values()].sort(
+    (a, b) => a.region.localeCompare(b.region, undefined, { numeric: true }) || a.dealer.localeCompare(b.dealer)
+  );
+  const pending = targets.filter((t) => !sentSet.has(t.cid));
+
+  if (!pending.length && targets.length > 0) {
+    await putState(db, stateKey, { sent_at: formatIctIso(), slot, day: dayIso, groups_sent: sentSet.size, total_groups: targets.length, sent_cids: [...sentSet], completed: true }).catch(() => {});
+    if (env.SO_CACHE) await env.SO_CACHE.put(stateKey, "done", { expirationTtl: 86400 }).catch(() => {});
+    return { ok: true, slot, day: dayIso, groups_sent: sentSet.size, total_groups: targets.length, completed: true };
+  }
+
   const visitedCodesByChat = new Map();
   const visitedNamesByChat = new Map();
-  if (slot === "afternoon") {
+  if (slot === "afternoon" && pending.length) {
     const dayStart = `${dayIso} 00:00:00`;
     const dayEnd = `${addDaysIso(dayIso, 1)} 00:00:00`;
     const pinsRes = await db
@@ -1137,43 +1176,74 @@ export async function runPriority516DealerReminders(env) {
     }
   }
 
-  let sentCount = 0;
-  const seenDealerChat = new Set();
-  for (const g of groupRows || []) {
-    const cid = Number(g.id || 0);
-    if (!cid || EXCLUDED_CHAT_IDS.has(cid) || isTestGroup(g.title, g.code) || horecaGroupInfo(g.title, g.code)) continue;
-    const raw = String(g.code || g.title || "").trim();
-    const mCode = raw.match(/\b(R\d+)\s*[-_/ ]\s*([A-Z0-9]+)\b/i);
-    if (!mCode) continue;
-    const region = mCode[1].toUpperCase();
-    const dealer = mCode[2].toUpperCase();
-    const key = `${region}-${dealer}`;
-    if (seenDealerChat.has(`${cid}:${key}`)) continue;
-    seenDealerChat.add(`${cid}:${key}`);
+  // Send at most 35 groups in this cron invocation (batches of 10 in parallel) to stay well below Cloudflare's 50-subrequest limit
+  const BATCH_LIMIT = 35;
+  const toProcess = pending.slice(0, BATCH_LIMIT);
+  let sentNow = 0;
 
-    const communes = priorityIdx.byDealer?.get(key) || [];
-    if (!communes.length) continue;
-
-    const text = formatPriority516ReminderKhmer({
-      region,
-      dealer,
-      communes,
-      visitedCodes: visitedCodesByChat.get(cid) || new Set(),
-      visitedNames: visitedNamesByChat.get(cid) || new Set(),
-      slot,
-      dayIso,
-    });
-    const res = await sendMessageRetry(env, {
-      chat_id: cid,
-      text,
-      parse_mode: "HTML",
-      disable_web_page_preview: true,
-    }).catch(() => null);
-    if (res?.ok) sentCount += 1;
+  for (let i = 0; i < toProcess.length; i += 10) {
+    const chunk = toProcess.slice(i, i + 10);
+    const results = await Promise.allSettled(
+      chunk.map(async (t) => {
+        const text = formatPriority516ReminderKhmer({
+          region: t.region,
+          dealer: t.dealer,
+          communes: t.communes,
+          visitedCodes: visitedCodesByChat.get(t.cid) || new Set(),
+          visitedNames: visitedNamesByChat.get(t.cid) || new Set(),
+          slot,
+          dayIso,
+        });
+        const msg = await sendMessageRetry(env, {
+          chat_id: t.cid,
+          text,
+          parse_mode: "HTML",
+          disable_web_page_preview: true,
+        });
+        return msg?.message_id ? t.cid : null;
+      })
+    );
+    for (const r of results) {
+      if (r.status === "fulfilled" && r.value) {
+        sentSet.add(r.value);
+        sentNow += 1;
+      }
+    }
   }
 
-  await putState(db, stateKey, { sent_at: formatIctIso(), slot, day: dayIso, groups_sent: sentCount }).catch(() => {});
-  return { ok: true, slot, day: dayIso, groups_sent: sentCount };
+  const allCompleted = targets.length > 0 && sentSet.size >= targets.length;
+  const sentArr = [...sentSet];
+  await Promise.allSettled([
+    putState(db, stateKey, {
+      sent_at: formatIctIso(),
+      slot,
+      day: dayIso,
+      groups_sent: sentArr.length,
+      total_groups: targets.length,
+      sent_cids: sentArr,
+      completed: allCompleted,
+    }),
+    ...(env.SO_CACHE
+      ? [
+          env.SO_CACHE.put(kvSentKey, JSON.stringify(sentArr), { expirationTtl: 86400 }),
+          ...(allCompleted ? [env.SO_CACHE.put(stateKey, "done", { expirationTtl: 86400 })] : []),
+        ]
+      : []),
+  ]);
+
+  if (allCompleted) {
+    const slotKm = slot === "afternoon" ? "វេនរសៀល (1:00 PM)" : "វេនព្រឹក (7:30 AM)";
+    await sendCentralAlert(
+      env,
+      `p516_remind_summary:${dayIso}:${slot}`,
+      `✅ <b>ជូនដំណឹងឃុំអាទិភាព 516 — ${slotKm}</b>\n` +
+        `📅 ថ្ងៃទី: <b>${formatDateDMY(`${dayIso} 00:00:00`)}</b>\n` +
+        `📢 បានផ្ញើជូនគ្រប់ក្រុម Dealer ទាំងអស់៖ <b>${sentArr.length} / ${targets.length} ក្រុម</b> (100%) 🙏`,
+      { parseMode: "HTML", category: "commune_516", force: true }
+    ).catch(() => {});
+  }
+
+  return { ok: true, slot, day: dayIso, sent_now: sentNow, groups_sent: sentArr.length, total_groups: targets.length, completed: allCompleted };
 }
 
 export async function handleScheduled(event, env, ctx) {
