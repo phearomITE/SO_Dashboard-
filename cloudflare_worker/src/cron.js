@@ -1051,15 +1051,14 @@ export async function replayKvQueuedEvents(env, { maxKeys = 200 } = {}) {
   return { queued: keys.length, replayed, inserted, reasons, adminReplayed, remaining: keys.length - removed, more_queued: listed.list_complete === false };
 }
 
-// Priority 516 Commune Dealer Group Reminders — 07:30 AM & 01:00 PM ICT (Khmer)
+// Priority 516 Commune Dealer Group Reminders — 07:00 AM & 01:00 PM ICT (Khmer)
 // Sends in safe batches of 35 groups per 5-min cron tick so Cloudflare Workers' 50-subrequest limit
-// NEVER drops R6-R8 groups (all 65 groups finish cleanly across 07:30 + 07:35 and 13:00 + 13:05).
+// NEVER drops R6-R8 groups (all 65 groups finish cleanly across 07:00 + 07:05 and 13:00 + 13:05).
 export async function runPriority516DealerReminders(env) {
   const now = nowIctDate();
   const hr = now.getUTCHours();
-  const min = now.getUTCMinutes();
   let slot = "";
-  if ((hr === 7 && min >= 30) || (hr === 8 && min < 30)) slot = "morning";
+  if (hr === 7) slot = "morning";
   else if (hr === 13) slot = "afternoon";
   if (!slot) return { skipped: true, reason: "outside_window" };
 
@@ -1232,7 +1231,7 @@ export async function runPriority516DealerReminders(env) {
   ]);
 
   if (allCompleted) {
-    const slotKm = slot === "afternoon" ? "វេនរសៀល (1:00 PM)" : "វេនព្រឹក (7:30 AM)";
+    const slotKm = slot === "afternoon" ? "វេនរសៀល (1:00 PM)" : "វេនព្រឹក (7:00 AM)";
     await sendCentralAlert(
       env,
       `p516_remind_summary:${dayIso}:${slot}`,

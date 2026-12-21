@@ -52,6 +52,8 @@ export function buildPriority516Index(jsonObj) {
     const reg = String(it?.region || "").trim().toUpperCase();
     const dlr = String(it?.dealer || "").trim().toUpperCase();
     if (reg && dlr) {
+      const latNum = Number(it?.lat);
+      const lonNum = Number(it?.lon);
       const entry = {
         com_code: c,
         region: reg,
@@ -61,6 +63,8 @@ export function buildPriority516Index(jsonObj) {
         commune: String(it?.commune || "").trim(),
         grade: String(it?.grade || "").trim(),
         priority: String(it?.priority || "").trim(),
+        lat: Number.isFinite(latNum) && latNum !== 0 ? latNum : null,
+        lon: Number.isFinite(lonNum) && lonNum !== 0 ? lonNum : null,
       };
       const key = `${reg}-${dlr}`;
       if (!byDealer.has(key)) byDealer.set(key, []);
@@ -111,7 +115,7 @@ export function formatPriority516ReminderKhmer({
   if (isPm) {
     lines.push(`📍 <b>ជូនដំណឹងឃុំអាទិភាព 516 — វេនរសៀល (1:00 PM)</b>`);
   } else {
-    lines.push(`🌅 <b>ជូនដំណឹងឃុំអាទិភាព 516 — វេនព្រឹក (7:30 AM)</b>`);
+    lines.push(`🌅 <b>ជូនដំណឹងឃុំអាទិភាព 516</b>`);
   }
   lines.push(`📅 ថ្ងៃទី: <b>${escapeHtml(dmy)}</b> | ក្រុម: <b>${escapeHtml(groupLabel)}</b>`);
   lines.push(`📌 សរុបឃុំអាទិភាព: <b>${communes.length} ឃុំ</b>`);
@@ -128,7 +132,11 @@ export function formatPriority516ReminderKhmer({
     for (const item of list) {
       const icon = isPm ? (item.isVisited ? "✅" : "⬜") : "•";
       const gradeTag = item.grade ? ` [${escapeHtml(item.grade)}]` : "";
-      lines.push(`  ${icon} ${escapeHtml(item.commune)}${gradeTag}`);
+      const mapTag =
+        item.lat != null && item.lon != null
+          ? `-<a href="https://www.google.com/maps/search/?api=1&amp;query=${item.lat},${item.lon}">Open Map</a>`
+          : "";
+      lines.push(` ${icon} ${escapeHtml(item.commune)}${gradeTag}${mapTag}`);
     }
   }
 

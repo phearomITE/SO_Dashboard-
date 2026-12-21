@@ -1007,7 +1007,7 @@ async function handleCommand(env, msg, text, atTs) {
     const isPm = /\b(pm|afternoon|13|1pm)\b/i.test(extra);
     const isAll = /\ball\b/i.test(extra);
     const slot = isPm ? "afternoon" : "morning";
-    const slotLabel = isPm ? "វេនរសៀល 1:00 PM" : "វេនព្រឹក 7:30 AM";
+    const slotLabel = isPm ? "វេនរសៀល 1:00 PM" : "វេនព្រឹក 7:00 AM";
     const dayIso = formatIctDate();
 
     const loadAllActiveGroups = async () => {
