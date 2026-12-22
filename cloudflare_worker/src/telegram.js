@@ -555,6 +555,12 @@ async function sendPinOperationalAlerts(env, chatId, msg, uid, atTs, person, gro
   if (!centralChatId || Number(chatId) === Number(centralChatId)) return;
 
   const dayIso = atTs.slice(0, 10);
+  const todayIso = formatIctDate();
+  const msgEpochMs = msg?.date ? Number(msg.date) * 1000 : 0;
+  const isFreshSameDay = dayIso === todayIso && (!msgEpochMs || Math.abs(Date.now() - msgEpochMs) <= 30 * 60 * 1000);
+  // Never fire live operational alerts or ask questions for cross-day or stale (>30 min) pins
+  if (!isFreshSameDay) return;
+
   const dateDmy = formatDmyFromIso(dayIso);
   const time12 = formatTime12hFromTs(atTs);
   const title = group?.title || group?.code || String(chatId);
@@ -648,7 +654,7 @@ async function sendPinOperationalAlerts(env, chatId, msg, uid, atTs, person, gro
             allow_sending_without_reply: true,
             ...(msg.message_thread_id ? { message_thread_id: msg.message_thread_id } : {}),
           }).catch(() => null);
-          const askMid = Number(sentAsk?.result?.message_id || 0);
+          const askMid = Number(sentAsk?.message_id || sentAsk?.result?.message_id || 0);
           const askRecord = {
             asked: true,
             ask_key: askKey,
