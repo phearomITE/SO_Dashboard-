@@ -263,14 +263,15 @@ export async function buildCommuneExportData(env, dayIso, priorityIndex, regionF
   for (const r of rows) {
     if (r.status === "AL" && !r.reason) r.reason = r.annual_leave;
     totalVisits += r.outlet_visit;
-    if (r.annual_leave) alCount += 1;
     if (r.status === "On Plan") {
       onPlanCount += 1;
       checkedInCount += 1;
     } else if (r.status === "Wrong Plan") {
       wrongPlanCount += 1;
       checkedInCount += 1;
-    } else if (r.status === "No Check-In") {
+    } else if (r.status === "AL") {
+      alCount += 1;
+    } else {
       noCheckinCount += 1;
     }
 
@@ -281,14 +282,15 @@ export async function buildCommuneExportData(env, dayIso, priorityIndex, regionF
     }
     rg.total_so += 1;
     rg.outlet_visit += r.outlet_visit;
-    if (r.annual_leave) rg.al_count += 1;
     if (r.status === "On Plan") {
       rg.on_plan += 1;
       rg.checked_in += 1;
     } else if (r.status === "Wrong Plan") {
       rg.wrong_plan += 1;
       rg.checked_in += 1;
-    } else if (r.status === "No Check-In") {
+    } else if (r.status === "AL") {
+      rg.al_count += 1;
+    } else {
       rg.no_checkin += 1;
     }
   }

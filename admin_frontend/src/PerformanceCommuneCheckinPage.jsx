@@ -86,8 +86,7 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
     return rows.filter((r) => {
       if (regionFilter !== "ALL" && r.region !== regionFilter) return false;
       if (dealerFilter !== "ALL" && r.dealer !== dealerFilter) return false;
-      if (statusFilter === "AL" && !r.annual_leave) return false;
-      if (statusFilter !== "ALL" && statusFilter !== "AL" && r.status !== statusFilter) return false;
+      if (statusFilter !== "ALL" && r.status !== statusFilter) return false;
       if (q) {
         const hay = `${r.region} ${r.dealer} ${r.employee_id || ""} ${r.sale_name} ${r.commune_first_check} ${r.status} ${r.annual_leave} ${r.reason || ""}`.toLowerCase();
         if (!hay.includes(q)) return false;
@@ -107,8 +106,8 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
       visits += Number(r.outlet_visit || 0);
       if (r.status === "On Plan") onPlan += 1;
       else if (r.status === "Wrong Plan") wrongPlan += 1;
-      else if (r.status === "No Check-In") noCheckin += 1;
-      if (r.annual_leave) alCount += 1;
+      else if (r.status === "AL") alCount += 1;
+      else noCheckin += 1;
       let rg = regMap.get(r.region);
       if (!rg) {
         rg = { region: r.region, total_so: 0, checked_in: 0, on_plan: 0, wrong_plan: 0, al_count: 0, no_checkin: 0, outlet_visit: 0 };
@@ -116,14 +115,15 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
       }
       rg.total_so += 1;
       rg.outlet_visit += Number(r.outlet_visit || 0);
-      if (r.annual_leave) rg.al_count += 1;
       if (r.status === "On Plan") {
         rg.on_plan += 1;
         rg.checked_in += 1;
       } else if (r.status === "Wrong Plan") {
         rg.wrong_plan += 1;
         rg.checked_in += 1;
-      } else if (r.status === "No Check-In") {
+      } else if (r.status === "AL") {
+        rg.al_count += 1;
+      } else {
         rg.no_checkin += 1;
       }
     }
