@@ -119,6 +119,10 @@ class Settings(BaseSettings):
     HERMES_WATCHDOG_SECONDS: int = 300
     HERMES_REDEPLOY_COOLDOWN_SECONDS: int = 900
     HERMES_ERROR_TOPIC_ID: int | None = None
+
+    # Khmer Voice-to-Text (Gemini — shared with SO Section 8)
+    GEMINI_API_KEY: str = ""
+    GEMINI_STT_MODEL: str = "gemini-3.5-flash-lite"
     DB_QUOTA_MB: int = 512
     DB_QUOTA_WARN_PCT: float = 85.0
     DB_QUOTA_URGENT_PCT: float = 90.0

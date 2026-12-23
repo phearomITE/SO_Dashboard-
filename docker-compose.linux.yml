@@ -89,6 +89,8 @@ services:
       - DB_USER=${DB_USER:-kobooba}
       - DB_PASSWORD=${DB_PASSWORD}
       - TELEGRAM_BOT_TOKEN=${SA_TELEGRAM_BOT_TOKEN}
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - GEMINI_STT_MODEL=${GEMINI_STT_MODEL:-gemini-3.5-flash-lite}
       - TELETHON_STRING_SESSION=${SA_TELETHON_STRING_SESSION:-}
       - CF_D1_SYNC_URL=${SA_CF_D1_SYNC_URL:-https://dashboard-sa.dashboard-sa-kh.workers.dev}
       - CF_D1_SYNC_SECRET=${SA_CF_D1_SYNC_SECRET:-}

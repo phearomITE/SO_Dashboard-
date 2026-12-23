@@ -1721,15 +1721,64 @@ async def _transcribe_voice_message(context: ContextTypes.DEFAULT_TYPE, voice) -
                 body = response.json()
                 return str(body.get("text") or "").strip()
 
-        # With provider=local, a configured API key is used only if local
-        # CUDA/model inference fails. API mode does the reverse. This keeps the
-        # normal workflow offline while giving production a real fallback.
+        async def transcribe_gemini() -> str:
+            api_key = (settings.GEMINI_API_KEY or "").strip()
+            if not api_key or api_key.startswith("CHANGE_ME"):
+                raise RuntimeError("GEMINI_API_KEY is not configured")
+            import base64
+
+            model = (settings.GEMINI_STT_MODEL or "gemini-3.5-flash-lite").strip()
+            mime_type = getattr(voice, "mime_type", None) or "audio/ogg"
+            b64_audio = base64.b64encode(bytes(payload)).decode("ascii")
+            endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+            prompt = (
+                "Transcribe this Telegram voice message accurately in its original spoken language "
+                "(Khmer and/or English). Return ONLY the exact spoken transcript with no explanations, "
+                "labels, quotes, or timestamps."
+            )
+            req_body = {
+                "contents": [
+                    {
+                        "parts": [
+                            {"text": prompt},
+                            {"inline_data": {"mime_type": mime_type, "data": b64_audio}},
+                        ]
+                    }
+                ],
+                "generationConfig": {"temperature": 0.0},
+            }
+            async with httpx.AsyncClient(
+                timeout=max(30, settings.VOICE_TRANSCRIPTION_TIMEOUT_SECONDS)
+            ) as client:
+                response = await client.post(
+                    endpoint,
+                    params={"key": api_key},
+                    json=req_body,
+                )
+                response.raise_for_status()
+                body = response.json()
+                parts = (
+                    ((body.get("candidates") or [{}])[0].get("content") or {}).get("parts")
+                    or []
+                )
+                return " ".join(
+                    str(p.get("text") or "").strip() for p in parts if isinstance(p, dict)
+                ).strip()
+
+        # Prefer Gemini Khmer Voice-to-Text when GEMINI_API_KEY is configured (matches SO).
+        gemini_ready = bool(
+            (settings.GEMINI_API_KEY or "").strip()
+            and not (settings.GEMINI_API_KEY or "").strip().startswith("CHANGE_ME")
+        )
+        attempts: list[tuple[str, object]] = []
+        if gemini_ready:
+            attempts.append(("gemini", transcribe_gemini))
         if provider == "api":
-            attempts = [("api", transcribe_api), ("local", transcribe_local)]
+            attempts.extend([("api", transcribe_api), ("local", transcribe_local)])
         elif provider == "auto" and settings.VOICE_TRANSCRIPTION_API_KEY:
-            attempts = [("api", transcribe_api), ("local", transcribe_local)]
+            attempts.extend([("api", transcribe_api), ("local", transcribe_local)])
         else:
-            attempts = [("local", transcribe_local)]
+            attempts.append(("local", transcribe_local))
             if settings.VOICE_TRANSCRIPTION_API_KEY:
                 attempts.append(("api", transcribe_api))
 
