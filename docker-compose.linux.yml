@@ -65,3 +65,46 @@ services:
       options:
         max-size: "20m"
         max-file: "5"
+
+  sa-dashboard:
+    build:
+      context: ./sa_module
+      dockerfile: Dockerfile
+      args:
+        VITE_BASE: /sa/
+    container_name: sa-dashboard
+    restart: unless-stopped
+    network_mode: host
+    env_file:
+      - .env
+    environment:
+      - TZ=Asia/Phnom_Penh
+      - DASHBOARD_HOST=0.0.0.0
+      - DASHBOARD_PORT=${SA_PORT:-8002}
+      - PORT=${SA_PORT:-8002}
+      - DB_HOST=${DB_HOST:-127.0.0.1}
+      - DB_PORT=${DB_PORT:-5432}
+      - DB_NAME=${SA_DB_NAME:-kobokhb_phea}
+      - DB_USER=${DB_USER:-kobooba}
+      - DB_PASSWORD=${DB_PASSWORD}
+      - TELEGRAM_BOT_TOKEN=${SA_TELEGRAM_BOT_TOKEN}
+      - TELETHON_STRING_SESSION=${SA_TELETHON_STRING_SESSION:-}
+      - CF_D1_SYNC_URL=${SA_CF_D1_SYNC_URL:-https://dashboard-sa.dashboard-sa-kh.workers.dev}
+      - CF_D1_SYNC_SECRET=${SA_CF_D1_SYNC_SECRET:-}
+      - HERMES_ENABLED=${SA_HERMES_ENABLED:-true}
+      - HERMES_AUTO_HEAL=${SA_HERMES_AUTO_HEAL:-true}
+      - HERMES_AUTO_REDEPLOY=false
+      - LOG_FILE=
+    mem_limit: 1536m
+    cpus: "1.0"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:${SA_PORT:-8002}/healthz', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "5"
