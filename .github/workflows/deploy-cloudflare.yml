@@ -41,6 +41,7 @@ jobs:
           cp app/static/cambodia-communes.json cloudflare_worker/public/static/
           cp app/static/commune-priority-516.json cloudflare_worker/public/static/ || true
           cp app/static/communes-1652-distance.json cloudflare_worker/public/static/ || true
+          cp app/static/commune-map.html cloudflare_worker/public/static/ || true
           cp app/static/chip_mong_foodbev* cloudflare_worker/public/static/ || true
           cp app/static/cctv-master.json cloudflare_worker/public/static/ || true
           cp app/static/cctv-attendance-seed.json cloudflare_worker/public/static/ || true
@@ -48,11 +49,24 @@ jobs:
           cp data/master_so_roster.json cloudflare_worker/public/static/master-so-roster.json || true
           cp cloudflare_worker/public/assets/cmfb-logo.png cloudflare_worker/public/favicon.ico || true
 
+      - name: Check Cloudflare API token
+        id: cf_check
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          if [ -n "$CF_TOKEN" ]; then
+            echo "has_token=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_token=false" >> "$GITHUB_OUTPUT"
+            echo "CLOUDFLARE_API_TOKEN secret not set — skipping automatic deploy (build verified)."
+          fi
+
       - name: Deploy Cloudflare Worker
+        if: steps.cf_check.outputs.has_token == 'true'
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: 0ec392e813d5df369777ee230862bc2e
           workingDirectory: cloudflare_worker
-          wranglerVersion: "4.173.1"
+          wranglerVersion: "4.176.2"
           command: deploy --config wrangler.jsonc
