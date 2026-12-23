@@ -312,6 +312,18 @@ function Sidebar({ page, setPage, session, onLogout }) {
         {settings && <>
           <h2 className="sa-nav-group sa-nav-group-spaced">Management</h2>
           {pageButton([settings[0], settings[0], settings[1]])}
+          <a
+            href={typeof window !== "undefined" && window.location.hostname.endsWith(".workers.dev")
+              ? "https://dashboard-sa.dashboard-sa-kh.workers.dev"
+              : "/sa/"}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="nav-parent"
+            style={{ textDecoration: "none", marginTop: 4 }}
+            title="Open Unified SA Dashboard"
+          >
+            <UsersThree size={18} aria-hidden="true" /><span>SA Dashboard</span>
+          </a>
         </>}
       </nav>
       <div className="sa-side-footer" style={{ justifyContent: "space-between", gap: 8 }}>

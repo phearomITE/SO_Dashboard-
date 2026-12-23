@@ -493,6 +493,29 @@ def main() -> None:
         finally:
             db.close()
 
+        if not settings.RUN_BOT_IN_WEB:
+            import uvicorn
+            from app.dashboard.api import create_api
+            from app.dashboard.runtime import access as dashboard_access
+
+            port = settings.PORT or settings.DASHBOARD_PORT
+            logger.info(
+                "SA Dashboard starting in web-only mode (RUN_BOT_IN_WEB=false) on %s:%s",
+                settings.DASHBOARD_HOST,
+                port,
+            )
+            uvicorn.run(
+                create_api(
+                    dashboard_access,
+                    SessionLocal,
+                    None,
+                    auth_required=settings.DASHBOARD_AUTH_REQUIRED,
+                ),
+                host=settings.DASHBOARD_HOST,
+                port=port,
+            )
+            return
+
         app = create_bot()
         scheduler = start_scheduler(app)
 

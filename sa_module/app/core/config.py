@@ -17,7 +17,8 @@ class Settings(BaseSettings):
     DB_POOL_RECYCLE: int = 120
     BOT_CONCURRENT_UPDATES: int = 6
 
-    TELEGRAM_BOT_TOKEN: str
+    TELEGRAM_BOT_TOKEN: str = ""
+    RUN_BOT_IN_WEB: bool = True
     DASHBOARD_ENABLED: bool = True
     DASHBOARD_AUTH_REQUIRED: bool = True
     DASHBOARD_HOST: str = "127.0.0.1"

@@ -79,6 +79,7 @@ services:
       - .env
     environment:
       - TZ=Asia/Phnom_Penh
+      - RUN_BOT_IN_WEB=${SA_RUN_BOT_IN_WEB:-false}
       - DASHBOARD_HOST=0.0.0.0
       - DASHBOARD_PORT=${SA_PORT:-8002}
       - PORT=${SA_PORT:-8002}
@@ -95,6 +96,8 @@ services:
       - HERMES_AUTO_HEAL=${SA_HERMES_AUTO_HEAL:-true}
       - HERMES_AUTO_REDEPLOY=false
       - LOG_FILE=
+    volumes:
+      - ./sa_module/app/data:/app/app/data
     mem_limit: 1536m
     cpus: "1.0"
     healthcheck:
