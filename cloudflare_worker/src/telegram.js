@@ -1694,27 +1694,12 @@ async function handleAuthCallbackQuery(env, cb) {
     show_alert: false,
   }).catch(() => {});
 
-  let magicLinkLine = "";
-  if (status === "approved") {
-    const grantExp = Date.now() + 7 * 24 * 3600 * 1000;
-    const [grantToken, approvalCode] = await Promise.all([
-      signAuthGrantToken(env, email, scope, grantExp).catch(() => ""),
-      computeApprovalCode(env, email, scope).catch(() => ""),
-    ]);
-    const baseUrl = String(env.PUBLIC_DASHBOARD_URL || "https://so-dashboard.so-alert-bot.workers.dev").replace(/\/+$/, "");
-    const lines = [];
-    if (approvalCode) lines.push(`🔢 Approval Code: <code>${approvalCode}</code>`);
-    if (grantToken) lines.push(`🔑 <a href="${baseUrl}/?auth_grant=${encodeURIComponent(grantToken)}">Direct Sign-In Link</a>`);
-    if (lines.length) magicLinkLine = `\n${lines.join("\n")}\n`;
-  }
-
   if (cb.message?.chat?.id && cb.message?.message_id) {
     const newText =
       `🔐 <b>Dashboard Access Updated</b>\n` +
       `📧 Email: <code>${escapeHtml(email)}</code>\n` +
       `👤 Updated by: ${escapeHtml(cb.from?.first_name || "Admin")}\n` +
-      `📌 ${label}\n` +
-      `${magicLinkLine}\n` +
+      `📌 ${label}\n\n` +
       `Tap any button below anytime to change or revoke access:`;
     await tgCall(env, "editMessageText", {
       chat_id: cb.message.chat.id,

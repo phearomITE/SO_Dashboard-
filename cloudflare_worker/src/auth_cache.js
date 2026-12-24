@@ -8,6 +8,53 @@
 
 const MEM_AUTH_PERM = new Map();
 
+export class AuthStoreDO {
+  constructor(ctx, env) {
+    this.ctx = ctx;
+    this.env = env;
+    this.sql = ctx.storage.sql;
+    this.sql.exec("CREATE TABLE IF NOT EXISTS auth_kv (k TEXT PRIMARY KEY, v TEXT NOT NULL, updated_at INTEGER NOT NULL)");
+  }
+
+  async fetch(request) {
+    const url = new URL(request.url);
+    if (url.pathname === "/get") {
+      const key = url.searchParams.get("k") || "";
+      if (!key) return new Response("null", { status: 404 });
+      const rows = [...this.sql.exec("SELECT v FROM auth_kv WHERE k = ?", key)];
+      if (!rows.length) return new Response("null", { status: 404 });
+      return new Response(String(rows[0].v), {
+        headers: { "Content-Type": "application/json; charset=utf-8" },
+      });
+    }
+    if (url.pathname === "/put" && request.method === "POST") {
+      const body = await request.json().catch(() => null);
+      const key = String(body?.k || "");
+      const val = String(body?.v || "");
+      if (!key || !val) return new Response("bad request", { status: 400 });
+      this.sql.exec(
+        "INSERT INTO auth_kv (k, v, updated_at) VALUES (?, ?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v, updated_at = excluded.updated_at",
+        key,
+        val,
+        Date.now()
+      );
+      return new Response(JSON.stringify({ ok: true }), {
+        headers: { "Content-Type": "application/json; charset=utf-8" },
+      });
+    }
+    return new Response("not found", { status: 404 });
+  }
+}
+
+function authDoStub(env) {
+  if (!env?.AUTH_STORE) return null;
+  try {
+    return env.AUTH_STORE.get(env.AUTH_STORE.idFromName("global-auth-v1"));
+  } catch {
+    return null;
+  }
+}
+
 function edgePermRequest(email) {
   return new Request(`https://so-auth-edge.internal/v1/perm/${encodeURIComponent(String(email || "").trim().toLowerCase())}`);
 }
@@ -39,6 +86,18 @@ export async function saveAuthPermQuotaProof(env, email, permPayload) {
 
   // 1. Always update isolate memory immediately (0 quota)
   MEM_AUTH_PERM.set(clean, permPayload);
+
+  // 2. Primary: Globally strongly-consistent SQLite Durable Object (100% independent of D1 & KV quotas!)
+  const stub = authDoStub(env);
+  if (stub) {
+    await stub
+      .fetch("https://auth-do.internal/put", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ k: `auth_perm:${clean}`, v: serialized }),
+      })
+      .catch(() => {});
+  }
 
   // 2. Always persist in Cloudflare Edge Cache (unlimited free writes & reads)
   try {
@@ -76,6 +135,23 @@ export async function saveAuthPermQuotaProof(env, email, permPayload) {
 export async function readAuthPermQuotaProof(env, email) {
   const clean = String(email || "").trim().toLowerCase();
   if (!clean) return null;
+
+  // 0. Primary: Globally strongly-consistent SQLite Durable Object (instant cross-region AMS -> SIN/PNH!)
+  const stub = authDoStub(env);
+  if (stub) {
+    try {
+      const resp = await stub.fetch(`https://auth-do.internal/get?k=${encodeURIComponent(`auth_perm:${clean}`)}`);
+      if (resp.ok) {
+        const parsed = await resp.json().catch(() => null);
+        if (parsed && typeof parsed === "object") {
+          MEM_AUTH_PERM.set(clean, parsed);
+          return parsed;
+        }
+      }
+    } catch {
+      // fall through
+    }
+  }
 
   // 1. Check Cloudflare Edge Cache first (shared across isolates in colo, unlimited, reflects latest update)
   try {

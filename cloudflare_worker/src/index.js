@@ -16,11 +16,13 @@ import { addDaysIso, flushD1Usage, formatIctDate, instrumentD1, isReadSaverActiv
 import { buildOpenApiSpec, renderSwaggerHtml } from "./openapi.js";
 import { HORECA, requestSalesChannel } from "./sales_channel.js";
 import {
+  AuthStoreDO,
   readAuthPermQuotaProof,
   saveAuthPermQuotaProof,
   verifyApprovalCode,
   verifyAuthGrantToken,
 } from "./auth_cache.js";
+export { AuthStoreDO };
 
 function withSecurityHeaders(resp) {
   const headers = new Headers(resp.headers);
