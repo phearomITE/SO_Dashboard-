@@ -1,5 +1,6 @@
 // Telegram Bot API client & Webhook handler (24/7 ingestion, instant Banner/Parasol forwarding, Morning Talk, AL, Written Reason capture & Commands).
 
+import { saveAuthPermQuotaProof, signAuthGrantToken } from "./auth_cache.js";
 import {
   EXCLUDED_CHAT_IDS,
   formatIctDate,
@@ -1685,10 +1686,7 @@ async function handleAuthCallbackQuery(env, cb) {
     updated_by: fromUid,
     updated_at: formatIctIso(),
   };
-  if (env.DB) {
-    await putState(env.DB, `auth_perm:${email}`, permPayload).catch(() => {});
-  }
-  if (kv) await kv.put(`auth_perm:${email}`, JSON.stringify(permPayload)).catch(() => {});
+  await saveAuthPermQuotaProof(env, email, permPayload).catch(() => {});
 
   await tgCall(env, "answerCallbackQuery", {
     callback_query_id: cb.id,
@@ -1696,12 +1694,23 @@ async function handleAuthCallbackQuery(env, cb) {
     show_alert: false,
   }).catch(() => {});
 
+  let magicLinkLine = "";
+  if (status === "approved") {
+    const grantExp = Date.now() + 7 * 24 * 3600 * 1000;
+    const grantToken = await signAuthGrantToken(env, email, scope, grantExp).catch(() => "");
+    const baseUrl = String(env.PUBLIC_DASHBOARD_URL || "https://so-dashboard.so-alert-bot.workers.dev").replace(/\/+$/, "");
+    if (grantToken) {
+      magicLinkLine = `\n🔑 <a href="${baseUrl}/?auth_grant=${encodeURIComponent(grantToken)}">Direct Sign-In Link (works even when DB quota is full)</a>\n`;
+    }
+  }
+
   if (cb.message?.chat?.id && cb.message?.message_id) {
     const newText =
       `🔐 <b>Dashboard Access Updated</b>\n` +
       `📧 Email: <code>${escapeHtml(email)}</code>\n` +
       `👤 Updated by: ${escapeHtml(cb.from?.first_name || "Admin")}\n` +
-      `📌 ${label}\n\n` +
+      `📌 ${label}\n` +
+      `${magicLinkLine}\n` +
       `Tap any button below anytime to change or revoke access:`;
     await tgCall(env, "editMessageText", {
       chat_id: cb.message.chat.id,

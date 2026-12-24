@@ -15,6 +15,11 @@ import { handleGpRoutes } from "./api_gp.js";
 import { addDaysIso, flushD1Usage, formatIctDate, instrumentD1, isReadSaverActive, parseJson, syncQuotaGuardCache } from "./db.js";
 import { buildOpenApiSpec, renderSwaggerHtml } from "./openapi.js";
 import { HORECA, requestSalesChannel } from "./sales_channel.js";
+import {
+  readAuthPermQuotaProof,
+  saveAuthPermQuotaProof,
+  verifyAuthGrantToken,
+} from "./auth_cache.js";
 
 function withSecurityHeaders(resp) {
   const headers = new Headers(resp.headers);
@@ -258,41 +263,34 @@ function roleForEmail(email) {
   return FULL_ACCESS_EMAILS.has(normalizeEmail(email)) ? "admin" : "user";
 }
 
-async function resolveUserAccess(env, email) {
+async function resolveUserAccess(env, email, sessHint = null) {
   const clean = normalizeEmail(email);
   if (FULL_ACCESS_EMAILS.has(clean)) {
     return { role: "admin", status: "approved", scope: "all", allowed_pages: ALL_PAGES };
   }
-  let perm = null;
-  if (env.SO_CACHE) {
-    const raw = await env.SO_CACHE.get(`auth_perm:${clean}`).catch(() => null);
-    if (raw) {
-      try { perm = JSON.parse(raw); } catch {}
-    }
+  const perm = await readAuthPermQuotaProof(env, clean);
+  if (perm) {
+    const scope = perm.scope || "none";
+    const status = perm.status || (scope !== "none" ? "approved" : "pending");
+    const allowed = Array.isArray(perm.allowed_pages) && perm.allowed_pages.length ? perm.allowed_pages : pagesForScope(scope);
+    return {
+      role: scope === "all" || scope === "so" ? "admin" : "cctv_viewer",
+      status,
+      scope,
+      allowed_pages: status === "approved" ? allowed : [],
+    };
   }
-  if (!perm && env.DB) {
-    try {
-      const row = await env.DB.prepare("SELECT data FROM so_states_v1 WHERE key = ?").bind(`auth_perm:${clean}`).first();
-      if (row?.data) {
-        perm = JSON.parse(row.data);
-        if (env.SO_CACHE) await env.SO_CACHE.put(`auth_perm:${clean}`, row.data).catch(() => {});
-      }
-    } catch {
-      // ignore D1 quota errors
-    }
+  // Quota-proof fallback: if D1 & KV are full/unavailable, trust HMAC-signed approved session cookie
+  if (sessHint && sessHint.status === "approved" && sessHint.scope && sessHint.scope !== "none") {
+    const scope = String(sessHint.scope);
+    return {
+      role: scope === "all" || scope === "so" ? "admin" : "cctv_viewer",
+      status: "approved",
+      scope,
+      allowed_pages: pagesForScope(scope),
+    };
   }
-  if (!perm) {
-    return { role: "user", status: "pending", scope: "none", allowed_pages: [] };
-  }
-  const scope = perm.scope || "none";
-  const status = perm.status || (scope !== "none" ? "approved" : "pending");
-  const allowed = Array.isArray(perm.allowed_pages) && perm.allowed_pages.length ? perm.allowed_pages : pagesForScope(scope);
-  return {
-    role: scope === "all" || scope === "so" ? "admin" : "cctv_viewer",
-    status,
-    scope,
-    allowed_pages: status === "approved" ? allowed : [],
-  };
+  return { role: "user", status: "pending", scope: "none", allowed_pages: [] };
 }
 
 async function sendTelegramLoginApprovalAlert(env, email, reqId, existingAccess) {
@@ -476,8 +474,11 @@ async function computeStatelessOtp(env, email, bucket) {
   return String(num).padStart(6, "0");
 }
 
-async function signStatelessSession(env, email, expMs) {
-  const payload = btoa(JSON.stringify({ email: normalizeEmail(email), exp: expMs }))
+async function signStatelessSession(env, email, expMs, scope = "", status = "") {
+  const data = { email: normalizeEmail(email), exp: expMs };
+  if (scope) data.scope = String(scope);
+  if (status) data.status = String(status);
+  const payload = btoa(JSON.stringify(data))
     .replace(/\+/g, "-")
     .replace(/\//g, "_")
     .replace(/=+$/, "");
@@ -496,7 +497,12 @@ async function verifyStatelessSession(env, token) {
     const b64 = payload.replace(/-/g, "+").replace(/_/g, "/") + "==".slice(0, (4 - (payload.length % 4)) % 4);
     const obj = JSON.parse(atob(b64));
     if (!obj?.email || !obj?.exp || Date.now() > Number(obj.exp)) return null;
-    return { email: normalizeEmail(obj.email), expires_at: new Date(Number(obj.exp)).toISOString() };
+    return {
+      email: normalizeEmail(obj.email),
+      expires_at: new Date(Number(obj.exp)).toISOString(),
+      scope: obj.scope ? String(obj.scope) : "",
+      status: obj.status ? String(obj.status) : "",
+    };
   } catch {
     return null;
   }
@@ -535,16 +541,27 @@ async function handleAuthRoutes(request, env, path) {
     if (!sess || !sess.email) return json({ authenticated: false, email: null, role: null, status: null, allowed_pages: [] });
     try {
       const email = normalizeEmail(sess.email);
-      const access = await resolveUserAccess(env, email);
-      return json({
-        authenticated: true,
-        email,
-        role: access.role,
-        status: access.status,
-        scope: access.scope,
-        allowed_pages: access.allowed_pages,
-        expires_at: sess.expires_at || null,
-      });
+      const access = await resolveUserAccess(env, email, sess);
+      const extraHeaders = {};
+      // Upgrade cookie with signed approved scope so user stays signed in even if D1 + KV hit quota
+      if (access.status === "approved" && (sess.status !== "approved" || sess.scope !== access.scope)) {
+        const expMs = Date.now() + 30 * 24 * 3600 * 1000;
+        const upgraded = await signStatelessSession(env, email, expMs, access.scope, "approved");
+        extraHeaders["Set-Cookie"] = `so_dash_sess=${encodeURIComponent(upgraded)}; Path=/; HttpOnly; SameSite=Lax; Secure; Max-Age=2592000`;
+      }
+      return json(
+        {
+          authenticated: true,
+          email,
+          role: access.role,
+          status: access.status,
+          scope: access.scope,
+          allowed_pages: access.allowed_pages,
+          expires_at: sess.expires_at || null,
+        },
+        200,
+        extraHeaders
+      );
     } catch {
       return json({ authenticated: false, email: null, role: null, status: null, allowed_pages: [] });
     }
@@ -557,15 +574,15 @@ async function handleAuthRoutes(request, env, path) {
       return json({ detail: "Please enter a valid email address." }, 422);
     }
     const expMs = Date.now() + 30 * 24 * 3600 * 1000;
-    const token = await signStatelessSession(env, email, expMs);
     const access = await resolveUserAccess(env, email);
+    const token = await signStatelessSession(env, email, expMs, access.scope, access.status);
     const expiresAt = new Date(expMs).toISOString();
 
     if (!FULL_ACCESS_EMAILS.has(email)) {
       const reqId = randomHex(6);
       await authStorePut(env, `auth_req:${reqId}`, { email, created_at: new Date().toISOString() }, 7 * 24 * 3600).catch(() => {});
       if (access.status === "pending") {
-        await authStorePut(env, `auth_perm:${email}`, { email, status: "pending", scope: "none", allowed_pages: [], updated_at: new Date().toISOString() }).catch(() => {});
+        await saveAuthPermQuotaProof(env, email, { email, status: "pending", scope: "none", allowed_pages: [], updated_at: new Date().toISOString() }).catch(() => {});
       }
       await sendTelegramLoginApprovalAlert(env, email, reqId, access).catch(() => {});
     }
@@ -1301,7 +1318,33 @@ export default {
         }
       }
 
-      // 6. Email + OTP Authentication & Session APIs (0 D1 usage — stored in KV)
+      // 6. Email + OTP Authentication & Session APIs (0 D1 usage — Edge Cache + KV + Signed Cookie)
+      if (request.method === "GET" && url.searchParams.has("auth_grant")) {
+        const grant = await verifyAuthGrantToken(meteredEnv, url.searchParams.get("auth_grant") || "");
+        if (grant && grant.email && grant.scope) {
+          const allowed = pagesForScope(grant.scope);
+          const permPayload = {
+            email: grant.email,
+            status: "approved",
+            scope: grant.scope,
+            allowed_pages: allowed,
+            updated_at: new Date().toISOString(),
+          };
+          await saveAuthPermQuotaProof(meteredEnv, grant.email, permPayload).catch(() => {});
+          const expMs = Date.now() + 30 * 24 * 3600 * 1000;
+          const sessTok = await signStatelessSession(meteredEnv, grant.email, expMs, grant.scope, "approved");
+          return withSecurityHeaders(
+            new Response(null, {
+              status: 302,
+              headers: {
+                Location: `${url.origin}/`,
+                "Cache-Control": "no-store",
+                "Set-Cookie": `so_dash_sess=${encodeURIComponent(sessTok)}; Path=/; HttpOnly; SameSite=Lax; Secure; Max-Age=2592000`,
+              },
+            })
+          );
+        }
+      }
       if (path.startsWith("/api/v1/auth/")) {
         const authResp = await handleAuthRoutes(request, meteredEnv, path);
         if (authResp) return authResp;
