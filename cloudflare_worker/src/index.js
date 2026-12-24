@@ -18,6 +18,7 @@ import { HORECA, requestSalesChannel } from "./sales_channel.js";
 import {
   readAuthPermQuotaProof,
   saveAuthPermQuotaProof,
+  verifyApprovalCode,
   verifyAuthGrantToken,
 } from "./auth_cache.js";
 
@@ -718,6 +719,50 @@ async function handleAuthRoutes(request, env, path) {
       },
       200,
       { "Set-Cookie": `so_dash_sess=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Secure; Max-Age=2592000` }
+    );
+  }
+
+  if (path === "/api/v1/auth/verify-approval" && method === "POST") {
+    const token = getSessionToken(request);
+    const body = await request.json().catch(() => ({}));
+    let email = normalizeEmail(body?.email);
+    if (!email && token) {
+      const sess = await verifyStatelessSession(env, token);
+      if (sess?.email) email = normalizeEmail(sess.email);
+    }
+    const code = String(body?.code || "").replace(/\D+/g, "").trim();
+    if (!isValidEmail(email) || code.length !== 6) {
+      return json({ detail: "Enter the 6-digit approval code from Admin." }, 422);
+    }
+    const matched = await verifyApprovalCode(env, email, code);
+    if (!matched) {
+      return json({ detail: "Invalid approval code. Ask Admin to tap Approve in Telegram and share the 6-digit code." }, 401);
+    }
+    const scope = matched.scope;
+    const allowed_pages = pagesForScope(scope);
+    const permPayload = {
+      email,
+      status: "approved",
+      scope,
+      allowed_pages,
+      updated_at: new Date().toISOString(),
+    };
+    await saveAuthPermQuotaProof(env, email, permPayload).catch(() => {});
+    const expMs = Date.now() + 30 * 24 * 3600 * 1000;
+    const upgraded = await signStatelessSession(env, email, expMs, scope, "approved");
+    return json(
+      {
+        authenticated: true,
+        email,
+        role: scope === "all" || scope === "so" ? "admin" : "cctv_viewer",
+        status: "approved",
+        scope,
+        allowed_pages,
+        token: upgraded,
+        expires_at: new Date(expMs).toISOString(),
+      },
+      200,
+      { "Set-Cookie": `so_dash_sess=${encodeURIComponent(upgraded)}; Path=/; HttpOnly; SameSite=Lax; Secure; Max-Age=2592000` }
     );
   }
 

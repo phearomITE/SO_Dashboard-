@@ -174,3 +174,30 @@ export async function verifyAuthGrantToken(env, token) {
     return null;
   }
 }
+
+function ictDayString(offsetDays = 0) {
+  return new Date(Date.now() + (7 + offsetDays * 24) * 3600 * 1000).toISOString().slice(0, 10);
+}
+
+export async function computeApprovalCode(env, email, scope, dayStr = ictDayString(0)) {
+  const clean = String(email || "").trim().toLowerCase();
+  const hex = await hmacHex(authSigningSecret(env), `approve-code:${clean}:${scope}:${dayStr}`);
+  const num = parseInt(hex.slice(0, 8), 16) % 1000000;
+  return String(num).padStart(6, "0");
+}
+
+export async function verifyApprovalCode(env, email, code) {
+  const cleanCode = String(code || "").replace(/\D+/g, "").trim();
+  if (cleanCode.length !== 6) return null;
+  const days = [ictDayString(0), ictDayString(-1)];
+  const scopes = ["all", "so", "cctv"];
+  for (const dayStr of days) {
+    for (const scope of scopes) {
+      const expected = await computeApprovalCode(env, email, scope, dayStr);
+      if (timingSafeEqualStr(expected, cleanCode)) {
+        return { scope, dayStr };
+      }
+    }
+  }
+  return null;
+}
