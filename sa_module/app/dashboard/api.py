@@ -166,7 +166,7 @@ def roster_link(db, row):
     return groups[0], next(iter(matches), None)
 
 
-def create_api(access, sessions, bot=None, *, preview=False, auth_required=True, bot_loop=None):
+def create_api(access, sessions, bot=None, *, preview=False, auth_required=False, bot_loop=None):
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(GZipMiddleware, minimum_size=500)
 

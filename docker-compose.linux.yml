@@ -80,6 +80,7 @@ services:
     environment:
       - TZ=Asia/Phnom_Penh
       - RUN_BOT_IN_WEB=${SA_RUN_BOT_IN_WEB:-false}
+      - DASHBOARD_AUTH_REQUIRED=false
       - DASHBOARD_HOST=0.0.0.0
       - DASHBOARD_PORT=${SA_PORT:-8002}
       - PORT=${SA_PORT:-8002}

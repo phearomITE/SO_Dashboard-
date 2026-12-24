@@ -20,7 +20,7 @@ class Settings(BaseSettings):
     TELEGRAM_BOT_TOKEN: str = ""
     RUN_BOT_IN_WEB: bool = True
     DASHBOARD_ENABLED: bool = True
-    DASHBOARD_AUTH_REQUIRED: bool = True
+    DASHBOARD_AUTH_REQUIRED: bool = False
     DASHBOARD_HOST: str = "127.0.0.1"
     DASHBOARD_PORT: int = 8080
     PORT: int = 0
