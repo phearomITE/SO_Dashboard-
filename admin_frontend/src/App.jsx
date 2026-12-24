@@ -3163,30 +3163,33 @@ function ALPage() {
   );
 }
 
+const OPEN_DASHBOARD_SESSION = {
+  authenticated: true,
+  email: "SO Operations Admin",
+  role: "admin",
+  status: "approved",
+  scope: "all",
+  allowed_pages: [
+    "Live Map Check In",
+    "CCTV Overview",
+    "CCTV Map",
+    "Performance",
+    "Master Sale",
+    "Plan Sale",
+    "AL",
+    "Reason Summary",
+    "Report GP",
+    "Setting",
+  ],
+};
+
 export default function App() {
-  const [session, setSession] = useState(null);
-  const [authLoading, setAuthLoading] = useState(true);
+  const [session, setSession] = useState(OPEN_DASHBOARD_SESSION);
+  const [authLoading, setAuthLoading] = useState(false);
   const [route, setRoute] = useState(() => workspaceRoute(window.location.pathname));
   const [mapHistoryKey, setMapHistoryKey] = useState(0);
   const [mapTarget, setMapTarget] = useState(null);
   const [apiHealth, setApiHealth] = useState("checking");
-
-  useEffect(() => {
-    let active = true;
-    restoreSession()
-      .then((s) => {
-        if (!active) return;
-        if (s?.authenticated) {
-          setSession(s);
-        } else {
-          setSession(null);
-        }
-      })
-      .finally(() => {
-        if (active) setAuthLoading(false);
-      });
-    return () => { active = false; };
-  }, []);
 
   const allowedPages = useMemo(
     () => (Array.isArray(session?.allowed_pages) ? session.allowed_pages : []),

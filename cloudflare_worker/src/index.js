@@ -532,42 +532,15 @@ async function handleAuthRoutes(request, env, path) {
     );
 
   if (path === "/api/v1/auth/session" && method === "GET") {
-    const token = getSessionToken(request);
-    if (!token) return json({ authenticated: false, email: null, role: null, status: null, allowed_pages: [] });
-    let sess = await verifyStatelessSession(env, token);
-    if (!sess && hasStore) {
-      const raw = await authStoreGet(env, `auth_sess:${token}`);
-      if (raw) {
-        try { sess = JSON.parse(raw); } catch {}
-      }
-    }
-    if (!sess || !sess.email) return json({ authenticated: false, email: null, role: null, status: null, allowed_pages: [] });
-    try {
-      const email = normalizeEmail(sess.email);
-      const access = await resolveUserAccess(env, email, sess);
-      const extraHeaders = {};
-      // Upgrade cookie with signed approved scope so user stays signed in even if D1 + KV hit quota
-      if (access.status === "approved" && (sess.status !== "approved" || sess.scope !== access.scope)) {
-        const expMs = Date.now() + 30 * 24 * 3600 * 1000;
-        const upgraded = await signStatelessSession(env, email, expMs, access.scope, "approved");
-        extraHeaders["Set-Cookie"] = `so_dash_sess=${encodeURIComponent(upgraded)}; Path=/; HttpOnly; SameSite=Lax; Secure; Max-Age=2592000`;
-      }
-      return json(
-        {
-          authenticated: true,
-          email,
-          role: access.role,
-          status: access.status,
-          scope: access.scope,
-          allowed_pages: access.allowed_pages,
-          expires_at: sess.expires_at || null,
-        },
-        200,
-        extraHeaders
-      );
-    } catch {
-      return json({ authenticated: false, email: null, role: null, status: null, allowed_pages: [] });
-    }
+    return json({
+      authenticated: true,
+      email: normalizeEmail(env.DASHBOARD_ADMIN_EMAIL || "raphearom098@gmail.com"),
+      role: "admin",
+      status: "approved",
+      scope: "all",
+      allowed_pages: ALL_PAGES,
+      expires_at: null,
+    });
   }
 
   if (path === "/api/v1/auth/login" && method === "POST") {
