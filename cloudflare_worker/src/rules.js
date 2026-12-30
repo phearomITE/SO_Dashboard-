@@ -136,15 +136,15 @@ export function isMorningTalk(text) {
 export function isEngagementReport(text) {
   const cleaned = String(text || "").replace(/[\u200b\ufeff]/g, "");
   if (!cleaned.trim()) return false;
-  // Never misclassify an outlet check-in form or Morning Talk as Engagement
+  // Never misclassify an outlet check-in form as Engagement
   if (/Outlet\s*Nam(?:e)?\s*\\?\s*[:៖：=\-]/i.test(cleaned)) return false;
-  if (isMorningTalk(cleaned)) return false;
-  // Match "* Engagement", "I. Engagement", "1. Engagement", "Engagement:"
+  // Note: A message CAN be both Morning Talk AND Engagement/BBE (e.g. CA4 puts "* Engagement Today" & "II. BBE change Yesterday" inside Morning Talk)
+  // Match "* Engagement", "I. Engagement", "1. Engagement", "Engagement Today", "Engagement:"
   if (/(?:^|\n)\s*(?:[-–—•·*]+\s*|[IVX]+\.\s*|\d+[.)]\s*)?Engagement\b/i.test(cleaned)) return true;
   if (/\*\s*Engagement\b/i.test(cleaned)) return true;
-  // Match "II. BBE", "II. BBE change Yesterday", "BBE change Yesterday"
+  // Match "II. BBE", "II. BBE change Yesterday", "II. BBE change (Yesterday)", "BBE change"
   if (/\bII\.\s*BBE\b/i.test(cleaned)) return true;
-  if (/\bBBE\s+change\s+Yesterday\b/i.test(cleaned)) return true;
+  if (/\bBBE\s+change\b/i.test(cleaned)) return true;
   if (/(?:^|\n)\s*(?:[-–—•·*]+\s*|[IVX]+\.\s*|\d+[.)]\s*)?BBE\b/i.test(cleaned)) return true;
   // Match combined Dealer + Engagement / BBE report
   if (/\bengagement\b/i.test(cleaned) && (/\bBBE\b/i.test(cleaned) || /\byesterday\b/i.test(cleaned) || /\bdealer\b/i.test(cleaned))) {

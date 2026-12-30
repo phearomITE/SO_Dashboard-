@@ -2020,7 +2020,7 @@ export async function handleTelegramWebhook(request, env, ctx) {
   const coords = loc ? [loc.latitude, loc.longitude] : coordinatesFromText(text);
   const validPin = Boolean(coords && isCambodiaCoord(coords[0], coords[1]));
   const isMtMsg = !horeca && isMorningTalk(text);
-  const isEngMsg = !horeca && !isMtMsg && isEngagementReport(text);
+  const isEngMsg = !horeca && isEngagementReport(text);
   const forward = await forwardedVisit(msg);
   if (forward && !isMtMsg && !isEngMsg && (!forward.uid || REMOVED_TELEGRAM_IDS.has(forward.uid))) {
     return Response.json({ ok: true });
@@ -2058,6 +2058,9 @@ export async function handleTelegramWebhook(request, env, ctx) {
 
         if (!horeca && isMorningTalk(text)) {
           await handleMorningTalk(env, msg, uid, text, atTs, group, channel, deliveredAt);
+          if (isEngagementReport(text)) {
+            await handleEngagementReport(env, msg, uid, text, atTs, group, channel, deliveredAt);
+          }
           return;
         }
         if (!horeca && isEngagementReport(text)) {
