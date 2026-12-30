@@ -193,6 +193,18 @@ export async function buildCommuneExportData(env, dayIso, priorityIndex, regionF
     const text = String(state?.reason || "").trim();
     const id = String(state?.emp || state?.uid || "").trim().toUpperCase();
     if (id && text) reasons.set(id, text);
+    const uidKey = String(state?.uid || "").trim();
+    if (uidKey && text && !reasons.has(uidKey)) reasons.set(uidKey, text);
+  }
+  // Fallback written/voice reasons from snapshot (scraped when employee has Wrong Plan visits)
+  const snapshotReasons = new Map();
+  for (const rsn of snapshot.reasons || []) {
+    const text = String(rsn?.summary || rsn?.message || rsn?.reason || "").trim();
+    if (!text) continue;
+    const empK = String(rsn?.employee_id || "").trim().toUpperCase();
+    const uidK = String(rsn?.telegram_id || "").trim();
+    if (empK && !snapshotReasons.has(empK)) snapshotReasons.set(empK, text);
+    if (uidK && !snapshotReasons.has(uidK)) snapshotReasons.set(uidK, text);
   }
 
   const leaveByEmployee = new Map();
@@ -220,13 +232,17 @@ export async function buildCommuneExportData(env, dayIso, priorityIndex, regionF
       region,
       dealer: member.dealer || "—",
       employee_id: member.employee_id || "—",
+      telegram_id: String(member.telegram_id || ""),
       sale_name: member.real_name || id,
       outlet_visit: 0,
+      on_plan_visit: 0,
+      wrong_plan_visit: 0,
+      wrong_plan_communes: [],
       first_time_checkin: "—",
       commune_first_check: "—",
       status: annualLeave ? "AL" : "No Check-In",
       annual_leave: annualLeave,
-      reason: reasons.get(id.toUpperCase()) || reasons.get(String(member.telegram_id || "")) || "",
+      reason: "",
     });
   }
 
@@ -234,14 +250,53 @@ export async function buildCommuneExportData(env, dayIso, priorityIndex, regionF
     if (pin.active_gt_member === false) continue;
     const row = bySale.get(identity(pin));
     if (!row) continue;
+    const in516 = isCommuneInPriority516(priorityIndex, pin.commune_code, pin.province, pin.commune);
+    const comName = String(pin.commune || "").trim() || "Unknown";
     if (row.outlet_visit === 0) {
       row.first_time_checkin = String(pin.pin_at || "").slice(11, 16) || "—";
-      row.commune_first_check = String(pin.commune || "").trim() || "Unknown";
-      row.status = isCommuneInPriority516(priorityIndex, pin.commune_code, pin.province, pin.commune)
-        ? "On Plan"
-        : "Wrong Plan";
+      row.commune_first_check = comName;
+      row.status = in516 ? "On Plan" : "Wrong Plan";
     }
     row.outlet_visit += 1;
+    if (in516) {
+      row.on_plan_visit += 1;
+    } else {
+      row.wrong_plan_visit += 1;
+      if (comName && !row.wrong_plan_communes.includes(comName)) {
+        row.wrong_plan_communes.push(comName);
+      }
+    }
+  }
+
+  // Scrape Wrong-516 reasons from KV fallback for any SO with Wrong Plan visits > 0 when D1 missed it
+  if (env.SO_CACHE) {
+    const needKv = [...bySale.values()].filter((r) => {
+      if (r.wrong_plan_visit <= 0) return false;
+      const empK = String(r.employee_id || "").trim().toUpperCase();
+      return !reasons.has(empK) && !reasons.has(r.telegram_id);
+    });
+    if (needKv.length > 0 && needKv.length <= 40) {
+      await Promise.allSettled(
+        needKv.map(async (r) => {
+          const empK = String(r.employee_id || "").trim();
+          const key1 = empK && empK !== "—" ? `state:wrong_516_ask:${dayIso}:${empK}` : "";
+          const key2 = r.telegram_id ? `state:wrong_516_ask:${dayIso}:${r.telegram_id}` : "";
+          const raw1 = key1 ? await env.SO_CACHE.get(key1).catch(() => null) : null;
+          const raw2 = !raw1 && key2 ? await env.SO_CACHE.get(key2).catch(() => null) : null;
+          const raw = raw1 || raw2;
+          if (raw) {
+            try {
+              const parsed = JSON.parse(raw);
+              const txt = String(parsed?.reason || "").trim();
+              if (txt) {
+                if (empK && empK !== "—") reasons.set(empK.toUpperCase(), txt);
+                if (r.telegram_id) reasons.set(r.telegram_id, txt);
+              }
+            } catch {}
+          }
+        })
+      );
+    }
   }
 
   const rows = [...bySale.values()].sort((a, b) => {
@@ -259,10 +314,26 @@ export async function buildCommuneExportData(env, dayIso, priorityIndex, regionF
   let alCount = 0;
   let noCheckinCount = 0;
   let totalVisits = 0;
+  let totalOnPlanVisits = 0;
+  let totalWrongPlanVisits = 0;
 
   for (const r of rows) {
-    if (r.status === "AL" && !r.reason) r.reason = r.annual_leave;
+    // Scrape Reason from Wrong Plan visits whenever wrong_plan_visit > 0
+    if (r.wrong_plan_visit > 0) {
+      const empK = String(r.employee_id || "").trim().toUpperCase();
+      r.reason =
+        reasons.get(empK) ||
+        reasons.get(r.telegram_id) ||
+        snapshotReasons.get(empK) ||
+        snapshotReasons.get(r.telegram_id) ||
+        "";
+    } else if (r.status === "AL" && !r.reason) {
+      r.reason = r.annual_leave;
+    }
+    delete r.telegram_id;
     totalVisits += r.outlet_visit;
+    totalOnPlanVisits += r.on_plan_visit;
+    totalWrongPlanVisits += r.wrong_plan_visit;
     if (r.status === "On Plan") {
       onPlanCount += 1;
       checkedInCount += 1;
@@ -277,11 +348,13 @@ export async function buildCommuneExportData(env, dayIso, priorityIndex, regionF
 
     let rg = regMap.get(r.region);
     if (!rg) {
-      rg = { region: r.region, total_so: 0, checked_in: 0, on_plan: 0, wrong_plan: 0, al_count: 0, no_checkin: 0, outlet_visit: 0 };
+      rg = { region: r.region, total_so: 0, checked_in: 0, on_plan: 0, wrong_plan: 0, al_count: 0, no_checkin: 0, outlet_visit: 0, on_plan_visit: 0, wrong_plan_visit: 0 };
       regMap.set(r.region, rg);
     }
     rg.total_so += 1;
     rg.outlet_visit += r.outlet_visit;
+    rg.on_plan_visit += r.on_plan_visit;
+    rg.wrong_plan_visit += r.wrong_plan_visit;
     if (r.status === "On Plan") {
       rg.on_plan += 1;
       rg.checked_in += 1;
@@ -313,6 +386,8 @@ export async function buildCommuneExportData(env, dayIso, priorityIndex, regionF
     wrong_plan: wrongPlanCount,
     on_plan_pct: checkedInCount ? Number(((onPlanCount / checkedInCount) * 100).toFixed(1)) : 0,
     total_visits: totalVisits,
+    total_on_plan_visits: totalOnPlanVisits,
+    total_wrong_plan_visits: totalWrongPlanVisits,
     rows,
     summary_by_region: summaryByRegion,
   };
@@ -482,11 +557,11 @@ const STYLES_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 
 function buildDetailSheetXml(data) {
   const title = `SO FIRST CHECK-IN COMMUNE REPORT — PRIORITY 516 COMMUNES${data.region_filter ? ` (${data.region_filter})` : ""}`;
-  const sub = `Date: ${formatDmy(data.date)} (ICT)   |   Total SO Roster: ${data.total_so}   |   On Plan: ${data.on_plan} (${data.on_plan_pct}%)   |   Wrong Plan: ${data.wrong_plan}   |   AL: ${data.al_count || 0}   |   No Check-In: ${data.no_checkin_so || 0}   |   Total Outlet Visits: ${data.total_visits}`;
+  const sub = `Date: ${formatDmy(data.date)} (ICT)   |   Total SO Roster: ${data.total_so}   |   On Plan: ${data.on_plan} (${data.on_plan_pct}%)   |   Wrong Plan: ${data.wrong_plan}   |   AL: ${data.al_count || 0}   |   No Check-In: ${data.no_checkin_so || 0}   |   Visits: ${data.total_visits} (On Plan: ${data.total_on_plan_visits || 0} / Wrong: ${data.total_wrong_plan_visits || 0})`;
 
   const rowsXml = [];
-  rowsXml.push(`<row r="1" ht="28" customHeight="1">${cStr("A1", title, 1)}${cStr("B1", "", 1)}${cStr("C1", "", 1)}${cStr("D1", "", 1)}${cStr("E1", "", 1)}${cStr("F1", "", 1)}${cStr("G1", "", 1)}${cStr("H1", "", 1)}${cStr("I1", "", 1)}</row>`);
-  rowsXml.push(`<row r="2" ht="20" customHeight="1">${cStr("A2", sub, 2)}${cStr("B2", "", 2)}${cStr("C2", "", 2)}${cStr("D2", "", 2)}${cStr("E2", "", 2)}${cStr("F2", "", 2)}${cStr("G2", "", 2)}${cStr("H2", "", 2)}${cStr("I2", "", 2)}</row>`);
+  rowsXml.push(`<row r="1" ht="28" customHeight="1">${cStr("A1", title, 1)}${cStr("B1", "", 1)}${cStr("C1", "", 1)}${cStr("D1", "", 1)}${cStr("E1", "", 1)}${cStr("F1", "", 1)}${cStr("G1", "", 1)}${cStr("H1", "", 1)}${cStr("I1", "", 1)}${cStr("J1", "", 1)}${cStr("K1", "", 1)}</row>`);
+  rowsXml.push(`<row r="2" ht="20" customHeight="1">${cStr("A2", sub, 2)}${cStr("B2", "", 2)}${cStr("C2", "", 2)}${cStr("D2", "", 2)}${cStr("E2", "", 2)}${cStr("F2", "", 2)}${cStr("G2", "", 2)}${cStr("H2", "", 2)}${cStr("I2", "", 2)}${cStr("J2", "", 2)}${cStr("K2", "", 2)}</row>`);
   rowsXml.push(`<row r="3" ht="8" customHeight="1"/>`);
   rowsXml.push(
     `<row r="4" ht="24" customHeight="1">` +
@@ -495,10 +570,12 @@ function buildDetailSheetXml(data) {
       cStr("C4", "Employees ID", 3) +
       cStr("D4", "Sale Name", 3) +
       cStr("E4", "Outlet Visit", 3) +
-      cStr("F4", "First Time Check In", 3) +
-      cStr("G4", "Commune First Check", 3) +
-      cStr("H4", "Status", 3) +
-      cStr("I4", "Reason", 3) +
+      cStr("F4", "On Plan", 3) +
+      cStr("G4", "Wrong Plan", 3) +
+      cStr("H4", "First Time Check In", 3) +
+      cStr("I4", "Commune First Check", 3) +
+      cStr("J4", "Status", 3) +
+      cStr("K4", "Reason", 3) +
       `</row>`
   );
 
@@ -509,6 +586,8 @@ function buildDetailSheetXml(data) {
     const sL = z ? 7 : 5;
     const sN = z ? 13 : 12;
     const sSt = r.status === "On Plan" ? 8 : r.status === "Wrong Plan" ? 9 : r.status === "AL" ? 18 : sC;
+    const onV = Number(r.on_plan_visit || 0);
+    const wrongV = Number(r.wrong_plan_visit || 0);
     rowsXml.push(
       `<row r="${rn}" ht="20" customHeight="1">` +
         cStr(`A${rn}`, r.region, sC) +
@@ -516,10 +595,12 @@ function buildDetailSheetXml(data) {
         cStr(`C${rn}`, r.employee_id || "—", sC) +
         cStr(`D${rn}`, r.sale_name, sL) +
         cNum(`E${rn}`, r.outlet_visit, sN) +
-        cStr(`F${rn}`, r.first_time_checkin, sC) +
-        cStr(`G${rn}`, r.commune_first_check, sL) +
-        cStr(`H${rn}`, r.annual_leave && r.status !== "AL" ? `${r.status} · AL` : r.status, sSt) +
-        cStr(`I${rn}`, r.reason || "", sL) +
+        cNum(`F${rn}`, onV, onV > 0 ? 8 : sN) +
+        cNum(`G${rn}`, wrongV, wrongV > 0 ? 9 : sN) +
+        cStr(`H${rn}`, r.first_time_checkin, sC) +
+        cStr(`I${rn}`, r.commune_first_check, sL) +
+        cStr(`J${rn}`, r.annual_leave && r.status !== "AL" ? `${r.status} · AL` : r.status, sSt) +
+        cStr(`K${rn}`, r.reason || "", sL) +
         `</row>`
     );
   });
@@ -535,10 +616,16 @@ function buildDetailSheetXml(data) {
       (data.rows.length
         ? cFrm(`E${totRow}`, `SUM(E5:E${lastDataRow})`, data.total_visits, 14)
         : cNum(`E${totRow}`, 0, 14)) +
-      cStr(`F${totRow}`, "", 10) +
-      cStr(`G${totRow}`, "", 11) +
-      cStr(`H${totRow}`, `${data.on_plan_pct}% On Plan`, 10) +
+      (data.rows.length
+        ? cFrm(`F${totRow}`, `SUM(F5:F${lastDataRow})`, data.total_on_plan_visits || 0, 8)
+        : cNum(`F${totRow}`, 0, 8)) +
+      (data.rows.length
+        ? cFrm(`G${totRow}`, `SUM(G5:G${lastDataRow})`, data.total_wrong_plan_visits || 0, 9)
+        : cNum(`G${totRow}`, 0, 9)) +
+      cStr(`H${totRow}`, "", 10) +
       cStr(`I${totRow}`, "", 11) +
+      cStr(`J${totRow}`, `${data.on_plan_pct}% On Plan`, 10) +
+      cStr(`K${totRow}`, "", 11) +
       `</row>`
   );
 
@@ -555,16 +642,18 @@ function buildDetailSheetXml(data) {
     <col min="3" max="3" width="16" customWidth="1"/>
     <col min="4" max="4" width="28" customWidth="1"/>
     <col min="5" max="5" width="14" customWidth="1"/>
-    <col min="6" max="6" width="20" customWidth="1"/>
-    <col min="7" max="7" width="26" customWidth="1"/>
+    <col min="6" max="6" width="12" customWidth="1"/>
+    <col min="7" max="7" width="13" customWidth="1"/>
     <col min="8" max="8" width="20" customWidth="1"/>
-    <col min="9" max="9" width="32" customWidth="1"/>
+    <col min="9" max="9" width="26" customWidth="1"/>
+    <col min="10" max="10" width="20" customWidth="1"/>
+    <col min="11" max="11" width="32" customWidth="1"/>
   </cols>
   <sheetData>${rowsXml.join("")}</sheetData>
-  <autoFilter ref="A4:I${lastDataRow}"/>
+  <autoFilter ref="A4:K${lastDataRow}"/>
   <mergeCells count="2">
-    <mergeCell ref="A1:I1"/>
-    <mergeCell ref="A2:I2"/>
+    <mergeCell ref="A1:K1"/>
+    <mergeCell ref="A2:K2"/>
   </mergeCells>
 </worksheet>`;
 }

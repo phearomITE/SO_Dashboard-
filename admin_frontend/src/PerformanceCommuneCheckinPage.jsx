@@ -101,20 +101,26 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
     let alCount = 0;
     let noCheckin = 0;
     let visits = 0;
+    let onPlanVisits = 0;
+    let wrongPlanVisits = 0;
     const regMap = new Map();
     for (const r of filteredRows) {
       visits += Number(r.outlet_visit || 0);
+      onPlanVisits += Number(r.on_plan_visit || 0);
+      wrongPlanVisits += Number(r.wrong_plan_visit || 0);
       if (r.status === "On Plan") onPlan += 1;
       else if (r.status === "Wrong Plan") wrongPlan += 1;
       else if (r.status === "AL") alCount += 1;
       else noCheckin += 1;
       let rg = regMap.get(r.region);
       if (!rg) {
-        rg = { region: r.region, total_so: 0, checked_in: 0, on_plan: 0, wrong_plan: 0, al_count: 0, no_checkin: 0, outlet_visit: 0 };
+        rg = { region: r.region, total_so: 0, checked_in: 0, on_plan: 0, wrong_plan: 0, al_count: 0, no_checkin: 0, outlet_visit: 0, on_plan_visit: 0, wrong_plan_visit: 0 };
         regMap.set(r.region, rg);
       }
       rg.total_so += 1;
       rg.outlet_visit += Number(r.outlet_visit || 0);
+      rg.on_plan_visit += Number(r.on_plan_visit || 0);
+      rg.wrong_plan_visit += Number(r.wrong_plan_visit || 0);
       if (r.status === "On Plan") {
         rg.on_plan += 1;
         rg.checked_in += 1;
@@ -133,7 +139,7 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
     const summaryRows = [...regMap.values()].sort((a, b) =>
       a.region.localeCompare(b.region, undefined, { numeric: true })
     );
-    return { total, checkedIn, onPlan, wrongPlan, alCount, noCheckin, pct, visits, summaryRows };
+    return { total, checkedIn, onPlan, wrongPlan, alCount, noCheckin, pct, visits, onPlanVisits, wrongPlanVisits, summaryRows };
   }, [filteredRows]);
 
   async function handleExportExcel() {
@@ -151,6 +157,8 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
         "Employees ID",
         "Sale Name",
         "Outlet Visit",
+        "On Plan",
+        "Wrong Plan",
         "First Time Check In",
         "Commune First Check",
         "Status",
@@ -162,7 +170,7 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
       }));
       const subRow = headers.map((_, i) => ({
         v: i === 0
-          ? `Date: ${formatDmy(date)} (ICT)  |  Total SO Roster: ${kpis.total}  |  On Plan: ${kpis.onPlan} (${kpis.pct}%)  |  Wrong Plan: ${kpis.wrongPlan}  |  AL: ${kpis.alCount}  |  No Check-In: ${kpis.noCheckin}  |  Total Outlet Visits: ${kpis.visits}`
+          ? `Date: ${formatDmy(date)} (ICT)  |  Total SO Roster: ${kpis.total}  |  On Plan: ${kpis.onPlan} (${kpis.pct}%)  |  Wrong Plan: ${kpis.wrongPlan}  |  AL: ${kpis.alCount}  |  No Check-In: ${kpis.noCheckin}  |  Visits: ${kpis.visits} (On Plan: ${kpis.onPlanVisits} / Wrong: ${kpis.wrongPlanVisits})`
           : "",
         ...subStyle,
       }));
@@ -173,12 +181,16 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
         const isOn = r.status === "On Plan";
         const isWrong = r.status === "Wrong Plan";
         const isAl = r.status === "AL";
+        const onV = Number(r.on_plan_visit || 0);
+        const wrongV = Number(r.wrong_plan_visit || 0);
         return [
           { v: r.region || "—", bg, color: "#156454", bold: true, align: "center" },
           { v: r.dealer || "—", bg, color: "#0F2B46", bold: true, align: "center" },
           { v: r.employee_id || "—", bg, color: "#475569", bold: true, align: "center" },
           { v: r.sale_name || "—", bg, color: "#0F2B46", bold: true },
           { v: Number(r.outlet_visit || 0), bg, align: "center", numFmt: "int" },
+          { v: onV, bg: onV > 0 ? "#DCFCE7" : bg, color: onV > 0 ? "#15803D" : "#64748B", bold: onV > 0, align: "center", numFmt: "int" },
+          { v: wrongV, bg: wrongV > 0 ? "#FEE2E2" : bg, color: wrongV > 0 ? "#B91C1C" : "#64748B", bold: wrongV > 0, align: "center", numFmt: "int" },
           { v: r.first_time_checkin || "—", bg, color: "#334155", align: "center" },
           { v: r.commune_first_check || "—", bg, color: "#0F2B46" },
           {
@@ -198,6 +210,8 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
         { v: "", bg: "#E7F5F0" },
         { v: `On Plan: ${kpis.onPlan} (${kpis.pct}%) | Wrong: ${kpis.wrongPlan} | AL: ${kpis.alCount}`, bg: "#E7F5F0", color: "#0F2B46", bold: true },
         { v: kpis.visits, bg: "#E7F5F0", color: "#0F2B46", bold: true, align: "center", numFmt: "int" },
+        { v: kpis.onPlanVisits, bg: "#DCFCE7", color: "#15803D", bold: true, align: "center", numFmt: "int" },
+        { v: kpis.wrongPlanVisits, bg: "#FEE2E2", color: "#B91C1C", bold: true, align: "center", numFmt: "int" },
         { v: "", bg: "#E7F5F0" },
         { v: "", bg: "#E7F5F0" },
         { v: `${kpis.pct}% On Plan`, bg: "#DCFCE7", color: "#15803D", bold: true, align: "center" },
@@ -241,10 +255,10 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
         {
           name: "Commune Check-In Detail",
           rows: [titleRow, subRow, hdrRow, ...bodyRows, totRow],
-          colWidths: [11, 13, 16, 26, 14, 20, 26, 16, 32],
+          colWidths: [11, 13, 16, 26, 14, 12, 13, 20, 26, 16, 32],
           merges: [
-            [1, 1, 1, 9],
-            [2, 1, 2, 9],
+            [1, 1, 1, 11],
+            [2, 1, 2, 11],
           ],
           freeze: { rows: 3 },
         },
@@ -280,7 +294,6 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
         <button type="button" role="tab" aria-selected={false} onClick={() => onSwitchSubPage?.("Performance Plan Coverage")}>Plan Coverage &amp; Visit</button>
         <button type="button" role="tab" aria-selected={false} onClick={() => onSwitchSubPage?.("Performance Progress Commune")}>Progress Commune</button>
         <button type="button" role="tab" aria-selected={true} className="active">Commune First Check</button>
-        <button type="button" role="tab" aria-selected={false} onClick={() => onSwitchSubPage?.("Performance 1652 Communes")}>1652 Communes</button>
       </div>
 
       <div className="sa-perf-header">
@@ -443,6 +456,8 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
                   <th style={{ padding: "9px 12px" }}>Employees ID</th>
                   <th style={{ padding: "9px 12px" }}>Sale Name</th>
                   <th style={{ padding: "9px 12px", textAlign: "center" }}>Outlet Visit</th>
+                  <th style={{ padding: "9px 12px", textAlign: "center" }}>On Plan</th>
+                  <th style={{ padding: "9px 12px", textAlign: "center" }}>Wrong Plan</th>
                   <th style={{ padding: "9px 12px", textAlign: "center" }}>First Time Check In</th>
                   <th style={{ padding: "9px 12px" }}>Commune First Check</th>
                   <th style={{ padding: "9px 12px", textAlign: "center" }}>Status</th>
@@ -452,13 +467,13 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
               <tbody>
                 {loading ? (
                   <tr>
-                    <td colSpan={9} style={{ padding: 24, textAlign: "center", color: "#64748b" }}>
+                    <td colSpan={11} style={{ padding: 24, textAlign: "center", color: "#64748b" }}>
                       Loading Commune First Check-In report…
                     </td>
                   </tr>
                 ) : !filteredRows.length ? (
                   <tr>
-                    <td colSpan={9} style={{ padding: 24, textAlign: "center", color: "#64748b" }}>
+                    <td colSpan={11} style={{ padding: 24, textAlign: "center", color: "#64748b" }}>
                       No check-ins found for {formatDmy(date)}.
                     </td>
                   </tr>
@@ -469,6 +484,8 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
                     const isAl = r.status === "AL";
                     const badgeBg = isOn ? "#dcfce7" : isWrong ? "#fee2e2" : isAl ? "#fef3c7" : "#f1f5f9";
                     const badgeColor = isOn ? "#15803d" : isWrong ? "#b91c1c" : isAl ? "#b45309" : "#64748b";
+                    const onV = Number(r.on_plan_visit || 0);
+                    const wrongV = Number(r.wrong_plan_visit || 0);
                     return (
                       <tr
                         key={`${r.region}-${r.dealer}-${r.employee_id || r.sale_name}-${i}`}
@@ -482,6 +499,8 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
                         <td style={{ padding: "8px 12px", fontFamily: "monospace", fontWeight: 600, color: "#475569" }}>{r.employee_id || "—"}</td>
                         <td style={{ padding: "8px 12px", fontWeight: 600, color: "#0f2b46" }}>{r.sale_name}</td>
                         <td style={{ padding: "8px 12px", textAlign: "center", fontWeight: 700 }}>{r.outlet_visit}</td>
+                        <td style={{ padding: "8px 12px", textAlign: "center", fontWeight: 800, color: onV > 0 ? "#15803d" : "#94a3b8" }}>{onV}</td>
+                        <td style={{ padding: "8px 12px", textAlign: "center", fontWeight: 800, color: wrongV > 0 ? "#dc2626" : "#94a3b8" }}>{wrongV}</td>
                         <td style={{ padding: "8px 12px", textAlign: "center", color: "#334155", fontWeight: 600 }}>{r.first_time_checkin}</td>
                         <td style={{ padding: "8px 12px", color: "#0f2b46" }}>{r.commune_first_check}</td>
                         <td style={{ padding: "8px 12px", textAlign: "center" }}>
@@ -508,8 +527,11 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
                             </span>
                           )}
                         </td>
-                        <td style={{ padding: "8px 12px", color: r.reason ? "#0f2b46" : "#94a3b8", maxWidth: 260 }}>
-                          {r.reason || "—"}
+                        <td
+                          style={{ padding: "8px 12px", color: r.reason ? "#0f2b46" : "#94a3b8", maxWidth: 260 }}
+                          title={r.wrong_plan_communes?.length ? `Wrong Plan communes: ${r.wrong_plan_communes.join(", ")}` : undefined}
+                        >
+                          {r.reason || (wrongV > 0 ? "Awaiting reason" : "—")}
                         </td>
                       </tr>
                     );
@@ -526,6 +548,8 @@ export default function PerformanceCommuneCheckinPage({ onSwitchSubPage }) {
                       On Plan: {kpis.onPlan} ({kpis.pct}%) · Wrong Plan: {kpis.wrongPlan} · AL: {kpis.alCount} · No Check-In: {kpis.noCheckin}
                     </td>
                     <td style={{ padding: "9px 12px", textAlign: "center" }}>{kpis.visits.toLocaleString()}</td>
+                    <td style={{ padding: "9px 12px", textAlign: "center", color: "#15803d" }}>{kpis.onPlanVisits.toLocaleString()}</td>
+                    <td style={{ padding: "9px 12px", textAlign: "center", color: "#dc2626" }}>{kpis.wrongPlanVisits.toLocaleString()}</td>
                     <td colSpan={2} />
                     <td style={{ padding: "9px 12px", textAlign: "center", color: "#156454" }}>{kpis.pct}% On Plan</td>
                     <td />
