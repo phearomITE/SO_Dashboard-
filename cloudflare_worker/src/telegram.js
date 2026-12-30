@@ -26,9 +26,11 @@ import {
 import {
   coordinatesFromText,
   DEALER_REGIONS,
+  engagementTags,
   escapeHtml,
   haversineKm,
   isCambodiaCoord,
+  isEngagementReport,
   isForm,
   isMorningTalk,
   isReporter,
@@ -823,6 +825,198 @@ async function acknowledgeVoiceReason(env, msg, transcript, durationSec = 0, ski
   });
 }
 
+async function handleEngagementReport(env, msg, uid, text, atTs, group, channel = GT, deliveredAt = "") {
+  const db = env.DB;
+  const chatId = Number(msg.chat.id);
+  const sendTs = String(deliveredAt || atTs || formatIctTimestamp());
+  const dayIso = sendTs.slice(0, 10);
+  const tags = engagementTags(text);
+  const stateKey = `engagement:${chatId}:${dayIso}`;
+  const prev = await getState(db, stateKey, {}).catch(() => ({}));
+  const mergedTags = [...new Set([...(Array.isArray(prev.tags) ? prev.tags : []), ...tags])];
+  const statePayload = {
+    chat_id: chatId,
+    message_id: msg.message_id,
+    uid,
+    date: dayIso,
+    at: sendTs,
+    first_at: prev.first_at || sendTs,
+    tags: mergedTags,
+    group: group?.title || group?.code || msg.chat.title || "",
+  };
+  await putState(db, stateKey, statePayload).catch(() => {});
+  if (env.SO_CACHE) {
+    try {
+      const kvKey = `engagement_day:${dayIso}`;
+      const existing = parseJson(await env.SO_CACHE.get(kvKey), {});
+      const prevRec = existing[String(chatId)] || {};
+      const kvTags = [...new Set([...(Array.isArray(prevRec.tags) ? prevRec.tags : []), ...tags])];
+      existing[String(chatId)] = {
+        at: prevRec.at || sendTs.slice(11, 16),
+        last_at: sendTs.slice(11, 16),
+        tags: kvTags,
+        group: statePayload.group,
+      };
+      await env.SO_CACHE.put(kvKey, JSON.stringify(existing), { expirationTtl: 7 * 86400 });
+    } catch {}
+  }
+
+  let topicEng = Number((await kvStateGet(env, "engagement_topic_id", 0)) || 0);
+  if (!topicEng) topicEng = await getCentralTopicId(db, env, "engagement").catch(() => 0);
+  if (!topicEng) topicEng = Number(env.CENTRAL_TOPIC_ENGAGEMENT_ID || 109319);
+
+  const tagLabel = tags.join(" + ");
+  const engText =
+    `🤝 <b>Engagement / II. BBE Report Received</b>\n` +
+    `Type: <b>${escapeHtml(tagLabel)}</b>\n` +
+    `Date: ${dayIso}\n` +
+    `Group: ${escapeHtml(group?.title || msg.chat.title || String(chatId))}\n\n` +
+    `${escapeHtml(text.slice(0, 3200))}`;
+  await sendCentralAlert(env, `engagement:${chatId}:${msg.message_id}`, engText, {
+    parseMode: "HTML",
+    category: "engagement",
+    topicId: topicEng,
+    force: true,
+  });
+}
+
+export async function buildEngagementSummary(env, dayIso = formatIctDate()) {
+  const db = env.DB;
+  const dayStart = `${dayIso} 00:00:00`;
+  const dayEnd = `${addDaysIso(dayIso, 1)} 00:00:00`;
+  const [groupsRes, engRes, evRes, kvDayRaw, kvGroupsRaw] = await Promise.all([
+    db.prepare("SELECT id, code, title FROM so_groups_v1 WHERE active = 1 ORDER BY code, title").all().catch(() => ({ results: null })),
+    db
+      .prepare(
+        `SELECT key, data FROM so_states_v1
+         WHERE key LIKE ?
+            OR (key LIKE 'engagement:%' AND json_extract(data, '$.at') >= ? AND json_extract(data, '$.at') < ?)`
+      )
+      .bind(`engagement:%:${dayIso}`, dayStart, dayEnd)
+      .all()
+      .catch(() => ({ results: [] })),
+    db
+      .prepare(
+        `SELECT chat, at, json_extract(data, '$.text') AS txt
+         FROM so_events_v1
+         WHERE at >= ? AND at < ? AND kind IN ('photo', 'form', 'text')
+           AND (lower(COALESCE(json_extract(data, '$.text'), '')) LIKE '%engagement%'
+             OR lower(COALESCE(json_extract(data, '$.text'), '')) LIKE '%bbe%')`
+      )
+      .bind(dayStart, dayEnd)
+      .all()
+      .catch(() => ({ results: [] })),
+    env.SO_CACHE ? env.SO_CACHE.get(`engagement_day:${dayIso}`).catch(() => null) : Promise.resolve(null),
+    env.SO_CACHE ? env.SO_CACHE.get("cache:active_groups_v1").catch(() => null) : Promise.resolve(null),
+  ]);
+  if (Array.isArray(groupsRes.results) && groupsRes.results.length && env.SO_CACHE) {
+    await env.SO_CACHE.put("cache:active_groups_v1", JSON.stringify(groupsRes.results), { expirationTtl: 48 * 3600 }).catch(() => {});
+  }
+  const groupRows = Array.isArray(groupsRes.results) && groupsRes.results.length
+    ? groupsRes.results
+    : parseJson(kvGroupsRaw, []);
+
+  const sentByChat = new Map();
+  const kvDay = parseJson(kvDayRaw, {});
+  for (const [cidStr, rec] of Object.entries(kvDay || {})) {
+    const cid = Number(cidStr || 0);
+    if (!cid) continue;
+    sentByChat.set(cid, {
+      at: String(rec?.at || "").slice(0, 5),
+      group: String(rec?.group || ""),
+      tags: Array.isArray(rec?.tags) ? rec.tags : [],
+    });
+  }
+  for (const row of engRes.results || []) {
+    const d = parseJson(row.data, {});
+    const cid = Number(d.chat_id || String(row.key || "").split(":")[1] || 0);
+    if (!cid) continue;
+    const prev = sentByChat.get(cid);
+    const mergedTags = [...new Set([...(prev?.tags || []), ...(Array.isArray(d.tags) ? d.tags : [])])];
+    sentByChat.set(cid, {
+      at: prev?.at || String(d.first_at || d.at || "").slice(11, 16) || "",
+      group: String(d.group || prev?.group || ""),
+      tags: mergedTags,
+    });
+  }
+  for (const ev of evRes.results || []) {
+    const cid = Number(ev.chat || 0);
+    if (!cid || sentByChat.has(cid)) continue;
+    if (isEngagementReport(ev.txt || "")) {
+      sentByChat.set(cid, {
+        at: String(ev.at || "").slice(11, 16) || "",
+        group: "",
+        tags: engagementTags(ev.txt || ""),
+      });
+    }
+  }
+
+  const activeGroups = (groupRows || []).filter(
+    (g) => !EXCLUDED_CHAT_IDS.has(Number(g.id)) && !isTestGroup(g.title, g.code)
+  );
+  const parseRegDealer = (g) => {
+    const raw = String(g.code || g.title || "").trim();
+    const mCode = raw.match(/\b(R\d+)\s*[-_/ ]\s*([A-Z0-9]+)\b/i);
+    if (mCode) return { region: mCode[1].toUpperCase(), dealer: mCode[2].toUpperCase() };
+    return { region: "Other", dealer: raw || String(g.id) };
+  };
+
+  const byDealer = new Map();
+  for (const g of activeGroups) {
+    const { region, dealer } = parseRegDealer(g);
+    const dk = `${region}|${dealer}`;
+    const hit = sentByChat.get(Number(g.id)) || null;
+    if (!byDealer.has(dk)) {
+      byDealer.set(dk, { region, dealer, hit });
+    } else if (hit && !byDealer.get(dk).hit) {
+      byDealer.get(dk).hit = hit;
+    }
+  }
+
+  const byRegion = new Map();
+  let totalSent = 0;
+  for (const { region, dealer, hit } of byDealer.values()) {
+    if (!byRegion.has(region)) byRegion.set(region, { sent: [], missing: [] });
+    const bucket = byRegion.get(region);
+    if (hit) {
+      totalSent += 1;
+      bucket.sent.push(hit.at ? `${dealer} (${hit.at})` : dealer);
+    } else {
+      bucket.missing.push(dealer);
+    }
+  }
+
+  const totalGroups = byDealer.size;
+  const totalMissing = Math.max(0, totalGroups - totalSent);
+  const pct = totalGroups ? ((totalSent / totalGroups) * 100).toFixed(1) : "0.0";
+  const sortedRegions = [...byRegion.keys()].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+
+  const sentLines = [];
+  const missLines = [];
+  for (const reg of sortedRegions) {
+    const b = byRegion.get(reg);
+    const regTot = b.sent.length + b.missing.length;
+    if (b.sent.length) {
+      sentLines.push(`• <b>${escapeHtml(reg)}</b> (${b.sent.length}/${regTot}): ${escapeHtml(b.sent.join(", "))}`);
+    }
+    if (b.missing.length) {
+      missLines.push(`• <b>${escapeHtml(reg)}</b> (${b.missing.length}): ${escapeHtml(b.missing.join(", "))}`);
+    }
+  }
+
+  const text =
+    `🤝 <b>Engagement &amp; II. BBE Summary (${escapeHtml(formatDmyFromIso(dayIso))})</b>\n` +
+    `សង្ខេបការផ្ញើ * Engagement &amp; II. BBE change Yesterday តាម Dealer\n\n` +
+    `✅ Sent: <b>${totalSent} / ${totalGroups}</b> (${pct}%)\n` +
+    `❌ Not Sent: <b>${totalMissing}</b>\n\n` +
+    `<b>✅ Dealers Sent Engagement / II. BBE (${totalSent}):</b>\n` +
+    `${sentLines.length ? sentLines.join("\n") : "• None yet"}\n\n` +
+    `<b>❌ Dealers Not Sent Yet (${totalMissing}):</b>\n` +
+    `${missLines.length ? missLines.join("\n") : "• All dealers sent! 🎉"}`;
+
+  return { text: text.slice(0, 4050), totalSent, totalGroups, totalMissing, pct };
+}
+
 async function handleMorningTalk(env, msg, uid, text, atTs, group, channel = GT, deliveredAt = "") {
   const db = env.DB;
   const chatId = Number(msg.chat.id);
@@ -978,7 +1172,7 @@ async function handleCommand(env, msg, text, atTs) {
     }).catch(() => {});
 
   if (cmd === "start") {
-    return reply("SO Alert Bot (Cloudflare Workers + D1 Edge) is online 24/7.\nCommands: /myid, /chatid, /status, /bot_status, /summary_morning_talk, /eport_commune, /al, /alert_interval, /stop_bot, /start_bot, /break_bot_1h, /stop_ask, /start_ask");
+    return reply("SO Alert Bot (Cloudflare Workers + D1 Edge) is online 24/7.\nCommands: /myid, /chatid, /status, /bot_status, /summary_morning_talk, /summary_engagement, /eport_commune, /al, /alert_interval, /stop_bot, /start_bot, /break_bot_1h, /stop_ask, /start_ask");
   }
   if (cmd === "myid") return reply(`Your Telegram ID: ${uid}`);
   if (cmd === "chatid") return reply(`Chat ID: ${chatId}${threadId ? `\nTopic ID: ${threadId}` : ""}`);
@@ -1287,6 +1481,21 @@ async function handleCommand(env, msg, text, atTs) {
     }
   }
 
+  if (cmd === "summary_engagement" || cmd === "engagement_summary" || cmd === "summary_bbe") {
+    let dayIso = formatIctDate();
+    const rawArg = parts.find((x) => /^\d{4}-\d{2}-\d{2}$/.test(x) || /^\d{1,2}[-/.]\d{1,2}[-/.]\d{4}$/.test(x));
+    if (rawArg) {
+      if (/^\d{4}-\d{2}-\d{2}$/.test(rawArg)) {
+        dayIso = rawArg;
+      } else {
+        const dm = rawArg.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/);
+        if (dm) dayIso = `${dm[3]}-${dm[2].padStart(2, "0")}-${dm[1].padStart(2, "0")}`;
+      }
+    }
+    const summary = await buildEngagementSummary(env, dayIso);
+    return reply(summary.text, true);
+  }
+
   if (cmd === "summary_morning_talk") {
     const dayIso = parts.find((x) => /^\d{4}-\d{2}-\d{2}$/.test(x)) || formatIctDate();
     const dayStart = `${dayIso} 00:00:00`;
@@ -1577,6 +1786,14 @@ async function handleCommand(env, msg, text, atTs) {
       `✅ ទិន្នន័យស្នូលទាំងអស់ (Roster, Groups, Events, Plans, AL) ត្រូវបានការពារ ១០០%។`;
     return reply(msgText, true);
   }
+  if (cmd === "set_engagement_topic") {
+    if (!isAdmin) return reply("មានតែ Admin ទេដែលអាចកំណត់ Topic Engagement បាន។");
+    const tid = Number(msg.message_thread_id || 0);
+    await kvStatePut(env, "engagement_topic_id", tid, 365 * 86400);
+    await putState(db, "central_topic:engagement", { topic_id: tid, chat_id: chatId, updated_at: formatIctIso() }).catch(() => {});
+    return reply(`✅ បានភ្ជាប់ Topic <b>Engagement</b> (Topic ID: <code>${tid}</code>) រួចរាល់ហើយ!`, true);
+  }
+
   if (cmd === "set_516_topic") {
     if (!isAdmin) return reply("មានតែ Admin ទេដែលអាចកំណត់ Topic 516_Communes បាន។");
     const tid = Number(msg.message_thread_id || 0);
@@ -1765,6 +1982,15 @@ export async function handleTelegramWebhook(request, env, ctx) {
   if (chatId === centralId && Number(msg.message_thread_id || 0) > 0 && topicName.toLowerCase() === "approve_view_page" && env.SO_CACHE) {
     ctx.waitUntil(env.SO_CACHE.put("approve_view_page_topic_id", String(msg.message_thread_id)));
   }
+  if (chatId === centralId && Number(msg.message_thread_id || 0) > 0 && /^engagement$/i.test(topicName)) {
+    const tidEng = Number(msg.message_thread_id);
+    ctx.waitUntil(
+      Promise.all([
+        kvStatePut(env, "engagement_topic_id", tidEng, 365 * 86400),
+        putState(db, "central_topic:engagement", { topic_id: tidEng, chat_id: chatId, updated_at: formatIctIso() }).catch(() => {}),
+      ])
+    );
+  }
   if (chatId === centralId && Number(msg.message_thread_id || 0) > 0 && /^516[\s_-]*communes?$/i.test(topicName)) {
     const tid516 = Number(msg.message_thread_id);
     ctx.waitUntil(
@@ -1794,8 +2020,9 @@ export async function handleTelegramWebhook(request, env, ctx) {
   const coords = loc ? [loc.latitude, loc.longitude] : coordinatesFromText(text);
   const validPin = Boolean(coords && isCambodiaCoord(coords[0], coords[1]));
   const isMtMsg = !horeca && isMorningTalk(text);
+  const isEngMsg = !horeca && !isMtMsg && isEngagementReport(text);
   const forward = await forwardedVisit(msg);
-  if (forward && !isMtMsg && (!forward.uid || REMOVED_TELEGRAM_IDS.has(forward.uid))) {
+  if (forward && !isMtMsg && !isEngMsg && (!forward.uid || REMOVED_TELEGRAM_IDS.has(forward.uid))) {
     return Response.json({ ok: true });
   }
   const uid = (forward && forward.uid) ? forward.uid : senderId;
@@ -1831,6 +2058,10 @@ export async function handleTelegramWebhook(request, env, ctx) {
 
         if (!horeca && isMorningTalk(text)) {
           await handleMorningTalk(env, msg, uid, text, atTs, group, channel, deliveredAt);
+          return;
+        }
+        if (!horeca && isEngagementReport(text)) {
+          await handleEngagementReport(env, msg, uid, text, atTs, group, channel, deliveredAt);
           return;
         }
 

@@ -43,7 +43,7 @@ import {
   qualifiesForParasol,
   windowsForDay,
 } from "./rules.js";
-import { forwardCentralMessages, sendCentralAlert, sendMessageRetry } from "./telegram.js";
+import { buildEngagementSummary, forwardCentralMessages, sendCentralAlert, sendMessageRetry } from "./telegram.js";
 import { eventSalesChannel, GT, HORECA, horecaGroupInfo, HORECA_GROUP_PREFIX, prepareHorecaGroupFromEvent } from "./sales_channel.js";
 import { clearSnapshotCache } from "./api_dashboard.js";
 import { saveWrittenReason } from "./written_reasons.js";
@@ -1245,6 +1245,57 @@ export async function runPriority516DealerReminders(env) {
   return { ok: true, slot, day: dayIso, sent_now: sentNow, groups_sent: sentArr.length, total_groups: targets.length, completed: allCompleted };
 }
 
+export async function runEngagementSummaryCron(env) {
+  const db = env.DB;
+  const nowD = nowIctDate();
+  const hr = nowD.getUTCHours();
+  const min = nowD.getUTCMinutes();
+  let slot = null;
+  if (hr === 10 && min <= 15) slot = "morning";
+  else if (hr === 17 && min <= 15) slot = "evening";
+  if (!slot) return { skipped: "outside_window" };
+
+  const dayIso = formatIctDate(nowD);
+  const stateKey = `engagement_summary_sent:${dayIso}:${slot}`;
+
+  if (env.SO_CACHE) {
+    const kvHit = await env.SO_CACHE.get(stateKey).catch(() => null);
+    if (kvHit) return { skipped: "already_sent_kv" };
+  }
+  const existing = await db.prepare("SELECT data FROM so_states_v1 WHERE key = ?").bind(stateKey).first().catch(() => null);
+  if (existing?.data) {
+    if (env.SO_CACHE) await env.SO_CACHE.put(stateKey, "done", { expirationTtl: 86400 }).catch(() => {});
+    return { skipped: "already_sent" };
+  }
+
+  try {
+    const workingDays = await getWorkingDays(db);
+    const dayKey = WEEKDAY_KEYS[weekdayPy(dayIso)];
+    if (!workingDays[dayKey]) return { skipped: "non_working_day" };
+    const holidaysPause = await getKhmerHolidaysPause(db);
+    const holidayName = await getKhmerHolidayName(db, dayIso);
+    if (holidaysPause && holidayName) return { skipped: `holiday:${holidayName}` };
+  } catch {
+    if (weekdayPy(dayIso) >= 5) return { skipped: "weekend_fallback" };
+  }
+
+  const summary = await buildEngagementSummary(env, dayIso);
+  const slotLabel = slot === "morning" ? "វេនព្រឹក (10:00 AM)" : "វេនល្ងាច (5:00 PM)";
+  const header = `📌 <b>Auto Tracking — ${slotLabel}</b>\n`;
+  await sendCentralAlert(env, `engagement_summary:${dayIso}:${slot}`, `${header}${summary.text}`.slice(0, 4050), {
+    parseMode: "HTML",
+    category: "engagement",
+    topicId: Number(env.CENTRAL_TOPIC_ENGAGEMENT_ID || 109319),
+    force: true,
+  });
+
+  await Promise.allSettled([
+    putState(db, stateKey, { sent_at: formatIctTimestamp(nowD), sent: summary.totalSent, missing: summary.totalMissing }),
+    ...(env.SO_CACHE ? [env.SO_CACHE.put(stateKey, "done", { expirationTtl: 86400 })] : []),
+  ]);
+  return { ok: true, slot, day: dayIso, sent: summary.totalSent, missing: summary.totalMissing };
+}
+
 export async function handleScheduled(event, env, ctx) {
   const cron = event.cron || "*/5 * * * *";
   if (cron === "0 9 * * 1-5") {
@@ -1269,6 +1320,9 @@ export async function handleScheduled(event, env, ctx) {
       if (hr >= 7 && hr <= 19) {
         await runPriority516DealerReminders(env).catch((err) => {
           console.warn("Priority 516 reminder deferred:", err?.message);
+        });
+        await runEngagementSummaryCron(env).catch((err) => {
+          console.warn("Engagement summary cron deferred:", err?.message);
         });
         await runMissReportTick(env);
         if (!isReadSaverActive()) {

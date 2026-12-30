@@ -133,12 +133,40 @@ export function isMorningTalk(text) {
   return false;
 }
 
+export function isEngagementReport(text) {
+  const cleaned = String(text || "").replace(/[\u200b\ufeff]/g, "");
+  if (!cleaned.trim()) return false;
+  // Never misclassify an outlet check-in form or Morning Talk as Engagement
+  if (/Outlet\s*Nam(?:e)?\s*\\?\s*[:៖：=\-]/i.test(cleaned)) return false;
+  if (isMorningTalk(cleaned)) return false;
+  // Match "* Engagement", "I. Engagement", "1. Engagement", "Engagement:"
+  if (/(?:^|\n)\s*(?:[-–—•·*]+\s*|[IVX]+\.\s*|\d+[.)]\s*)?Engagement\b/i.test(cleaned)) return true;
+  if (/\*\s*Engagement\b/i.test(cleaned)) return true;
+  // Match "II. BBE", "II. BBE change Yesterday", "BBE change Yesterday"
+  if (/\bII\.\s*BBE\b/i.test(cleaned)) return true;
+  if (/\bBBE\s+change\s+Yesterday\b/i.test(cleaned)) return true;
+  if (/(?:^|\n)\s*(?:[-–—•·*]+\s*|[IVX]+\.\s*|\d+[.)]\s*)?BBE\b/i.test(cleaned)) return true;
+  // Match combined Dealer + Engagement / BBE report
+  if (/\bengagement\b/i.test(cleaned) && (/\bBBE\b/i.test(cleaned) || /\byesterday\b/i.test(cleaned) || /\bdealer\b/i.test(cleaned))) {
+    return true;
+  }
+  return false;
+}
+
+export function engagementTags(text) {
+  const cleaned = String(text || "").replace(/[\u200b\ufeff]/g, "");
+  const tags = [];
+  if (/\bengagement\b/i.test(cleaned)) tags.push("Engagement");
+  if (/\bBBE\b/i.test(cleaned)) tags.push("II. BBE");
+  return tags.length ? tags : ["Engagement"];
+}
+
 export function isForm(text) {
   const cleaned = String(text || "").replace(/[\u200b\ufeff]/g, "");
   if (/Outlet\s*Nam(?:e)?\s*\\?\s*[:៖：=\-]/i.test(cleaned) && /Dealer\s*\\?\s*[:៖：=\-]/i.test(cleaned)) {
     return true;
   }
-  if (isMorningTalk(cleaned)) return false;
+  if (isMorningTalk(cleaned) || isEngagementReport(cleaned)) return false;
   const pats = [
     /Emergency\s*Outle(?:t)?/i,
     /Attacking\s*Stock/i,

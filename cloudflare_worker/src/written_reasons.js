@@ -1,10 +1,10 @@
 import { formatIctTimestamp, parseIctTimestamp } from "./db.js";
-import { isForm, isMorningTalk } from "./rules.js";
+import { isEngagementReport, isForm, isMorningTalk } from "./rules.js";
 import { GT } from "./sales_channel.js";
 
 export function writtenReasonText(text) {
   const clean = String(text || "").trim();
-  return clean.length >= 2 && !clean.startsWith("/") && !isForm(clean) && !isMorningTalk(clean) ? clean : "";
+  return clean.length >= 2 && !clean.startsWith("/") && !isForm(clean) && !isMorningTalk(clean) && !isEngagementReport(clean) ? clean : "";
 }
 
 export async function findOpenReasonTarget(db, { chat, uid, at, reply = null }) {

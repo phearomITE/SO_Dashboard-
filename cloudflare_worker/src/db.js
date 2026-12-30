@@ -78,6 +78,7 @@ export const QUESTION_DEFAULTS = {
 
 export const TOPIC_CATEGORIES = [
   "morning_talk",
+  "engagement",
   "wrong_plan",
   "over_10km",
   "user_al",
@@ -360,10 +361,12 @@ export async function getCentralTopicId(db, env, category) {
   const cat = String(category || "").trim().toLowerCase();
   if (TOPIC_CATEGORIES.includes(cat)) {
     const saved = await getState(db, `central_topic:${cat}`, {});
-    if (saved.topic_id !== undefined && saved.topic_id !== null) {
-      return Number(saved.topic_id || 0);
+    if (saved.topic_id !== undefined && saved.topic_id !== null && Number(saved.topic_id) > 0) {
+      return Number(saved.topic_id);
     }
   }
+  if (cat === "engagement") return Number(env.CENTRAL_TOPIC_ENGAGEMENT_ID || 109319);
+  if (cat === "communes_516") return Number(env.CENTRAL_TOPIC_516_COMMUNES_ID || 96603);
   return cat === "parasol" ? 0 : Number(env.CENTRAL_ALERT_TOPIC_ID || 0);
 }
 
