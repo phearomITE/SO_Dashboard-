@@ -184,20 +184,37 @@ export default function PerformanceMonthlyPage({ onSwitchSubPage }) {
         rows: [row1, row2, row3, ...body],
         merges,
         colWidths: [8, 9, 13, 22, 9, 12, 12, 11, 15, 15, ...days.flatMap(() => [6, 7, 7])],
-        freeze: { rows: 3, cols: 5 },
+        freeze: { rows: 3, cols: 10 },
       },
     ]);
   }
 
-  // Sticky left column offsets (px)
-  const colW = { reg: 54, dlr: 64, id: 88, name: 150, pos: 56 };
+  // Sticky left column offsets (px) — freeze all 10 columns up through Early Finish (before 5:00 PM ICT)
+  const colW = {
+    reg: 50,
+    dlr: 58,
+    id: 82,
+    name: 140,
+    pos: 52,
+    less20: 66,
+    over20: 66,
+    total: 64,
+    late: 76,
+    early: 92,
+  };
   const left = {
     reg: 0,
     dlr: colW.reg,
     id: colW.reg + colW.dlr,
     name: colW.reg + colW.dlr + colW.id,
     pos: colW.reg + colW.dlr + colW.id + colW.name,
+    less20: colW.reg + colW.dlr + colW.id + colW.name + colW.pos,
+    over20: colW.reg + colW.dlr + colW.id + colW.name + colW.pos + colW.less20,
+    total: colW.reg + colW.dlr + colW.id + colW.name + colW.pos + colW.less20 + colW.over20,
+    late: colW.reg + colW.dlr + colW.id + colW.name + colW.pos + colW.less20 + colW.over20 + colW.total,
+    early: colW.reg + colW.dlr + colW.id + colW.name + colW.pos + colW.less20 + colW.over20 + colW.total + colW.late,
   };
+  const freezeEdgeShadow = "2px 0 6px rgba(15, 23, 42, 0.08)";
   const stickyCell = (l, w, bg, extra = {}) => ({
     position: "sticky",
     left: l,
@@ -207,6 +224,7 @@ export default function PerformanceMonthlyPage({ onSwitchSubPage }) {
     background: bg,
     zIndex: 2,
     borderRight: "1px solid #cbd5e1",
+    boxSizing: "border-box",
     ...extra,
   });
 
@@ -310,6 +328,9 @@ export default function PerformanceMonthlyPage({ onSwitchSubPage }) {
                 <th
                   colSpan={5}
                   style={{
+                    position: "sticky",
+                    left: left.less20,
+                    zIndex: 12,
                     background: "#94a3b8",
                     color: "#fff",
                     fontWeight: 700,
@@ -317,6 +338,7 @@ export default function PerformanceMonthlyPage({ onSwitchSubPage }) {
                     padding: "7px 8px",
                     borderRight: "2px solid #64748b",
                     borderBottom: "1px solid #cbd5e1",
+                    boxShadow: freezeEdgeShadow,
                   }}
                 >
                   Monthly Summary
@@ -347,11 +369,11 @@ export default function PerformanceMonthlyPage({ onSwitchSubPage }) {
                 <th style={{ ...stickyCell(left.id, colW.id, "#e2e8d8"), zIndex: 12, padding: "6px 4px", textAlign: "center", fontWeight: 700, borderBottom: "1px solid #cbd5e1" }}>ID</th>
                 <th style={{ ...stickyCell(left.name, colW.name, "#e2e8d8"), zIndex: 12, padding: "6px 6px", textAlign: "left", fontWeight: 700, borderBottom: "1px solid #cbd5e1" }}>Name</th>
                 <th style={{ ...stickyCell(left.pos, colW.pos, "#e2e8d8"), zIndex: 12, padding: "6px 4px", textAlign: "center", fontWeight: 700, borderRight: "2px solid #94a3b8", borderBottom: "1px solid #cbd5e1" }}>Position</th>
-                <th style={{ background: "#e2e8d8", padding: "6px 6px", textAlign: "center", fontWeight: 700, minWidth: 74, borderRight: "1px solid #cbd5e1", borderBottom: "1px solid #cbd5e1" }}>Less 20 Visit</th>
-                <th style={{ background: "#e2e8d8", padding: "6px 6px", textAlign: "center", fontWeight: 700, minWidth: 74, borderRight: "1px solid #cbd5e1", borderBottom: "1px solid #cbd5e1" }}>Over 20 Visit</th>
-                <th style={{ background: "#e2e8d8", padding: "6px 6px", textAlign: "center", fontWeight: 700, minWidth: 74, borderRight: "1px solid #cbd5e1", borderBottom: "1px solid #cbd5e1" }}>Total Visit</th>
-                <th style={{ background: "#e2e8d8", padding: "6px 6px", textAlign: "center", fontWeight: 700, minWidth: 82, color: "#b91c1c", borderRight: "1px solid #cbd5e1", borderBottom: "1px solid #cbd5e1" }}>Late Visit (8:30am)</th>
-                <th style={{ background: "#e2e8d8", padding: "6px 6px", textAlign: "center", fontWeight: 700, minWidth: 82, color: "#b91c1c", borderRight: "2px solid #64748b", borderBottom: "1px solid #cbd5e1" }}>Early Finish (before 5:00 PM ICT)</th>
+                <th style={{ ...stickyCell(left.less20, colW.less20, "#e2e8d8"), zIndex: 12, padding: "6px 4px", textAlign: "center", fontWeight: 700, borderBottom: "1px solid #cbd5e1" }}>Less 20 Visit</th>
+                <th style={{ ...stickyCell(left.over20, colW.over20, "#e2e8d8"), zIndex: 12, padding: "6px 4px", textAlign: "center", fontWeight: 700, borderBottom: "1px solid #cbd5e1" }}>Over 20 Visit</th>
+                <th style={{ ...stickyCell(left.total, colW.total, "#e2e8d8"), zIndex: 12, padding: "6px 4px", textAlign: "center", fontWeight: 700, borderBottom: "1px solid #cbd5e1" }}>Total Visit</th>
+                <th style={{ ...stickyCell(left.late, colW.late, "#e2e8d8"), zIndex: 12, padding: "6px 4px", textAlign: "center", fontWeight: 700, color: "#b91c1c", borderBottom: "1px solid #cbd5e1" }}>Late Visit (8:30am)</th>
+                <th style={{ ...stickyCell(left.early, colW.early, "#e2e8d8"), zIndex: 12, padding: "6px 4px", textAlign: "center", fontWeight: 700, color: "#b91c1c", borderRight: "2px solid #64748b", borderBottom: "1px solid #cbd5e1", boxShadow: freezeEdgeShadow }}>Early Finish (before 5:00 PM ICT)</th>
                 {days.map((d) => (
                   <th
                     key={`num-${d.day}`}
@@ -376,11 +398,11 @@ export default function PerformanceMonthlyPage({ onSwitchSubPage }) {
                 <th colSpan={5} style={{ position: "sticky", left: 0, zIndex: 12, background: "#f1f5f9", padding: "5px 8px", textAlign: "right", fontWeight: 700, color: "#475569", borderRight: "2px solid #94a3b8", borderBottom: "2px solid #94a3b8" }}>
                   Total ({filteredRows.length} SO)
                 </th>
-                <th style={{ background: "#fef2f2", color: "#b91c1c", fontWeight: 800, textAlign: "center", padding: "5px 4px", borderRight: "1px solid #cbd5e1", borderBottom: "2px solid #94a3b8" }}>{totals.less_20_visit.toLocaleString()}</th>
-                <th style={{ background: "#f0fdf4", color: "#15803d", fontWeight: 800, textAlign: "center", padding: "5px 4px", borderRight: "1px solid #cbd5e1", borderBottom: "2px solid #94a3b8" }}>{totals.over_20_visit.toLocaleString()}</th>
-                <th style={{ background: "#f8fafc", color: "#0f172a", fontWeight: 800, textAlign: "center", padding: "5px 4px", borderRight: "1px solid #cbd5e1", borderBottom: "2px solid #94a3b8" }}>{totals.total_visit.toLocaleString()}</th>
-                <th style={{ background: "#fffbeb", color: "#b45309", fontWeight: 800, textAlign: "center", padding: "5px 4px", borderRight: "1px solid #cbd5e1", borderBottom: "2px solid #94a3b8" }}>{totals.late_visit_830.toLocaleString()}</th>
-                <th style={{ background: "#fef2f2", color: "#b91c1c", fontWeight: 800, textAlign: "center", padding: "5px 4px", borderRight: "2px solid #64748b", borderBottom: "2px solid #94a3b8" }}>{earlyFinishAvailable ? totals.early_finish.toLocaleString() : "—"}</th>
+                <th style={{ ...stickyCell(left.less20, colW.less20, "#fef2f2"), zIndex: 12, color: "#b91c1c", fontWeight: 800, textAlign: "center", padding: "5px 4px", borderBottom: "2px solid #94a3b8" }}>{totals.less_20_visit.toLocaleString()}</th>
+                <th style={{ ...stickyCell(left.over20, colW.over20, "#f0fdf4"), zIndex: 12, color: "#15803d", fontWeight: 800, textAlign: "center", padding: "5px 4px", borderBottom: "2px solid #94a3b8" }}>{totals.over_20_visit.toLocaleString()}</th>
+                <th style={{ ...stickyCell(left.total, colW.total, "#f8fafc"), zIndex: 12, color: "#0f172a", fontWeight: 800, textAlign: "center", padding: "5px 4px", borderBottom: "2px solid #94a3b8" }}>{totals.total_visit.toLocaleString()}</th>
+                <th style={{ ...stickyCell(left.late, colW.late, "#fffbeb"), zIndex: 12, color: "#b45309", fontWeight: 800, textAlign: "center", padding: "5px 4px", borderBottom: "2px solid #94a3b8" }}>{totals.late_visit_830.toLocaleString()}</th>
+                <th style={{ ...stickyCell(left.early, colW.early, "#fef2f2"), zIndex: 12, color: "#b91c1c", fontWeight: 800, textAlign: "center", padding: "5px 4px", borderRight: "2px solid #64748b", borderBottom: "2px solid #94a3b8", boxShadow: freezeEdgeShadow }}>{earlyFinishAvailable ? totals.early_finish.toLocaleString() : "—"}</th>
                 {days.map((d) => (
                   <React.Fragment key={`sub-${d.day}`}>
                     <th style={{ background: "#fef3c7", color: "#92400e", fontWeight: 700, textAlign: "center", padding: "5px 4px", minWidth: 38, borderRight: "1px solid #e2e8f0", borderBottom: "2px solid #94a3b8" }}>Visit</th>
@@ -404,11 +426,11 @@ export default function PerformanceMonthlyPage({ onSwitchSubPage }) {
                       <td style={{ ...stickyCell(left.name, colW.name, rowBg), padding: "5px 6px", fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", borderBottom: "1px solid #e2e8f0" }} title={r.name}>{r.name}</td>
                       <td style={{ ...stickyCell(left.pos, colW.pos, rowBg), textAlign: "center", padding: "5px 4px", borderRight: "2px solid #94a3b8", borderBottom: "1px solid #e2e8f0" }}>{r.position}</td>
 
-                      <td style={{ textAlign: "center", padding: "5px 4px", fontWeight: 700, color: r.less_20_visit > 0 ? "#b91c1c" : "#94a3b8", borderRight: "1px solid #e2e8f0", borderBottom: "1px solid #e2e8f0" }}>{r.less_20_visit}</td>
-                      <td style={{ textAlign: "center", padding: "5px 4px", fontWeight: 700, color: r.over_20_visit > 0 ? "#15803d" : "#94a3b8", borderRight: "1px solid #e2e8f0", borderBottom: "1px solid #e2e8f0" }}>{r.over_20_visit}</td>
-                      <td style={{ textAlign: "center", padding: "5px 4px", fontWeight: 800, color: "#0f172a", borderRight: "1px solid #e2e8f0", borderBottom: "1px solid #e2e8f0" }}>{r.total_visit}</td>
-                      <td style={{ textAlign: "center", padding: "5px 4px", fontWeight: 700, color: r.late_visit_830 > 0 ? "#b45309" : "#94a3b8", borderRight: "1px solid #e2e8f0", borderBottom: "1px solid #e2e8f0" }}>{r.late_visit_830}</td>
-                      <td style={{ textAlign: "center", padding: "5px 4px", fontWeight: 700, color: r.early_finish > 0 ? "#b91c1c" : "#94a3b8", borderRight: "2px solid #64748b", borderBottom: "1px solid #e2e8f0" }}>{earlyFinishAvailable ? r.early_finish : "—"}</td>
+                      <td style={{ ...stickyCell(left.less20, colW.less20, rowBg), textAlign: "center", padding: "5px 4px", fontWeight: 700, color: r.less_20_visit > 0 ? "#b91c1c" : "#94a3b8", borderRight: "1px solid #e2e8f0", borderBottom: "1px solid #e2e8f0" }}>{r.less_20_visit}</td>
+                      <td style={{ ...stickyCell(left.over20, colW.over20, rowBg), textAlign: "center", padding: "5px 4px", fontWeight: 700, color: r.over_20_visit > 0 ? "#15803d" : "#94a3b8", borderRight: "1px solid #e2e8f0", borderBottom: "1px solid #e2e8f0" }}>{r.over_20_visit}</td>
+                      <td style={{ ...stickyCell(left.total, colW.total, rowBg), textAlign: "center", padding: "5px 4px", fontWeight: 800, color: "#0f172a", borderRight: "1px solid #e2e8f0", borderBottom: "1px solid #e2e8f0" }}>{r.total_visit}</td>
+                      <td style={{ ...stickyCell(left.late, colW.late, rowBg), textAlign: "center", padding: "5px 4px", fontWeight: 700, color: r.late_visit_830 > 0 ? "#b45309" : "#94a3b8", borderRight: "1px solid #e2e8f0", borderBottom: "1px solid #e2e8f0" }}>{r.late_visit_830}</td>
+                      <td style={{ ...stickyCell(left.early, colW.early, rowBg), textAlign: "center", padding: "5px 4px", fontWeight: 700, color: r.early_finish > 0 ? "#b91c1c" : "#94a3b8", borderRight: "2px solid #64748b", borderBottom: "1px solid #e2e8f0", boxShadow: freezeEdgeShadow }}>{earlyFinishAvailable ? r.early_finish : "—"}</td>
 
                       {days.map((d) => {
                         const c = r.days?.[d.day] || r.days?.[String(d.day)];
